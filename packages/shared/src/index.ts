@@ -106,6 +106,8 @@ export interface User {
   discord?: string;
   /** Only on your own account: the interface language, or null to follow the system. */
   language?: Language | null;
+  /** The author is a plugin installed on the server, not a person: it has no profile. */
+  plugin?: boolean;
 }
 
 /** Languages the app is translated into. */
@@ -751,3 +753,134 @@ export type RealtimeCommand =
   | { type: "screen.policy"; mode: DrawMode; allowed: string[] }
   /** Asks the person sharing a screen to let the user draw on it. */
   | { type: "screen.ask"; screenId: string };
+
+/**
+ * What a plugin may do, as declared in its manifest. The API keeps the same
+ * catalog in `apps/api/src/plugins/features.rs` (a test checks both match).
+ */
+export const PLUGIN_FEATURES = [
+  "messages.send",
+  "messages.read",
+  "messages.manage",
+  "reactions.read",
+  "reactions.write",
+  "channels.read",
+  "members.read",
+  "commands",
+  "ui.messageAction",
+] as const;
+
+export type PluginFeature = (typeof PLUGIN_FEATURES)[number];
+
+/** How much a feature exposes; `high` can only be granted by the server's owner. */
+export type PluginRisk = "low" | "medium" | "high";
+
+/** A feature without settings; `reason` shows on the consent screen. */
+export interface PluginGrant {
+  reason?: string;
+}
+
+export type PluginOptionType = "string" | "integer" | "boolean" | "user" | "channel";
+
+export interface PluginCommandOption {
+  name: string;
+  type: PluginOptionType;
+  description?: string;
+  required?: boolean;
+  /** Only for `string`. */
+  maxLength?: number;
+  /** Only for `integer`. */
+  min?: number;
+  max?: number;
+}
+
+export interface PluginCommand {
+  name: string;
+  description: string;
+  options?: PluginCommandOption[];
+}
+
+export interface PluginMessageAction {
+  id: string;
+  label: string;
+}
+
+/** The features a plugin uses; nothing else exists for it. */
+export interface PluginFeatures {
+  "messages.send"?: PluginGrant;
+  "messages.read"?: PluginGrant;
+  "messages.manage"?: PluginGrant;
+  "reactions.read"?: PluginGrant;
+  "reactions.write"?: PluginGrant;
+  "channels.read"?: PluginGrant;
+  "members.read"?: PluginGrant;
+  /** Up to 25 slash commands. */
+  commands?: PluginCommand[];
+  /** Up to 5 items in the message menu. */
+  "ui.messageAction"?: PluginMessageAction[];
+}
+
+/** A plugin's manifest, sent to `POST /plugins` (create) or `PUT /plugins/{id}` (new version). */
+export interface PluginManifest {
+  manifestVersion: 1;
+  /** Stable id: lowercase letters, digits, `-` and `_`. */
+  id: string;
+  name: string;
+  /** `MAJOR.MINOR.PATCH`. */
+  version: string;
+  description: string;
+  author: { name: string; url?: string };
+  /** Id of an image sent with `POST /files`. */
+  icon?: string;
+  /** Public `https` address where the plugin receives its installation tokens. */
+  endpoint: string;
+  features: PluginFeatures;
+}
+
+/** A declared feature as the consent screen shows it. */
+export interface PluginFeatureInfo {
+  key: PluginFeature;
+  label: string;
+  risk: PluginRisk;
+  reason?: string;
+  /** Realtime events the plugin receives with it. */
+  events: string[];
+}
+
+/** What someone about to install a plugin sees (`GET /plugins/{id}`), features riskiest first. */
+export interface PluginInfo {
+  id: string;
+  slug: string;
+  name: string;
+  version: string;
+  description: string;
+  author: { name: string; url?: string };
+  icon: string | null;
+  features: PluginFeatureInfo[];
+}
+
+/** A plugin as the person who develops it sees it (`GET /plugins`). */
+export interface OwnPlugin {
+  id: string;
+  icon: string | null;
+  manifest: PluginManifest;
+  /** Servers where it is installed. */
+  installations: number;
+  createdAt: string;
+  updatedAt: string;
+  /** Only right after creating it or replacing the secret: it is never shown again. */
+  secret?: string;
+}
+
+/** A plugin installed on a server (`GET /servers/{id}/plugins`). */
+export interface PluginInstallation {
+  id: string;
+  plugin: PluginInfo;
+  installedBy: string | null;
+  createdAt: string;
+  approvedVersion: string;
+  /** What the plugin may do on the server. */
+  granted: PluginFeature[];
+  /** Declared after the approval: "Este plugin pede novas permissões" until approved again. */
+  pending: PluginFeature[];
+}

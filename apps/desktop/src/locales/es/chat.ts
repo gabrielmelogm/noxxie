@@ -173,6 +173,7 @@ export default {
   memberLeft: "{name} salió del servidor.",
   profileOf: "Perfil de {name}",
   importedFromDiscord: "Mensaje importado de Discord",
+  pluginMessage: "Mensaje de un plugin instalado en el servidor",
   editHint: "Esc para {cancel} · Enter para {save}",
   editCancel: "cancelar",
   editSave: "guardar",

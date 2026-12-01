@@ -3,7 +3,7 @@ import type pt from "../pt-BR/roles";
 
 export default {
   permManageServer: "Gestionar servidor",
-  permManageServerDescription: "Permite a los miembros cambiar el nombre y la descripción del servidor y revocar las invitaciones de cualquier persona.",
+  permManageServerDescription: "Permite a los miembros cambiar el nombre y la descripción del servidor, revocar las invitaciones de cualquier persona e instalar o quitar plugins.",
   permManageChannels: "Gestionar canales",
   permManageChannelsDescription: "Permite a los miembros crear, renombrar y eliminar canales de texto y salas de voz.",
   permManageRoles: "Gestionar roles",
