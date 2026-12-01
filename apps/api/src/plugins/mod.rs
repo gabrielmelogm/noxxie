@@ -86,6 +86,22 @@ pub(crate) struct FeatureView {
     events: &'static [&'static str],
 }
 
+/// `GET /plugins/features`: the whole catalog, for the plugin editor.
+pub(crate) async fn catalog() -> Json<Vec<FeatureView>> {
+    Json(
+        Feature::ALL
+            .into_iter()
+            .map(|key| FeatureView {
+                key,
+                label: key.label(),
+                risk: key.risk(),
+                reason: None,
+                events: key.events(),
+            })
+            .collect(),
+    )
+}
+
 /// The declared features, riskiest first.
 fn consent(manifest: &PluginManifest) -> Vec<FeatureView> {
     let mut features: Vec<FeatureView> = manifest

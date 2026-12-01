@@ -7578,6 +7578,13 @@ async fn plugins_install_with_consent_and_send_messages() {
         "channels.read": {},
     });
 
+    // The editor reads the catalog from the API.
+    let (status, catalog) = call(&app, "GET", "/plugins/features", Some(&dani), None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    assert_eq!(catalog.as_array().unwrap().len(), 9);
+    assert_eq!(catalog[0]["key"], "messages.send");
+    assert_eq!(catalog[2]["risk"], "high");
+
     // The manifest is checked before anything is kept.
     let unknown = plugin_manifest(&slug, port, json!({ "ui.panel": {} }));
     let (status, body) = call(&app, "POST", "/plugins", Some(&dani), Some(unknown)).await;

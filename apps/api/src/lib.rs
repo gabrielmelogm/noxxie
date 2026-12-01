@@ -304,6 +304,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
                 .delete(plugins::remove)
                 .layer(DefaultBodyLimit::max(plugins::MAX_MANIFEST_BYTES)),
         )
+        .route("/plugins/features", get(plugins::catalog))
         .route("/plugins/{id}/secret", post(plugins::rotate_secret))
         .route("/servers/{id}/plugins", get(plugins::installed))
         .route(

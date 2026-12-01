@@ -2,7 +2,7 @@ import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
   Activity, AuthSession, Ban, Channel, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
-  Friends, MessagePage, ProfileUpdate, Reaction, ReadState, InviteOptions, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
+  Friends, MessagePage, OwnPlugin, PluginFeature, PluginFeatureInfo, PluginInstallation, PluginManifest, ProfileUpdate, Reaction, ReadState, InviteOptions, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
 import { errors } from "@/locales/errors";
 
@@ -145,6 +145,19 @@ export const api = {
     request<SearchResults>(`/search?${new URLSearchParams(before ? { q, before } : { q })}`, { signal }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   servers: (signal?: AbortSignal) => request<Server[]>("/servers", { signal }),
+  /** The features a plugin may declare, with labels and risk. */
+  pluginFeatures: (signal?: AbortSignal) => request<PluginFeatureInfo[]>("/plugins/features", { signal }),
+  /** Plugins the user develops. */
+  myPlugins: (signal?: AbortSignal) => request<OwnPlugin[]>("/plugins", { signal }),
+  /** The answer carries the secret, shown only this once. */
+  createPlugin: (manifest: PluginManifest) => request<OwnPlugin>("/plugins", { method: "POST", body: manifest }),
+  updatePlugin: (id: string, manifest: PluginManifest) => request<OwnPlugin>(`/plugins/${id}`, { method: "PUT", body: manifest }),
+  /** A new signing secret; the old one stops working. */
+  rotatePluginSecret: (id: string) => request<OwnPlugin>(`/plugins/${id}/secret`, { method: "POST" }),
+  deletePlugin: (id: string) => request<void>(`/plugins/${id}`, { method: "DELETE" }),
+  /** `features`: every feature the manifest declares, as shown to the person. */
+  installPlugin: (serverId: string, pluginId: string, features: PluginFeature[]) =>
+    request<PluginInstallation>(`/servers/${serverId}/plugins/${pluginId}`, { method: "POST", body: { features } }),
   createServer: (name: string) => request<Invite>("/servers", { method: "POST", body: { name } }),
   /** A link to share: the user's own invite that still works, or a new one. */
   invite: (serverId: string) => request<Invite>(`/servers/${serverId}/invite`),

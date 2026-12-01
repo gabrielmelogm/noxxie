@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Download, ExternalLink, Gamepad2, IdCard, Keyboard, KeyRound, Link2, LogOut, Mic, Palette, RefreshCw, Search, Sparkles, Trash2, Upload, UserRound, X, type LucideIcon } from "lucide-react";
+import { Download, ExternalLink, Gamepad2, IdCard, Keyboard, KeyRound, Link2, LogOut, Mic, Palette, Puzzle, RefreshCw, Search, Sparkles, Trash2, Upload, UserRound, X, type LucideIcon } from "lucide-react";
 import type { BannerColor, DiscordStatus, GifChoice, ProfileUpdate, User } from "@noxxie/shared";
 import { DeviceSettings } from "@/features/settings/DeviceSettings";
 import { RestoreAllShortcuts, Shortcuts } from "@/features/settings/Shortcuts";
 import { GameOverlaySettings } from "@/features/settings/GameOverlaySettings";
 import { gameOverlay } from "@/lib/gameOverlay";
+import { MyPlugins } from "@/features/plugins/MyPlugins";
 import { version as bundledVersion } from "../../../../package.json";
 import { api, message } from "@/lib/api";
 import { CHANGELOG, releaseDate } from "@/lib/changelog";
@@ -33,7 +34,7 @@ import { updates } from "@/locales/updates";
 import { Avatar, RadioCards, Switch } from "@/shared/ui";
 import styles from "./Settings.module.css";
 
-export type SettingsPage = "overview" | "voice" | "profile" | "connections" | "overlay" | "shortcuts" | "themes" | "whatsnew";
+export type SettingsPage = "overview" | "voice" | "profile" | "connections" | "overlay" | "shortcuts" | "themes" | "plugins" | "whatsnew";
 
 type SettingsMessage = MessageKey<typeof settings.messages["pt-BR"]>;
 
@@ -46,6 +47,7 @@ const pages: { id: SettingsPage; label: SettingsMessage; icon: LucideIcon; keywo
   { id: "overlay", label: "pageOverlay", icon: Gamepad2, keywords: "pageOverlayKeywords" },
   { id: "shortcuts", label: "pageShortcuts", icon: Keyboard, keywords: "pageShortcutsKeywords" },
   { id: "themes", label: "pageThemes", icon: Palette, keywords: "pageThemesKeywords" },
+  { id: "plugins", label: "pagePlugins", icon: Puzzle, keywords: "pagePluginsKeywords" },
   { id: "whatsnew", label: "pageWhatsNew", icon: Sparkles, keywords: "pageWhatsNewKeywords" },
 ];
 
@@ -140,6 +142,7 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
           {page === "overlay" && <GameOverlaySettings userName={user.name} onShortcuts={() => onPage("shortcuts")} />}
           {page === "shortcuts" && <Shortcuts />}
           {page === "themes" && <Themes />}
+          {page === "plugins" && <MyPlugins user={user} />}
           {page === "whatsnew" && <WhatsNew />}
         </div>
       </main>
