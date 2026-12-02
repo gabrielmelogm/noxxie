@@ -121,6 +121,12 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("PATCH", "/plugin/v1/channels/{id}/messages/{message}") => per(20, 60),
         ("DELETE", "/plugin/v1/channels/{id}/messages/{message}") => per(30, 60),
         ("GET", "/plugin/v1/channels" | "/plugin/v1/channels/{id}/messages") => per(60, 60),
+        // Each one reaches the plugin's server; replies post in the channel.
+        ("POST", "/channels/{id}/commands") => per(10, 10),
+        ("POST", "/plugin/v1/interactions/{id}/reply") => per(20, 10),
+        ("GET", "/servers/{id}/commands") => per(60, 60),
+        // Each connection subscribes to every event; reconnecting backs off.
+        ("GET", "/plugin/v1/realtime") => per(30, 60),
         _ => None,
     }
 }
@@ -392,6 +398,10 @@ mod tests {
                 Method::DELETE,
                 "/api/plugin/v1/channels/{id}/messages/{message}",
             ),
+            (Method::POST, "/api/channels/{id}/commands"),
+            (Method::POST, "/api/plugin/v1/interactions/{id}/reply"),
+            (Method::GET, "/api/servers/{id}/commands"),
+            (Method::GET, "/api/plugin/v1/realtime"),
         ] {
             assert!(rule(&method, path).is_some(), "{method} {path}");
         }

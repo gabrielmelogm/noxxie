@@ -27,6 +27,10 @@ pub(crate) enum Feature {
     /// Names and photos of the members, never their e-mail.
     #[serde(rename = "members.read")]
     MembersRead,
+    /// Join the server's voice rooms and play audio. The plugin only sends:
+    /// the apps never send it anyone's microphone, screen or camera.
+    #[serde(rename = "voice.speak")]
+    VoiceSpeak,
     /// Slash commands in the message field.
     #[serde(rename = "commands")]
     Commands,
@@ -46,7 +50,7 @@ pub(crate) enum Risk {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 9] = [
+    pub const ALL: [Feature; 10] = [
         Feature::MessagesSend,
         Feature::MessagesRead,
         Feature::MessagesManage,
@@ -54,6 +58,7 @@ impl Feature {
         Feature::ReactionsWrite,
         Feature::ChannelsRead,
         Feature::MembersRead,
+        Feature::VoiceSpeak,
         Feature::Commands,
         Feature::UiMessageAction,
     ];
@@ -68,6 +73,7 @@ impl Feature {
             Feature::ReactionsWrite => "reactions.write",
             Feature::ChannelsRead => "channels.read",
             Feature::MembersRead => "members.read",
+            Feature::VoiceSpeak => "voice.speak",
             Feature::Commands => "commands",
             Feature::UiMessageAction => "ui.messageAction",
         }
@@ -76,7 +82,7 @@ impl Feature {
     pub fn risk(self) -> Risk {
         match self {
             Feature::MessagesManage => Risk::High,
-            Feature::MessagesRead | Feature::MembersRead => Risk::Medium,
+            Feature::MessagesRead | Feature::MembersRead | Feature::VoiceSpeak => Risk::Medium,
             Feature::MessagesSend
             | Feature::ReactionsRead
             | Feature::ReactionsWrite
@@ -96,6 +102,7 @@ impl Feature {
             Feature::ReactionsWrite => "Reagir a mensagens",
             Feature::ChannelsRead => "Ver a lista de canais",
             Feature::MembersRead => "Ver os membros do servidor, com nome e foto (sem e-mail)",
+            Feature::VoiceSpeak => "Entrar nas salas de voz e tocar áudio, sem ouvir ninguém",
             Feature::Commands => "Adicionar comandos ao campo de mensagem",
             Feature::UiMessageAction => "Adicionar ações ao menu das mensagens",
         }
@@ -108,6 +115,12 @@ impl Feature {
             Feature::ReactionsRead => &["reaction.added", "reaction.removed"],
             Feature::ChannelsRead => &["channel.created", "channel.updated", "channel.deleted"],
             Feature::MembersRead => &["member.joined", "member.left"],
+            Feature::VoiceSpeak => &[
+                "voice.joined",
+                "voice.participants",
+                "voice.signal",
+                "voice.left",
+            ],
             Feature::Commands | Feature::UiMessageAction => &["interaction.create"],
             Feature::MessagesSend | Feature::MessagesManage | Feature::ReactionsWrite => &[],
         }

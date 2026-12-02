@@ -93,6 +93,12 @@ pub(crate) struct Features {
         skip_serializing_if = "Option::is_none"
     )]
     pub members_read: Option<Grant>,
+    #[serde(
+        rename = "voice.speak",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub voice_speak: Option<Grant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<Vec<Command>>,
     #[serde(
@@ -172,6 +178,7 @@ impl Features {
             grant(Feature::ReactionsWrite, &self.reactions_write),
             grant(Feature::ChannelsRead, &self.channels_read),
             grant(Feature::MembersRead, &self.members_read),
+            grant(Feature::VoiceSpeak, &self.voice_speak),
             self.commands.as_ref().map(|_| (Feature::Commands, None)),
             self.ui_message_action
                 .as_ref()

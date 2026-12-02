@@ -4,7 +4,7 @@ import type { OwnPlugin, PluginCommand, PluginFeature, PluginManifest, PluginMes
 export type GrantFeature = Exclude<PluginFeature, "commands" | "ui.messageAction">;
 
 export const GRANT_FEATURES: GrantFeature[] = [
-  "messages.send", "messages.read", "messages.manage", "reactions.read", "reactions.write", "channels.read", "members.read",
+  "messages.send", "messages.read", "messages.manage", "reactions.read", "reactions.write", "channels.read", "members.read", "voice.speak",
 ];
 
 /** The editor's steps, in order. */

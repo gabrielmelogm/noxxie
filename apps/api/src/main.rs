@@ -107,6 +107,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         None => tracing::warn!("GIFs desativados: defina KLIPY_TOKEN com a chave da API do Klipy."),
     }
+    // Development only: plugins running on this machine get their tokens
+    // over plain HTTP, whatever domain their manifest names.
+    if env::var("PLUGINS_LOCAL_ENDPOINTS").is_ok_and(|value| value == "true") {
+        tracing::warn!(
+            "PLUGINS_LOCAL_ENDPOINTS ativo: as entregas aos plugins vão para 127.0.0.1 por HTTP. Nunca use em produção."
+        );
+        state = state.with_local_plugin_endpoints();
+    }
     match env::var("RELEASE_NOTIFY_TOKEN") {
         Ok(token) if !token.trim().is_empty() => {
             tracing::info!("Aviso de nova versão do app ativo em /api/releases/notify");

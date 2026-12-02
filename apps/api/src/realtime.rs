@@ -18,10 +18,10 @@ mod annotations;
 use annotations::{Board, Color, DrawMode, DrawPolicy, Point, Tool};
 
 #[derive(Clone)]
-struct Event {
-    recipients: Vec<Uuid>,
-    payload: Value,
-    close: bool,
+pub(crate) struct Event {
+    pub recipients: Vec<Uuid>,
+    pub payload: Value,
+    pub close: bool,
 }
 
 struct Client {
@@ -31,6 +31,9 @@ struct Client {
     voice: Option<Voice>,
     /// Channels this connection was allowed to type in, and who sees it.
     typing: HashMap<Uuid, Scope>,
+    /// Set on a plugin's connection: the installation it acts for. `user` is
+    /// then the plugin as its messages show it.
+    installation: Option<Uuid>,
 }
 
 /// Who can see activity in a channel.
@@ -48,6 +51,14 @@ const TYPING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Open connections an account may keep at once (app, browser tabs, devices).
 const MAX_CONNECTIONS_PER_USER: usize = 10;
+
+/// Open connections one plugin installation may keep at once.
+const MAX_CONNECTIONS_PER_INSTALLATION: usize = 2;
+
+/// What [`Hub::revoke`] looks for to close an installation's connections.
+fn plugin_session(installation: Uuid) -> String {
+    format!("plugin:{installation}")
+}
 
 #[derive(Clone)]
 struct Voice {
@@ -419,10 +430,14 @@ impl Hub {
         self.emit(recipients, payload, false);
     }
 
-    /// Sends to every live connection; returns how many there are.
+    /// Sends to every person's live connection; returns how many there are.
     pub(crate) fn publish_all(&self, payload: Value) -> usize {
         let clients = self.clients.lock().unwrap();
-        let recipients: Vec<_> = clients.keys().copied().collect();
+        let recipients: Vec<_> = clients
+            .iter()
+            .filter(|(_, c)| c.installation.is_none())
+            .map(|(id, _)| *id)
+            .collect();
         let count = recipients.len();
         self.emit(recipients, payload, false);
         count
@@ -683,9 +698,11 @@ impl Hub {
             return Err(ApiError::bad("Este canal de voz está cheio."));
         }
         // One active voice membership per account, including other tabs/devices.
+        // A plugin installed on several servers is in each one apart.
+        let plugin = clients.get(&id).is_some_and(|c| c.installation.is_some());
         let old: Vec<_> = clients
             .iter_mut()
-            .filter(|(_, c)| c.user.id == user)
+            .filter(|(peer, c)| c.user.id == user && (!plugin || **peer == id))
             .filter_map(|(peer, c)| c.voice.take().map(|voice| (*peer, voice)))
             .collect();
         // Moving to another device in the same room is not a new arrival.
@@ -869,6 +886,88 @@ impl Hub {
             false,
         );
         true
+    }
+
+    /// Adds a plugin's connection; false when its installation already has
+    /// [`MAX_CONNECTIONS_PER_INSTALLATION`] open.
+    pub(crate) fn connect_plugin(&self, id: Uuid, plugin: UserView, installation: Uuid) -> bool {
+        let mut clients = self.clients.lock().unwrap();
+        let open = clients
+            .values()
+            .filter(|c| c.installation == Some(installation))
+            .count();
+        if open >= MAX_CONNECTIONS_PER_INSTALLATION {
+            return false;
+        }
+        clients.insert(
+            id,
+            Client {
+                user: plugin,
+                session: plugin_session(installation),
+                watching: None,
+                voice: None,
+                typing: HashMap::new(),
+                installation: Some(installation),
+            },
+        );
+        true
+    }
+
+    /// Closes an installation's connections (removed, or its token revoked),
+    /// taking the plugin out of any voice room.
+    pub(crate) fn revoke_installation(&self, installation: Uuid) {
+        self.revoke(&plugin_session(installation));
+    }
+
+    /// Sends to an installation's connections; false when none is open.
+    pub(crate) fn deliver_to_installation(&self, installation: Uuid, payload: Value) -> bool {
+        let clients = self.clients.lock().unwrap();
+        let recipients: Vec<_> = clients
+            .iter()
+            .filter(|(_, c)| c.installation == Some(installation))
+            .map(|(id, _)| *id)
+            .collect();
+        if recipients.is_empty() {
+            return false;
+        }
+        self.emit(recipients, payload, false);
+        true
+    }
+
+    /// The voice room this person is talking in on this server, if any.
+    pub(crate) fn user_room(&self, user: Uuid, server: Uuid) -> Option<Uuid> {
+        let clients = self.clients.lock().unwrap();
+        clients
+            .values()
+            .filter(|c| c.user.id == user && c.installation.is_none())
+            .find_map(|c| c.voice.as_ref().filter(|v| v.server == server))
+            .map(|v| v.channel)
+    }
+
+    /// A plugin enters a voice room of its server: it only plays audio, so
+    /// it shows as deafened and nobody's microphone is sent to it.
+    pub(crate) fn join_plugin(&self, id: Uuid, channel: channel::Model) -> ApiResult<()> {
+        self.join(id, channel, false, true, false).map(|_| ())
+    }
+
+    pub(crate) fn leave_room(&self, id: Uuid) {
+        self.leave(id);
+    }
+
+    pub(crate) fn relay_signal(&self, id: Uuid, target: Uuid, data: Value) -> ApiResult<()> {
+        self.signal(id, target, data)
+    }
+
+    pub(crate) fn pong(&self, id: Uuid) {
+        self.direct(id, json!({ "type": "pong" }));
+    }
+
+    pub(crate) fn drop_connection(&self, id: Uuid) {
+        self.disconnect(id);
+    }
+
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
     }
 
     fn signal(&self, id: Uuid, target: Uuid, data: Value) -> ApiResult<()> {
@@ -1211,6 +1310,7 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             watching: None,
             voice: None,
             typing: HashMap::new(),
+            installation: None,
         },
     ) else {
         // Each connection receives every event; an account doesn't need more.
@@ -1377,6 +1477,7 @@ mod tests {
                 watching: None,
                 voice: None,
                 typing: HashMap::new(),
+                installation: None,
             },
         );
         id
@@ -1397,6 +1498,7 @@ mod tests {
                 watching: None,
                 voice: None,
                 typing: HashMap::new(),
+                installation: None,
             };
             hub.connect(id, session)
         };

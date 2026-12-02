@@ -766,6 +766,7 @@ export const PLUGIN_FEATURES = [
   "reactions.write",
   "channels.read",
   "members.read",
+  "voice.speak",
   "commands",
   "ui.messageAction",
 ] as const;
@@ -814,6 +815,8 @@ export interface PluginFeatures {
   "reactions.write"?: PluginGrant;
   "channels.read"?: PluginGrant;
   "members.read"?: PluginGrant;
+  /** Join voice rooms and play audio; the apps never send the plugin anyone's microphone. */
+  "voice.speak"?: PluginGrant;
   /** Up to 25 slash commands. */
   commands?: PluginCommand[];
   /** Up to 5 items in the message menu. */

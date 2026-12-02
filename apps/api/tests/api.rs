@@ -7581,7 +7581,7 @@ async fn plugins_install_with_consent_and_send_messages() {
     // The editor reads the catalog from the API.
     let (status, catalog) = call(&app, "GET", "/plugins/features", Some(&dani), None).await;
     assert_eq!(status, StatusCode::OK, "{catalog}");
-    assert_eq!(catalog.as_array().unwrap().len(), 9);
+    assert_eq!(catalog.as_array().unwrap().len(), 10);
     assert_eq!(catalog[0]["key"], "messages.send");
     assert_eq!(catalog[2]["risk"], "high");
 
@@ -8027,4 +8027,350 @@ async fn plugins_install_with_consent_and_send_messages() {
         call(&app, "GET", &plugin_path, Some(&ana), None).await.0,
         StatusCode::NOT_FOUND
     );
+}
+
+/// A plugin's live connection, authenticated with its installation token.
+async fn plugin_socket(url: &str, token: &str) -> (Socket, String) {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let peer = event(&mut socket, "ready").await["peerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (socket, peer)
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn plugin_commands_and_voice_rooms() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let app = router(
+        AppState::new(
+            db.clone(),
+            "https://noxxie.example".into(),
+            fake_google().await,
+        )
+        .with_local_plugin_endpoints(),
+        vec![],
+    );
+    let fake = FakePlugin::default();
+    let port = fake_plugin(fake.clone()).await;
+    let (dani, _) = register(&app, "Dani").await;
+    let (ana, _) = register(&app, "Ana").await;
+    let (bia, bia_id) = register(&app, "Bia").await;
+    let (edu, _) = register(&app, "Edu").await;
+    let slug = format!("musica-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let manifest = plugin_manifest(
+        &slug,
+        port,
+        json!({
+            "messages.send": {},
+            "voice.speak": { "reason": "Tocar as músicas pedidas na sala." },
+            "commands": [
+                {
+                    "name": "tocar", "description": "Toca uma música na sua sala de voz",
+                    "options": [{ "name": "musica", "type": "string", "required": true, "maxLength": 100 }]
+                },
+                { "name": "parar", "description": "Para a música" }
+            ]
+        }),
+    );
+    let created = call(&app, "POST", "/plugins", Some(&dani), Some(manifest)).await;
+    assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+    let plugin_id = created.1["id"].as_str().unwrap().to_owned();
+
+    let server = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&ana),
+        Some(json!({ "name": "Rádio" })),
+    )
+    .await
+    .1;
+    let server_id = server["server"]["id"].as_str().unwrap().to_owned();
+    let code = server["code"].as_str().unwrap().to_owned();
+    call(
+        &app,
+        "POST",
+        &format!("/invites/{code}/join"),
+        Some(&bia),
+        None,
+    )
+    .await;
+    let new_channel = |name: &str, kind: &str| {
+        let app = app.clone();
+        let path = format!("/servers/{server_id}/channels");
+        let (ana, name, kind) = (ana.clone(), name.to_owned(), kind.to_owned());
+        async move {
+            call(
+                &app,
+                "POST",
+                &path,
+                Some(&ana),
+                Some(json!({ "name": name, "type": kind })),
+            )
+            .await
+            .1["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let text = new_channel("geral", "text").await;
+    let room = new_channel("sala", "voice").await;
+    let other = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&edu),
+        Some(json!({ "name": "Outro" })),
+    )
+    .await
+    .1;
+    let other_room = call(
+        &app,
+        "POST",
+        &format!(
+            "/servers/{}/channels",
+            other["server"]["id"].as_str().unwrap()
+        ),
+        Some(&edu),
+        Some(json!({ "name": "sala", "type": "voice" })),
+    )
+    .await
+    .1["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let installed = call(
+        &app,
+        "POST",
+        &format!("/servers/{server_id}/plugins/{plugin_id}"),
+        Some(&ana),
+        Some(json!({ "features": ["messages.send", "voice.speak", "commands"] })),
+    )
+    .await;
+    assert_eq!(installed.0, StatusCode::CREATED, "{}", installed.1);
+    let token = fake.deliveries.lock().unwrap().last().unwrap().2["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Members see the commands of the server's plugins; others don't.
+    let commands_path = format!("/servers/{server_id}/commands");
+    let (status, commands) = call(&app, "GET", &commands_path, Some(&bia), None).await;
+    assert_eq!(status, StatusCode::OK, "{commands}");
+    assert_eq!(commands.as_array().unwrap().len(), 2);
+    assert_eq!(commands[0]["name"], "tocar");
+    assert_eq!(commands[0]["pluginId"], plugin_id);
+    assert_eq!(commands[0]["plugin"]["plugin"], true);
+    assert_eq!(commands[0]["options"][0]["name"], "musica");
+    assert_eq!(
+        call(&app, "GET", &commands_path, Some(&edu), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    let run_path = format!("/channels/{text}/commands");
+    let run = |options: Value, command: &str| json!({ "pluginId": plugin_id, "command": command, "options": options });
+    // Nobody to answer while the plugin is offline.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &run_path,
+        Some(&bia),
+        Some(run(json!({ "musica": "lofi" }), "tocar")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("offline"));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let live_app = app.clone();
+    let live = tokio::spawn(async move {
+        axum::serve(listener, live_app).await.unwrap();
+    });
+    let plugin_url = format!("ws://{address}/api/plugin/v1/realtime");
+    let (mut plugin_ws, plugin_peer) = plugin_socket(&plugin_url, &token).await;
+    // The token is the installation's: a session doesn't open it.
+    {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = plugin_url.as_str().into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("Authorization", format!("Bearer {bia}").parse().unwrap());
+        assert!(connect_async(request).await.is_err());
+    }
+    let (mut bia_ws, bia_peer) = socket(&format!("ws://{address}/api/realtime"), &bia).await;
+    emit(
+        &mut bia_ws,
+        json!({ "type": "voice.join", "channelId": room, "muted": false, "deafened": false }),
+    )
+    .await;
+    event(&mut bia_ws, "voice.joined").await;
+
+    // The options are checked against the manifest.
+    for (options, command, expected) in [
+        (json!({}), "tocar", StatusCode::BAD_REQUEST),
+        (json!({ "musica": 3 }), "tocar", StatusCode::BAD_REQUEST),
+        (
+            json!({ "musica": "x".repeat(101) }),
+            "tocar",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "musica": "lofi", "volume": 3 }),
+            "tocar",
+            StatusCode::BAD_REQUEST,
+        ),
+        (json!({}), "pausar", StatusCode::NOT_FOUND),
+    ] {
+        let (status, body) = call(
+            &app,
+            "POST",
+            &run_path,
+            Some(&bia),
+            Some(run(options, command)),
+        )
+        .await;
+        assert_eq!(status, expected, "{command}: {body}");
+    }
+    let (status, started) = call(
+        &app,
+        "POST",
+        &run_path,
+        Some(&bia),
+        Some(run(json!({ "musica": " lofi " }), "tocar")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let interaction = event(&mut plugin_ws, "interaction.create").await["interaction"].clone();
+    assert_eq!(interaction["id"], started["id"]);
+    assert_eq!(interaction["command"], "tocar");
+    assert_eq!(interaction["options"]["musica"], "lofi");
+    assert_eq!(interaction["user"]["id"], bia_id);
+    assert!(interaction["user"].get("email").is_none());
+    assert_eq!(interaction["channelId"], text);
+    // Where Bia is talking, so the plugin knows where to play.
+    assert_eq!(interaction["voiceChannelId"], room);
+
+    // The answer lands in the channel where the command was used.
+    let reply_path = format!(
+        "/plugin/v1/interactions/{}/reply",
+        interaction["id"].as_str().unwrap()
+    );
+    let (status, reply) = call(
+        &app,
+        "POST",
+        &reply_path,
+        Some(&token),
+        Some(json!({ "content": "Tocando lofi" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["channelId"], text);
+    assert_eq!(reply["author"]["plugin"], true);
+    let other_reply = format!("/plugin/v1/interactions/{}/reply", Uuid::new_v4());
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &other_reply,
+            Some(&token),
+            Some(json!({ "content": "x" }))
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // In the voice room the plugin is a participant that only plays.
+    emit(
+        &mut plugin_ws,
+        json!({ "type": "voice.join", "channelId": other_room }),
+    )
+    .await;
+    let refused = event(&mut plugin_ws, "error").await;
+    assert!(
+        refused["message"].as_str().unwrap().contains("acesso"),
+        "{refused}"
+    );
+    emit(
+        &mut plugin_ws,
+        json!({ "type": "voice.join", "channelId": room }),
+    )
+    .await;
+    let joined = event(&mut plugin_ws, "voice.joined").await;
+    assert_eq!(joined["peerId"], plugin_peer);
+    assert!(joined["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["peerId"] == bia_peer));
+    let participants = loop {
+        let update = event(&mut bia_ws, "voice.participants").await;
+        if update["participants"].as_array().unwrap().len() == 2 {
+            break update["participants"].clone();
+        }
+    };
+    let bot = participants
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["peerId"] == plugin_peer)
+        .unwrap();
+    assert_eq!(bot["user"]["id"], plugin_id);
+    assert_eq!(bot["user"]["plugin"], true);
+    assert_eq!(bot["deafened"], true);
+    emit(
+        &mut plugin_ws,
+        json!({ "type": "voice.signal", "peerId": bia_peer, "data": { "description": { "type": "offer", "sdp": "v=0" } } }),
+    )
+    .await;
+    let signal = event(&mut bia_ws, "voice.signal").await;
+    assert_eq!(signal["peerId"], plugin_peer);
+    assert_eq!(signal["data"]["description"]["type"], "offer");
+
+    // Removing the plugin closes its connection and takes it out of the room.
+    assert_eq!(
+        call(
+            &app,
+            "DELETE",
+            &format!("/servers/{server_id}/plugins/{plugin_id}"),
+            Some(&ana),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    event(&mut plugin_ws, "session.expired").await;
+    loop {
+        let update = event(&mut bia_ws, "voice.participants").await;
+        if update["participants"].as_array().unwrap().len() == 1 {
+            break;
+        }
+    }
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &reply_path,
+            Some(&token),
+            Some(json!({ "content": "x" }))
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    live.abort();
 }

@@ -12,7 +12,9 @@
 
 pub(crate) mod api;
 pub(crate) mod features;
+pub(crate) mod interactions;
 pub(crate) mod manifest;
+pub(crate) mod realtime;
 
 use super::*;
 use crate::entities::{plugin, plugin_installation};
@@ -353,11 +355,13 @@ pub(crate) async fn update(
         .filter(plugin_installation::Column::PluginId.eq(plugin.id))
         .all(&tx)
         .await?;
+    let mut revoked = Vec::new();
     for installation in installations {
         let approved: BTreeSet<Feature> =
             serde_json::from_value(installation.granted_features.clone()).unwrap_or_default();
         let kept: BTreeSet<Feature> = approved.intersection(&declared).copied().collect();
         if kept != approved {
+            revoked.push(installation.id);
             let mut active: plugin_installation::ActiveModel = installation.into();
             active.granted_features = Set(serde_json::to_value(&kept).map_err(ApiError::internal)?);
             active.update(&tx).await?;
@@ -371,6 +375,9 @@ pub(crate) async fn update(
     active.updated_at = Set(Utc::now());
     let row = active.update(&tx).await?;
     tx.commit().await?;
+    for installation in revoked {
+        state.realtime.revoke_installation(installation);
+    }
     if let Some(old) = replaced {
         files::discard(&state, old).await;
     }
@@ -401,9 +408,16 @@ pub(crate) async fn remove(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     let plugin = owned(&state.db, id, user.id).await?;
+    let installations = plugin_installation::Entity::find()
+        .filter(plugin_installation::Column::PluginId.eq(plugin.id))
+        .all(&state.db)
+        .await?;
     plugin::Entity::delete_by_id(plugin.id)
         .exec(&state.db)
         .await?;
+    for installation in installations {
+        state.realtime.revoke_installation(installation.id);
+    }
     if let Some(icon) = plugin.icon_url.as_deref().and_then(files::stored_id) {
         files::discard(&state, icon).await;
     }
@@ -612,6 +626,7 @@ pub(crate) async fn uninstall(
     plugin_installation::Entity::delete_by_id(installation.id)
         .exec(&state.db)
         .await?;
+    state.realtime.revoke_installation(installation.id);
     // Telling the plugin is a courtesy: the token already stopped working.
     if let Some(plugin) = plugin::Entity::find_by_id(plugin_id).one(&state.db).await? {
         if let Ok(manifest) = stored_manifest(&plugin) {
@@ -723,6 +738,7 @@ async fn deliver(
 /// The installation behind a plugin API request.
 #[derive(Clone, Debug)]
 pub(crate) struct Installation {
+    pub id: Uuid,
     pub plugin: Uuid,
     pub server: Uuid,
     pub features: BTreeSet<Feature>,
@@ -779,6 +795,7 @@ pub(crate) async fn authenticate(
         .extensions_mut()
         .insert(rate_limit::PluginInstallation(installation.id));
     request.extensions_mut().insert(Installation {
+        id: installation.id,
         plugin: plugin.id,
         server: installation.server_id,
         features: granted(&installation, &manifest),

@@ -69,6 +69,8 @@ pub struct AppState {
     release_token: Option<Arc<str>>,
     /// Present when request limits are on (see [`rate_limit`]).
     limits: Option<Arc<rate_limit::Limiter>>,
+    /// Plugin commands waiting for their answers.
+    interactions: Arc<plugins::interactions::Interactions>,
     /// Tests only: plugin endpoints are reached on this machine over HTTP.
     local_plugin_endpoints: bool,
 }
@@ -92,6 +94,7 @@ impl AppState {
             bucket: None,
             release_token: None,
             limits: None,
+            interactions: Arc::default(),
             local_plugin_endpoints: false,
         }
     }
@@ -305,6 +308,8 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
                 .layer(DefaultBodyLimit::max(plugins::MAX_MANIFEST_BYTES)),
         )
         .route("/plugins/features", get(plugins::catalog))
+        .route("/servers/{id}/commands", get(plugins::interactions::list))
+        .route("/channels/{id}/commands", post(plugins::interactions::run))
         .route("/plugins/{id}/secret", post(plugins::rotate_secret))
         .route("/servers/{id}/plugins", get(plugins::installed))
         .route(
@@ -317,6 +322,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
     let plugin_api = limited(
         Router::new()
             .route("/plugin/v1/channels", get(plugins::api::channels))
+            .route("/plugin/v1/realtime", get(plugins::realtime::upgrade))
+            .route(
+                "/plugin/v1/interactions/{id}/reply",
+                post(plugins::interactions::reply),
+            )
             .route(
                 "/plugin/v1/channels/{id}/messages",
                 get(plugins::api::history).post(plugins::api::send),
