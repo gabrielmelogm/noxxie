@@ -324,6 +324,10 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             .route("/plugin/v1/channels", get(plugins::api::channels))
             .route("/plugin/v1/realtime", get(plugins::realtime::upgrade))
             .route(
+                "/plugin/v1/voice/config",
+                get(plugins::realtime::ice_config),
+            )
+            .route(
                 "/plugin/v1/interactions/{id}/reply",
                 post(plugins::interactions::reply),
             )

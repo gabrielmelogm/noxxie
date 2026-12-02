@@ -306,7 +306,14 @@ Um plugin roda na infraestrutura de quem o desenvolve e conversa com a API. Não
 - **API do plugin** (`Authorization: Bearer nxp_…`, limites por instalação): `GET /api/plugin/v1/channels` (`channels.read`), `GET /api/plugin/v1/channels/{id}/messages` (`messages.read`), `POST` no mesmo caminho com `{"clientId", "content", "replyTo"?}` (`messages.send`), `PATCH` e `DELETE` em `/api/plugin/v1/channels/{id}/messages/{message}` nas próprias mensagens (`messages.send`; apagar as de outras pessoas exige `messages.manage`). O plugin só alcança os canais do servidor da instalação e não menciona `@everyone`.
 - As mensagens do plugin aparecem com o nome e o ícone dele e o selo **Plugin**. Excluir o plugin apaga as mensagens dele.
 
-Ainda faltam o tempo real filtrado, comandos e ações de mensagem, a tela **Plugins** nas configurações do servidor, a loja e o SDK.
+- **Criar e editar pelo app:** em **Configurações › Meus plugins**. O editor monta o manifesto em cinco etapas e mostra a chave de assinatura uma vez.
+- **Comandos:** quem é membro vê os comandos dos plugins do servidor ao digitar `/` no campo de mensagem (`GET /api/servers/{id}/commands`). Ao enviar `/tocar lofi`, o app chama `POST /api/channels/{id}/commands`, e o texto depois do nome preenche a primeira opção. A API confere as opções pelo manifesto e entrega ao plugin `interaction.create`, com quem usou o comando e a sala de voz em que essa pessoa está. Se o plugin estiver desconectado, responde `503`. O plugin responde no canal com `POST /api/plugin/v1/interactions/{id}/reply`: até 5 mensagens em 15 minutos, sem precisar de `messages.send`.
+- **Tempo real do plugin:** `GET /api/plugin/v1/realtime` (WebSocket, com o token da instalação no `Authorization`), no máximo 2 conexões por instalação. Chegam por ali as interações e os eventos da sala de voz em que o plugin está. Remover ou excluir o plugin, ou tirar features numa versão nova, fecha a conexão.
+- **Voz (`voice.speak`):** o plugin entra nas salas do seu servidor com `{"type": "voice.join", "channelId"}` e negocia WebRTC com `voice.signal`, como os apps, usando os servidores ICE de `GET /api/plugin/v1/voice/config`. Ele aparece como participante ensurdecido e só envia áudio. O navegador não anexa microfone, tela nem câmera à conexão com ele, e o motor nativo nunca escreve nossas amostras para ele.
+- **Desenvolvimento:** com `PLUGINS_LOCAL_ENDPOINTS=true`, a API entrega as instalações em `127.0.0.1` por HTTP, qualquer que seja o domínio do manifesto, para testar plugins na própria máquina. Nunca ative em produção.
+- **Exemplo:** `examples/plugins/musica` toca músicas do Audius na sala de voz com `/tocar`, `/pular`, `/fila` e `/parar` (veja o README dele).
+
+Ainda faltam o tempo real filtrado de mensagens e membros (`messages.read` e `members.read` por eventos), as ações no menu da mensagem, a tela **Plugins** nas configurações do servidor, a loja e o SDK.
 
 ## Executar no Windows
 

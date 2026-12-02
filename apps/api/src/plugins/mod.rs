@@ -580,14 +580,8 @@ pub(crate) async fn install(
         "features": declared,
         "token": token,
     });
-    // The plugin must confirm it got the token; otherwise nothing is kept.
-    if let Err(error) = deliver(&state, &plugin, &manifest.endpoint, &delivery).await {
-        tracing::warn!(plugin = %plugin.id, %error, "O plugin não recebeu a instalação");
-        return Err(ApiError(
-            StatusCode::BAD_GATEWAY,
-            "O plugin não confirmou a instalação. Tente de novo mais tarde.".into(),
-        ));
-    }
+    // Kept before the delivery, so a plugin that connects as soon as it gets
+    // the token finds it; removed again when the plugin doesn't confirm.
     let row = plugin_installation::ActiveModel {
         id: Set(installation_id),
         plugin_id: Set(plugin.id),
@@ -607,6 +601,17 @@ pub(crate) async fn install(
         ),
         _ => e.into(),
     })?;
+    if let Err(error) = deliver(&state, &plugin, &manifest.endpoint, &delivery).await {
+        tracing::warn!(plugin = %plugin.id, %error, "O plugin não recebeu a instalação");
+        plugin_installation::Entity::delete_by_id(installation_id)
+            .exec(&state.db)
+            .await?;
+        state.realtime.revoke_installation(installation_id);
+        return Err(ApiError(
+            StatusCode::BAD_GATEWAY,
+            "O plugin não confirmou a instalação. Tente de novo mais tarde.".into(),
+        ));
+    }
     Ok((StatusCode::CREATED, Json(installation_view(&row, &plugin)?)))
 }
 

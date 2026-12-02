@@ -127,6 +127,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("GET", "/servers/{id}/commands") => per(60, 60),
         // Each connection subscribes to every event; reconnecting backs off.
         ("GET", "/plugin/v1/realtime") => per(30, 60),
+        // Each one may ask Cloudflare for TURN credentials.
+        ("GET", "/plugin/v1/voice/config") => per(30, 60),
         _ => None,
     }
 }
@@ -402,6 +404,7 @@ mod tests {
             (Method::POST, "/api/plugin/v1/interactions/{id}/reply"),
             (Method::GET, "/api/servers/{id}/commands"),
             (Method::GET, "/api/plugin/v1/realtime"),
+            (Method::GET, "/api/plugin/v1/voice/config"),
         ] {
             assert!(rule(&method, path).is_some(), "{method} {path}");
         }

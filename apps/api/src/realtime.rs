@@ -1410,6 +1410,12 @@ pub(crate) async fn ice_config(
     State(state): State<AppState>,
     Extension(user): Extension<UserView>,
 ) -> ApiResult<Json<Value>> {
+    ice_servers(&state, &user).await
+}
+
+/// STUN and TURN servers for a call participant (a person, or a plugin's
+/// installation): Cloudflare's TURN when configured, else our own.
+pub(crate) async fn ice_servers(state: &AppState, user: &UserView) -> ApiResult<Json<Value>> {
     if let Some(turn) = &state.turn {
         match turn.ice_servers().await {
             Ok(servers) => return Ok(Json(json!({ "iceServers": servers }))),
@@ -1419,7 +1425,7 @@ pub(crate) async fn ice_config(
             ),
         }
     }
-    own_ice_config(&user)
+    own_ice_config(user)
 }
 
 /// `STUN_URL` plus, when `TURN_URLS` is set, TURN REST credentials signed

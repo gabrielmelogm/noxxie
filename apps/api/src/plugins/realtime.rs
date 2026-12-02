@@ -45,6 +45,19 @@ pub(crate) async fn upgrade(
         .into_response())
 }
 
+/// `GET /plugin/v1/voice/config`: the ICE servers for the plugin's calls.
+pub(crate) async fn ice_config(
+    State(state): State<AppState>,
+    Extension(installation): Extension<Installation>,
+) -> ApiResult<Json<Value>> {
+    installation.require(Feature::VoiceSpeak)?;
+    let identity = UserView {
+        id: installation.id,
+        ..Default::default()
+    };
+    crate::realtime::ice_servers(&state, &identity).await
+}
+
 async fn command(
     state: &AppState,
     id: Uuid,

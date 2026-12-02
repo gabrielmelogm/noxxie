@@ -8293,6 +8293,11 @@ async fn plugin_commands_and_voice_rooms() {
         StatusCode::NOT_FOUND
     );
 
+    // Its calls use the same ICE servers as people's.
+    let (status, ice) = call(&app, "GET", "/plugin/v1/voice/config", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{ice}");
+    assert!(ice["iceServers"][0]["urls"].is_string());
+
     // In the voice room the plugin is a participant that only plays.
     emit(
         &mut plugin_ws,

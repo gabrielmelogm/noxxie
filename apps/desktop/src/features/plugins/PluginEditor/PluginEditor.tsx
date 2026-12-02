@@ -260,6 +260,7 @@ function Commands({ draft, info, onChange }: {
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [option, setOption] = useState("");
   const [commandError, setCommandError] = useState("");
   const [label, setLabel] = useState("");
   const [actionError, setActionError] = useState("");
@@ -267,12 +268,16 @@ function Commands({ draft, info, onChange }: {
 
   function addCommand() {
     const clean = name.trim().replace(/^\//, "");
-    const problem = commandProblem(clean, description, draft.commands);
+    const asks = option.trim().toLowerCase();
+    const problem = commandProblem(clean, description, draft.commands, asks);
     setCommandError(problem ?? "");
     if (problem) return;
-    onChange({ commands: [...draft.commands, { name: clean, description: description.trim() }] });
+    // The text typed after the command, e.g. `/tocar <musica>`.
+    const options = asks ? [{ name: asks, type: "string" as const, required: true, maxLength: 200 }] : undefined;
+    onChange({ commands: [...draft.commands, { name: clean, description: description.trim(), ...(options ? { options } : {}) }] });
     setName("");
     setDescription("");
+    setOption("");
   }
 
   function addAction() {
@@ -288,7 +293,7 @@ function Commands({ draft, info, onChange }: {
     <h4 className={styles.eyebrow}>Comandos</h4>
     {draft.commands.length ? <ul className={styles.list} aria-label="Comandos">
       {draft.commands.map(command => <li key={command.name} className={styles.item}>
-        <code>/{command.name}</code>
+        <code>/{command.name}{command.options?.[0] ? ` <${command.options[0].name}>` : ""}</code>
         <span>{command.description}{command.options?.length ? ` · ${command.options.length} ${command.options.length === 1 ? "opção" : "opções"}` : ""}</span>
         <button type="button" className="icon-button small" aria-label={`Remover /${command.name}`}
           onClick={() => onChange({ commands: draft.commands.filter(other => other !== command) })}><Trash2 size={16} /></button>
@@ -297,6 +302,8 @@ function Commands({ draft, info, onChange }: {
     <form className={styles.addRow} onSubmit={event => { event.preventDefault(); addCommand(); }}>
       <input aria-label="Nome do novo comando" placeholder="/placar" value={name} spellCheck={false} onChange={event => setName(event.target.value)} />
       <input aria-label="Descrição do novo comando" placeholder="O que o comando faz" maxLength={LIMITS.commandDescription} value={description} onChange={event => setDescription(event.target.value)} />
+      <input aria-label="Texto pedido pelo novo comando (opcional)" title="O que a pessoa escreve depois do comando, como /tocar musica" placeholder="Texto pedido (opcional)"
+        maxLength={32} value={option} spellCheck={false} onChange={event => setOption(event.target.value)} />
       <button type="submit" className="button secondary"><Plus size={16} />Adicionar</button>
     </form>
     {commandError && <p className="field-error" role="alert">{commandError}</p>}

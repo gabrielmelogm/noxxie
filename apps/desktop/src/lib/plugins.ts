@@ -153,9 +153,10 @@ export function problems(draft: PluginDraft): Problem[] {
   return found.filter((problem, index) => found.findIndex(other => other.message === problem.message) === index);
 }
 
-/** Why a new command can't be added, or null. */
-export function commandProblem(name: string, description: string, existing: PluginCommand[]): string | null {
+/** Why a new command can't be added, or null. `option`: the text it asks for, if any. */
+export function commandProblem(name: string, description: string, existing: PluginCommand[], option = ""): string | null {
   if (!IDENTIFIER.test(name) || name.length > 32) return "Use até 32 letras minúsculas, números, hífens ou sublinhados, começando por uma letra.";
+  if (option && (!IDENTIFIER.test(option) || option.length > 32)) return "Nomeie o texto pedido com letras minúsculas, números, hífens ou sublinhados, como musica.";
   if (existing.some(command => command.name === name)) return "Já existe um comando com esse nome.";
   if (!textOk(description, LIMITS.commandDescription)) return `Descreva o comando em até ${LIMITS.commandDescription} caracteres.`;
   if (existing.length >= LIMITS.commands) return `Um plugin pode ter até ${LIMITS.commands} comandos.`;

@@ -60,8 +60,9 @@ describe("my plugins", () => {
     await ui.click(within(dialog).getByRole("button", { name: "Continuar" }));
     await ui.type(within(dialog).getByRole("textbox", { name: "Nome do novo comando" }), "/placar");
     await ui.type(within(dialog).getByRole("textbox", { name: "Descrição do novo comando" }), "Mostra o placar");
+    await ui.type(within(dialog).getByRole("textbox", { name: "Texto pedido pelo novo comando (opcional)" }), "sala");
     await ui.click(within(dialog).getAllByRole("button", { name: "Adicionar" })[0]);
-    expect(within(within(dialog).getByRole("list", { name: "Comandos" })).getByText("/placar")).toBeVisible();
+    expect(within(within(dialog).getByRole("list", { name: "Comandos" })).getByText("/placar <sala>")).toBeVisible();
     expect(within(dialog).getByText("interaction.create")).toBeVisible();
 
     // Creating without an endpoint points to the step that misses it.
@@ -78,7 +79,7 @@ describe("my plugins", () => {
     expect(create.mock.calls[0][0]).toEqual({
       manifestVersion: 1, id: "placar-de-fala", name: "Placar de fala", version: "1.0.0", description: "Mostra quem mais falou.",
       author: { name: "Levi" }, endpoint: "https://placar.exemplo.dev/noxxie",
-      features: { "messages.send": {}, "messages.read": { reason: "Contar votos." }, commands: [{ name: "placar", description: "Mostra o placar" }] },
+      features: { "messages.send": {}, "messages.read": { reason: "Contar votos." }, commands: [{ name: "placar", description: "Mostra o placar", options: [{ name: "sala", type: "string", required: true, maxLength: 200 }] }] },
     });
     expect(await within(dialog).findByText("nxs_segredo")).toBeVisible();
     // The draft is gone once the plugin exists.
