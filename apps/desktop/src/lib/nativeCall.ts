@@ -60,8 +60,8 @@ export const nativeCall = {
   },
   /** Ends call `id`; a late leave never ends the call that replaced it. */
   leave: (id?: number) => invoke<void>("call_leave", { id: id ?? null }),
-  /** Connects to exactly these peers. */
-  peers: (selfId: string, peerIds: string[]) => invoke<void>("call_peers", { selfId, peerIds }),
+  /** Connects to exactly these peers; `listenOnly` (plugins) get none of our media. */
+  peers: (selfId: string, peerIds: string[], listenOnly: string[] = []) => invoke<void>("call_peers", { selfId, peerIds, listenOnly }),
   signal: (peerId: string, data: SignalData) => invoke<void>("call_signal", { peerId, data }),
   mute: (muted: boolean) => invoke<void>("call_mute", { muted }),
   deafen: (deafened: boolean) => invoke<void>("call_deafen", { deafened }),

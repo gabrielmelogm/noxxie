@@ -386,7 +386,8 @@ impl CallEngine {
     }
 
     /// Connects to exactly these peers (everyone else in the call).
-    pub fn set_peers(&self, self_id: &str, peer_ids: &[String]) {
+    /// `listen_only` are plugins: they get none of our media.
+    pub fn set_peers(&self, self_id: &str, peer_ids: &[String], listen_only: &[String]) {
         let mut current = self.session();
         let Some(session) = current.as_mut() else {
             return;
@@ -417,6 +418,7 @@ impl CallEngine {
                 self_id.to_owned(),
                 session.ice_servers.clone(),
                 session.shared.clone(),
+                listen_only.contains(id),
             );
             session.peers.insert(id.clone(), peer);
         }

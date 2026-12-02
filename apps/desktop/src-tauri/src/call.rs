@@ -67,8 +67,13 @@ pub mod native {
     }
 
     #[tauri::command]
-    pub fn call_peers(engine: State<'_, CallEngine>, self_id: String, peer_ids: Vec<String>) {
-        engine.set_peers(&self_id, &peer_ids);
+    pub fn call_peers(
+        engine: State<'_, CallEngine>,
+        self_id: String,
+        peer_ids: Vec<String>,
+        listen_only: Option<Vec<String>>,
+    ) {
+        engine.set_peers(&self_id, &peer_ids, &listen_only.unwrap_or_default());
     }
 
     #[tauri::command]

@@ -222,6 +222,8 @@ interface Peer {
   candidates: RTCIceCandidateInit[];
   queue: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
+  /** A plugin playing audio in the room: nothing of ours (voice, screen, camera) goes to it. */
+  plugin?: boolean;
 }
 
 function preference(key: string) {
@@ -813,7 +815,7 @@ export class Voice {
   }
 
   private sendScreen(peer: Peer) {
-    if (!this.share || peer.screenSender) return;
+    if (!this.share || peer.screenSender || peer.plugin) return;
     peer.screenSender = this.sendVideo(peer, this.share, this.shareBitrate);
     if (peer.screenPaused) void peer.screenSender.replaceTrack(null).catch(() => {});
     this.sendScreenAudio(peer);
@@ -821,7 +823,7 @@ export class Voice {
 
   /** The screen's audio goes in the screen's stream: peers know what it is and keep it in sync. */
   private sendScreenAudio(peer: Peer) {
-    if (!this.share || !this.shareAudio || peer.screenAudioSender) return;
+    if (!this.share || !this.shareAudio || peer.screenAudioSender || peer.plugin) return;
     peer.screenAudioSender = this.sendVideo(peer, { stream: this.share.stream, track: this.shareAudio.track }, SCREEN_AUDIO_BITRATE);
     if (peer.screenPaused) void peer.screenAudioSender.replaceTrack(null).catch(() => {});
   }
@@ -1087,7 +1089,7 @@ export class Voice {
   }
 
   private sendCamera(peer: Peer) {
-    if (!this.cameraShare || peer.cameraSender) return;
+    if (!this.cameraShare || peer.cameraSender || peer.plugin) return;
     peer.cameraSender = this.sendVideo(peer, this.cameraShare, CAMERA_QUALITIES[this.state.cameraQuality].bitrate);
   }
 
@@ -1382,7 +1384,7 @@ export class Voice {
     }
   }
 
-  private nativePeers(ids: Set<string>) {
+  private nativePeers(ids: Set<string>, plugins: Set<string> = new Set()) {
     for (const id of [...this.nativeStates.keys()]) {
       if (ids.has(id)) continue;
       this.nativeStates.delete(id);
@@ -1393,7 +1395,7 @@ export class Voice {
       this.remoteVideo("camera", id);
     }
     for (const id of ids) if (!this.nativeStates.has(id)) this.nativeStates.set(id, "new");
-    void nativeCall.peers(this.peerId, [...ids]).catch(error => this.fail(voiceError(error)));
+    void nativeCall.peers(this.peerId, [...ids], [...ids].filter(id => plugins.has(id))).catch(error => this.fail(voiceError(error)));
   }
 
   private remoteTrack(id: string, peer: Peer, track: MediaStreamTrack, source: VideoSource) {
@@ -1541,26 +1543,27 @@ export class Voice {
       this.update({ pausedScreens });
     }
     const ids = new Set(participants.filter(p => p.peerId !== this.peerId).map(p => p.peerId));
+    const plugins = new Set(participants.filter(p => p.user.plugin).map(p => p.peerId));
     if (this.nativeId !== undefined) {
-      this.nativePeers(ids);
+      this.nativePeers(ids, plugins);
       ids.forEach(id => { this.applyVoiceVolume(id); this.applyScreenVolume(id); });
       this.connectionState();
       return;
     }
     for (const id of this.peers.keys()) if (!ids.has(id)) this.removePeer(id);
-    for (const id of ids) if (!this.peers.has(id)) this.addPeer(id);
+    for (const id of ids) if (!this.peers.has(id)) this.addPeer(id, plugins.has(id));
     // Someone may have been silenced or freed by the moderation.
     ids.forEach(id => this.applyVoiceVolume(id));
     this.connectionState();
   }
 
-  private addPeer(id: string) {
+  private addPeer(id: string, plugin = false) {
     if (!this.stream) return;
     const pc = new RTCPeerConnection({ iceServers: this.iceServers });
     const audio = new Audio();
     audio.autoplay = true;
     audio.muted = this.state.deafened;
-    const peer: Peer = { pc, audio, streams: {}, makingOffer: false, ignoreOffer: false, settingAnswer: false, candidates: [], queue: Promise.resolve() };
+    const peer: Peer = { pc, audio, streams: {}, makingOffer: false, ignoreOffer: false, settingAnswer: false, candidates: [], queue: Promise.resolve(), plugin };
     this.peers.set(id, peer);
     pc.onicecandidate = event => {
       if (event.candidate && this.peers.get(id) === peer) {
@@ -1623,6 +1626,12 @@ export class Voice {
       }
       this.connectionState();
     };
+    if (plugin) {
+      // Only its audio comes in. As the first offerer we still need an audio
+      // line; when it offers, its own line is answered without a track.
+      if (this.peerId < id) pc.addTransceiver("audio", { direction: "recvonly" });
+      return;
+    }
     this.stream.getTracks().forEach(track => pc.addTrack(track, this.stream!));
     this.sendScreen(peer);
     this.sendCamera(peer);

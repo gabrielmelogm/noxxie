@@ -887,3 +887,16 @@ export interface PluginInstallation {
   /** Declared after the approval: "Este plugin pede novas permissões" until approved again. */
   pending: PluginFeature[];
 }
+
+/** A plugin's command, as the message field offers it (`GET /servers/{id}/commands`). */
+export interface ServerCommand {
+  pluginId: string;
+  /** The plugin as its messages show it. */
+  plugin: User;
+  name: string;
+  description: string;
+  options?: PluginCommandOption[];
+}
+
+/** A command option's value: text, a number or yes/no. */
+export type CommandOptionValue = string | number | boolean;

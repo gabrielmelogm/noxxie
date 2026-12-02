@@ -174,6 +174,8 @@ export default {
   profileOf: "Perfil de {name}",
   importedFromDiscord: "Mensaje importado de Discord",
   pluginMessage: "Mensaje de un plugin instalado en el servidor",
+  commands: "Comandos",
+  commandNeedsOption: "Escribe {option} después de /{command}.",
   editHint: "Esc para {cancel} · Enter para {save}",
   editCancel: "cancelar",
   editSave: "guardar",

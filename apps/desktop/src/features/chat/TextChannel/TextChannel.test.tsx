@@ -330,6 +330,39 @@ describe("text chat", () => {
     expect(onRead).toHaveBeenCalledWith("1", 0);
   });
 
+  it("runs a plugin's command typed in the field instead of sending it", async () => {
+    const ui = userEvent.setup();
+    const plugin = { id: "plugin-1", name: "Música", plugin: true };
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [], hasMore: false });
+    vi.spyOn(api, "serverCommands").mockResolvedValue([
+      { pluginId: "plugin-1", plugin, name: "tocar", description: "Toca uma música", options: [{ name: "musica", type: "string", required: true }] },
+      { pluginId: "plugin-1", plugin, name: "parar", description: "Para a música" },
+    ]);
+    const run = vi.spyOn(api, "runCommand").mockRejectedValueOnce(new Error("O plugin Música está offline agora.")).mockResolvedValue({ id: "i1" });
+    const send = vi.spyOn(api, "sendMessage");
+    render(<TextChannel channel={{ ...channel, serverId: "server-commands" }} realtime={realtime().client} revision={1} />);
+    const field = screen.getByRole("textbox");
+    await ui.type(field, "/to");
+    const list = await screen.findByRole("listbox", { name: "Comandos" });
+    expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual([expect.stringContaining("/tocar musica")]);
+    await ui.keyboard("{Tab}");
+    expect(field).toHaveValue("/tocar ");
+    // The option is required.
+    await ui.keyboard("{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Escreva musica depois de /tocar.");
+    await ui.type(field, "lofi{Enter}");
+    // A failure brings the text back with the reason.
+    expect(await screen.findByText(/está offline/)).toBeVisible();
+    expect(field).toHaveValue("/tocar lofi");
+    await ui.keyboard("{Enter}");
+    await waitFor(() => expect(run).toHaveBeenLastCalledWith("channel-1", "plugin-1", "tocar", { musica: "lofi" }));
+    expect(field).toHaveValue("");
+    // Unknown commands are messages.
+    send.mockResolvedValue({ ...chat("9", "/shrug"), clientId: "x" });
+    await ui.type(field, "/shrug{Enter}");
+    await waitFor(() => expect(send).toHaveBeenCalledWith("channel-1", expect.any(String), "/shrug"));
+  });
+
   it("names the other person in a direct conversation", async () => {
     vi.spyOn(api, "messages").mockResolvedValue({ messages: [], hasMore: false });
     const dm = { id: "dm-1", serverId: null, name: "dm", type: "dm" as const };
