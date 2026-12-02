@@ -6,6 +6,15 @@ import { formatDuration, search } from "./audius.mjs";
 import { Player } from "./player.mjs";
 import { Room } from "./room.mjs";
 
+/**
+ * What to search for in `/tocar`: the `musica` option, or the first text
+ * option whatever its name, so a manifest that calls it otherwise still works.
+ */
+export function songQuery(options = {}) {
+  const text = options.musica ?? Object.values(options).find(value => typeof value === "string") ?? "";
+  return String(text).trim();
+}
+
 /** How long the plugin stays alone in a room before leaving. */
 const ALONE_MS = 60_000;
 
@@ -205,7 +214,7 @@ export class Installation {
   }
 
   async play(interaction) {
-    const query = String(interaction.options?.musica ?? "").trim();
+    const query = songQuery(interaction.options);
     const room = interaction.voiceChannelId;
     if (!room) return this.reply(interaction, "Entre numa sala de voz e peça de novo, para eu saber onde tocar. 🎧");
     if (this.room && this.room.channelId !== room && this.player.current) {

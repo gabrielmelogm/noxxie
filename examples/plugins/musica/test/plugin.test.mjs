@@ -59,6 +59,13 @@ test("asks ffmpeg for Opus RTP at real-time speed", () => {
   assert.ok(args.includes("volume=0.35"));
 });
 
+test("searches for the /tocar text whatever the option is called", async () => {
+  const { songQuery } = await import("../src/installation.mjs");
+  assert.equal(songQuery({ musica: " lofi " }), "lofi");
+  assert.equal(songQuery({ muaica: "jazz" }), "jazz");
+  assert.equal(songQuery({}), "");
+});
+
 test("reads Audius tracks and formats durations", () => {
   const track = toTrack({ id: "9OoxA", title: "chill lofi set", duration: 2330, user: { name: "Lofi Army" }, permalink: "/lofiarmy/set" });
   assert.equal(track.artist, "Lofi Army");
