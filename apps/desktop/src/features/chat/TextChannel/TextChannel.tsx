@@ -8,7 +8,7 @@ import { dayLabel, messageTime } from "@/lib/display";
 import { fileProblem, MAX_FILES_PER_MESSAGE, uploadFile } from "@/lib/files";
 import type { Realtime } from "@/lib/realtime";
 import { encodeMentions, everyoneMatches, mentionMatches, mentionQuery, mentionsEveryone, mentionText } from "@/lib/mentions";
-import { commandMatches, commandQuery, parseCommand, useServerCommands } from "@/lib/commands";
+import { commandMatches, commandQuery, forgetServerCommands, parseCommand, useServerCommands } from "@/lib/commands";
 import { nameColor } from "@/lib/roles";
 import { EmojiPicker } from "@/features/chat/EmojiPicker";
 import { GifImage, GifPicker } from "@/features/chat/GifPicker";
@@ -269,6 +269,10 @@ export function TextChannel({ channel, realtime, revision, self, focusId, readSt
   const [mentionIndex, setMentionIndex] = useState(0);
   /** The plugins' `/commands` of the open server, and the highlighted one. */
   const commands = useServerCommands(peer ? null : channel.serverId);
+  // A plugin installed, removed or updated changes what the field offers.
+  useEffect(() => realtime.onEvent(event => {
+    if (event.type === "commands.updated") forgetServerCommands(event.serverId);
+  }), [realtime]);
   const [commandIndex, setCommandIndex] = useState(0);
   /** The `/name` whose suggestions were closed with Esc. */
   const [commandDismissed, setCommandDismissed] = useState<string | null>(null);

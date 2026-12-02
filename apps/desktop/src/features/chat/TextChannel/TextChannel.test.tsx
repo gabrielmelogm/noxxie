@@ -363,6 +363,22 @@ describe("text chat", () => {
     await waitFor(() => expect(send).toHaveBeenCalledWith("channel-1", expect.any(String), "/shrug"));
   });
 
+  it("offers a plugin's commands as soon as it is installed", async () => {
+    const ui = userEvent.setup();
+    const plugin = { id: "plugin-1", name: "Música", plugin: true };
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [], hasMore: false });
+    const list = vi.spyOn(api, "serverCommands").mockResolvedValueOnce([])
+      .mockResolvedValue([{ pluginId: "plugin-1", plugin, name: "tocar", description: "Toca uma música" }]);
+    const live = realtime();
+    render(<TextChannel channel={{ ...channel, serverId: "server-installed" }} realtime={live.client} revision={1} />);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await ui.type(screen.getByRole("textbox"), "/to");
+    expect(screen.queryByRole("listbox", { name: "Comandos" })).not.toBeInTheDocument();
+    // Installed while the channel was open.
+    live.emit({ type: "commands.updated", serverId: "server-installed" });
+    expect(await screen.findByRole("listbox", { name: "Comandos" })).toHaveTextContent("/tocar");
+  });
+
   it("names the other person in a direct conversation", async () => {
     vi.spyOn(api, "messages").mockResolvedValue({ messages: [], hasMore: false });
     const dm = { id: "dm-1", serverId: null, name: "dm", type: "dm" as const };

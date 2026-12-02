@@ -725,6 +725,8 @@ export type RealtimeEvent =
   | { type: "server.deleted"; serverId: string; serverName: string }
   /** The user was banned from a server. */
   | { type: "server.banned"; serverId: string; serverName: string }
+  /** The commands of a server's plugins changed (installed, removed or a new version). */
+  | { type: "commands.updated"; serverId: string }
   /** The user left a server, possibly on another device. */
   | { type: "server.left"; serverId: string; serverName: string };
 

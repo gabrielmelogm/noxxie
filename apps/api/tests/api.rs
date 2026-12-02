@@ -8365,6 +8365,11 @@ async fn plugin_commands_and_voice_rooms() {
             break;
         }
     }
+    // Members drop the commands they had in the message field.
+    assert_eq!(
+        event(&mut bia_ws, "commands.updated").await["serverId"],
+        server_id
+    );
     assert_eq!(
         call(
             &app,

@@ -75,6 +75,22 @@ fn granted(
         .collect()
 }
 
+/// Tells the members of these servers that their plugins' commands changed,
+/// so the message field offers the new list.
+async fn commands_changed(state: &AppState, servers: impl IntoIterator<Item = Uuid>) {
+    for server in servers.into_iter().collect::<BTreeSet<_>>() {
+        match crate::servers::member_ids(&state.db, server).await {
+            Ok(members) => state.realtime.publish_users(
+                &members,
+                serde_json::json!({ "type": "commands.updated", "serverId": server }),
+            ),
+            Err(error) => {
+                tracing::warn!(error = %error.1, "Não foi possível avisar a mudança dos comandos")
+            }
+        }
+    }
+}
+
 /// A feature as the consent screen shows it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -356,6 +372,7 @@ pub(crate) async fn update(
         .all(&tx)
         .await?;
     let mut revoked = Vec::new();
+    let servers: Vec<Uuid> = installations.iter().map(|i| i.server_id).collect();
     for installation in installations {
         let approved: BTreeSet<Feature> =
             serde_json::from_value(installation.granted_features.clone()).unwrap_or_default();
@@ -378,6 +395,7 @@ pub(crate) async fn update(
     for installation in revoked {
         state.realtime.revoke_installation(installation);
     }
+    commands_changed(&state, servers).await;
     if let Some(old) = replaced {
         files::discard(&state, old).await;
     }
@@ -415,9 +433,10 @@ pub(crate) async fn remove(
     plugin::Entity::delete_by_id(plugin.id)
         .exec(&state.db)
         .await?;
-    for installation in installations {
+    for installation in &installations {
         state.realtime.revoke_installation(installation.id);
     }
+    commands_changed(&state, installations.iter().map(|i| i.server_id)).await;
     if let Some(icon) = plugin.icon_url.as_deref().and_then(files::stored_id) {
         files::discard(&state, icon).await;
     }
@@ -567,6 +586,7 @@ pub(crate) async fn install(
         active.granted_features = Set(granted_json);
         active.approved_version = Set(manifest.version.clone());
         let row = active.update(&state.db).await?;
+        commands_changed(&state, [server.id]).await;
         return Ok((StatusCode::OK, Json(installation_view(&row, &plugin)?)));
     }
 
@@ -612,6 +632,7 @@ pub(crate) async fn install(
             "O plugin não confirmou a instalação. Tente de novo mais tarde.".into(),
         ));
     }
+    commands_changed(&state, [server.id]).await;
     Ok((StatusCode::CREATED, Json(installation_view(&row, &plugin)?)))
 }
 
@@ -632,6 +653,7 @@ pub(crate) async fn uninstall(
         .exec(&state.db)
         .await?;
     state.realtime.revoke_installation(installation.id);
+    commands_changed(&state, [installation.server_id]).await;
     // Telling the plugin is a courtesy: the token already stopped working.
     if let Some(plugin) = plugin::Entity::find_by_id(plugin_id).one(&state.db).await? {
         if let Ok(manifest) = stored_manifest(&plugin) {

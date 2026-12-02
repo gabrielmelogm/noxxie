@@ -2,12 +2,20 @@ import { useEffect, useState } from "react";
 import type { CommandOptionValue, ServerCommand } from "@noxxie/shared";
 import { api } from "./api";
 
-/** The commands of each server, fetched once per session and shared by its channels. */
+/** The commands of each server, fetched once and shared by its channels until they change. */
 const cache = new Map<string, Promise<ServerCommand[]>>();
+/** Channels showing a server's commands, told when the list must be fetched again. */
+const watchers = new Set<(serverId: string | undefined) => void>();
 
 /** The commands of the server's plugins; empty outside servers or while loading. */
 export function useServerCommands(serverId: string | null | undefined): ServerCommand[] {
   const [commands, setCommands] = useState<ServerCommand[]>([]);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const watcher = (changed: string | undefined) => { if (!changed || changed === serverId) setRevision(value => value + 1); };
+    watchers.add(watcher);
+    return () => { watchers.delete(watcher); };
+  }, [serverId]);
   useEffect(() => {
     setCommands([]);
     if (!serverId) return;
@@ -21,13 +29,17 @@ export function useServerCommands(serverId: string | null | undefined): ServerCo
     }
     request.then(found => { if (alive) setCommands(found); }, () => {});
     return () => { alive = false; };
-  }, [serverId]);
+  }, [serverId, revision]);
   return commands;
 }
 
-/** Forgets the cached commands, e.g. after a plugin was installed or removed. */
+/**
+ * Forgets the cached commands, e.g. after a plugin was installed or removed
+ * (`commands.updated`), and fetches them again where they are shown.
+ */
 export function forgetServerCommands(serverId?: string) {
   if (serverId) cache.delete(serverId); else cache.clear();
+  watchers.forEach(watcher => watcher(serverId));
 }
 
 /** The `/name` being typed as the whole field, before any space; null otherwise. */

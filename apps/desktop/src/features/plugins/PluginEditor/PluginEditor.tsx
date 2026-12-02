@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, Copy, ImagePlus, Plus, Trash2, X } from "lucide-react";
 import type { OwnPlugin, PluginFeatureInfo, Server, User } from "@noxxie/shared";
 import { api, message } from "@/lib/api";
+import { forgetServerCommands } from "@/lib/commands";
 import { fileProblem, isImage, uploadFile } from "@/lib/files";
 import {
   actionProblem, commandProblem, declared, emptyDraft, fromPlugin, GRANT_FEATURES, LIMITS, monogram, PLUGIN_STEPS, problems,
@@ -425,6 +426,8 @@ function TestInstall({ plugin, draft }: { plugin: OwnPlugin; draft: PluginDraft 
     setStatus(current => ({ ...current, [server.id]: { busy: true } }));
     try {
       await api.installPlugin(server.id, plugin.id, declared(draft));
+      // The server's channels offer the plugin's commands right away.
+      forgetServerCommands(server.id);
       setStatus(current => ({ ...current, [server.id]: { done: true } }));
     } catch (cause) {
       setStatus(current => ({ ...current, [server.id]: { error: message(cause) } }));
