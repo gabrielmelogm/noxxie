@@ -5,6 +5,7 @@ import { api, message } from "./api";
 import { nativeAudio } from "./audio";
 import { cameraError, stopStream } from "./camera";
 import { micChain, type MicChain } from "./micChain";
+import { DENOISER_RATE, loadDenoiser } from "./denoiser";
 import { nativeCamera, type CameraClaim } from "./nativeCamera";
 import { deviceInfos, nativeCall, type CallEvent, type VideoSource } from "./nativeCall";
 import { nativeScreen, type ScreenClaim } from "./nativeScreen";
@@ -395,14 +396,18 @@ export interface AudioProcessing {
   noiseSuppression: boolean;
   echoCancellation: boolean;
   autoGainControl: boolean;
+  /** With `noiseSuppression`, RNNoise instead of WebRTC's NS (`denoiser.ts`, or the native engine's). */
+  advancedNoiseSuppression: boolean;
 }
 
-const PROCESSING_DEFAULTS: AudioProcessing = { noiseSuppression: true, echoCancellation: true, autoGainControl: true };
+const PROCESSING_DEFAULTS: AudioProcessing = {
+  noiseSuppression: true, echoCancellation: true, autoGainControl: true, advancedNoiseSuppression: false,
+};
 
 /**
  * Capture processing switches from the settings screen. The native engine
  * (Linux) runs WebRTC's processing itself; WebView2 gets them as
- * `getUserMedia` constraints. Both apply them during a call (`Voice.setProcessing`).
+ * `getUserMedia` constraints, and RNNoise runs in an AudioWorklet. Both apply them during a call (`Voice.setProcessing`).
  */
 export function audioProcessing(): AudioProcessing {
   try {
@@ -411,8 +416,22 @@ export function audioProcessing(): AudioProcessing {
       noiseSuppression: saved.noiseSuppression ?? PROCESSING_DEFAULTS.noiseSuppression,
       echoCancellation: saved.echoCancellation ?? PROCESSING_DEFAULTS.echoCancellation,
       autoGainControl: saved.autoGainControl ?? PROCESSING_DEFAULTS.autoGainControl,
+      advancedNoiseSuppression: saved.advancedNoiseSuppression ?? PROCESSING_DEFAULTS.advancedNoiseSuppression,
     };
   } catch { return { ...PROCESSING_DEFAULTS }; }
+}
+
+/** The switches WebView2 knows as `getUserMedia` constraints. */
+function captureConstraints({ noiseSuppression, echoCancellation, autoGainControl }: AudioProcessing) {
+  return { noiseSuppression, echoCancellation, autoGainControl };
+}
+
+/**
+ * The call's AudioContext at 48 kHz, like Opus, which RNNoise (the advanced
+ * noise suppression) needs; at the device's rate where that is refused.
+ */
+function callContext() {
+  try { return new AudioContext({ sampleRate: DENOISER_RATE }); } catch { return new AudioContext(); }
 }
 
 export function saveAudioProcessing(value: AudioProcessing) {
@@ -626,12 +645,15 @@ export class Voice {
     this.realtime.send(command);
   }
 
-  private capture(inputId: string) {
+  /** Opens the microphone; with `denoised`, RNNoise replaces the browser's noise suppression. */
+  private capture(inputId: string, denoised: boolean) {
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") {
       throw new Error(voice.t("webrtcUnavailable"));
     }
+    const constraints = captureConstraints(audioProcessing());
+    if (denoised) constraints.noiseSuppression = false;
     return navigator.mediaDevices.getUserMedia({
-      audio: { deviceId: inputId ? { exact: inputId } : undefined, ...audioProcessing() },
+      audio: { deviceId: inputId ? { exact: inputId } : undefined, ...constraints },
       video: false,
     });
   }
@@ -648,7 +670,7 @@ export class Voice {
       const native = await this.isNative();
       if (generation !== this.generation) return;
       if (!native) {
-        this.context = new AudioContext();
+        this.context = callContext();
         void this.context.resume().catch(() => {});
       }
       this.deadline = setTimeout(() => this.fail(voice.t("voiceTimeout")), 30_000);
@@ -713,13 +735,18 @@ export class Voice {
     this.update({ status: "error", channel, error });
   }
 
-  /** Opens the microphone and its gate; `undefined` when the call was left meanwhile. */
+  /** Opens the microphone, RNNoise and its gate; `undefined` when the call was left meanwhile. */
   private async openMic(inputId: string, generation: number) {
-    const raw = await this.capture(inputId);
+    const processing = audioProcessing();
+    // Loaded first: where it cannot run, the browser's noise suppression stays on.
+    const denoiser = processing.noiseSuppression && processing.advancedNoiseSuppression
+      ? await loadDenoiser(this.context) : undefined;
+    if (generation !== this.generation) return;
+    const raw = await this.capture(inputId, !!denoiser);
     if (generation !== this.generation) { raw.getTracks().forEach(track => track.stop()); return; }
     const gate = gateSettings(this.state.input);
     // Without the worklet the microphone still works, at its own level.
-    const mic = await micChain(this.context, raw, gate).catch(() => micChain(undefined, raw, gate));
+    const mic = await micChain(this.context, raw, gate, denoiser).catch(() => micChain(undefined, raw, gate));
     if (generation !== this.generation) { mic.stop(); return; }
     return mic;
   }

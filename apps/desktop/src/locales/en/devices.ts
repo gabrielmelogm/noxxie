@@ -102,6 +102,8 @@ export default {
   processing: "Audio processing",
   noiseSuppression: "Noise suppression",
   noiseSuppressionHint: "Reduces fans, hiss and other steady background noise",
+  advancedNoiseSuppression: "Advanced noise suppression",
+  advancedNoiseSuppressionHint: "Uses a neural network to also remove typing, clicks and other noise that comes and goes",
   echoCancellation: "Echo cancellation",
   echoCancellationHint: "Keeps your voice from coming back through the speakers",
   autoGain: "Automatic gain",

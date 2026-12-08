@@ -42,7 +42,7 @@ export interface CallConfig {
   muted: boolean;
   deafened: boolean;
   input: GateSettings;
-  /** Echo cancellation, noise suppression and automatic gain on the microphone. */
+  /** Echo cancellation, noise suppression (WebRTC's or RNNoise) and automatic gain on the microphone. */
   processing: AudioProcessing;
   /** From 0 to 1. */
   outputVolume: number;

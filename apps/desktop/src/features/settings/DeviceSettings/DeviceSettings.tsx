@@ -175,6 +175,9 @@ export function DeviceSettings({ inCall = false, callDevices, userName: name, vo
       <h2 id="processing-title" className="settings-section-title">{t("processing")}</h2>
       <div className="switch-list">
         <Switch id="noise" label={t("noiseSuppression")} description={t("noiseSuppressionHint")} checked={processing.noiseSuppression} onChange={toggle("noiseSuppression")} />
+        <Switch id="noise-advanced" label={t("advancedNoiseSuppression")} description={t("advancedNoiseSuppressionHint")}
+          checked={processing.noiseSuppression && processing.advancedNoiseSuppression} disabled={!processing.noiseSuppression}
+          onChange={toggle("advancedNoiseSuppression")} />
         <Switch id="echo" label={t("echoCancellation")} description={t("echoCancellationHint")} checked={processing.echoCancellation} onChange={toggle("echoCancellation")} />
         <Switch id="gain" label={t("autoGain")} description={t("autoGainHint")} checked={processing.autoGainControl} onChange={toggle("autoGainControl")} />
       </div>

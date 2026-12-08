@@ -34,6 +34,8 @@ vi.mock("./screenAudio", () => ({
   opusStereo: (sdp: string) => `${sdp}[stereo]`,
 }));
 
+const denoiser = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock("./denoiser", async original => ({ ...await original<typeof import("./denoiser")>(), loadDenoiser: denoiser.load }));
 const sounds = vi.hoisted(() => ({ playMicSound: vi.fn(), playScreenSound: vi.fn(), playLeaveSound: vi.fn(), playVoiceConnectSound: vi.fn() }));
 vi.mock("./notifications", () => sounds);
 
@@ -527,6 +529,30 @@ describe("screen sharing in a call", () => {
     caioPeer.onconnectionstatechange?.();
     expect(asked("caio").at(-1)).toBe(true);
     voice.dispose();
+  });
+
+  it("turns the browser's noise suppression off where RNNoise runs instead", async () => {
+    const { voice } = await inCall();
+    const getUserMedia = vi.mocked(navigator.mediaDevices.getUserMedia);
+    denoiser.load.mockResolvedValueOnce({ wasmBinary: new ArrayBuffer(4) });
+    getUserMedia.mockResolvedValueOnce(stream().media);
+    await voice.setProcessing({ advancedNoiseSuppression: true });
+    expect(denoiser.load).toHaveBeenLastCalledWith(expect.any(AudioContext));
+    expect(getUserMedia).toHaveBeenLastCalledWith({
+      audio: { deviceId: undefined, noiseSuppression: false, echoCancellation: true, autoGainControl: true },
+      video: false,
+    });
+    // RNNoise could not load: the browser's noise suppression stays.
+    denoiser.load.mockResolvedValueOnce(undefined);
+    getUserMedia.mockResolvedValueOnce(stream().media);
+    await voice.setProcessing({ echoCancellation: false });
+    expect(getUserMedia).toHaveBeenLastCalledWith({
+      audio: { deviceId: undefined, noiseSuppression: true, echoCancellation: false, autoGainControl: true },
+      video: false,
+    });
+    denoiser.load.mockClear();
+    await voice.setProcessing({ noiseSuppression: false });
+    expect(denoiser.load).not.toHaveBeenCalled();
   });
 
   it("reopens the microphone with new processing switches and sends it to every peer", async () => {
@@ -1367,12 +1393,14 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     localStorage.setItem("noxxie.voice.processing", JSON.stringify({ noiseSuppression: false }));
     const { voice, engine } = await inNativeCall();
     expect(engine.join).toHaveBeenCalledWith(expect.objectContaining({
-      processing: { noiseSuppression: false, echoCancellation: true, autoGainControl: true },
+      processing: { noiseSuppression: false, echoCancellation: true, autoGainControl: true, advancedNoiseSuppression: false },
     }), expect.any(Function));
     await voice.setProcessing({ autoGainControl: false });
-    expect(engine.setProcessing).toHaveBeenLastCalledWith({ noiseSuppression: false, echoCancellation: true, autoGainControl: false });
+    expect(engine.setProcessing).toHaveBeenLastCalledWith({
+      noiseSuppression: false, echoCancellation: true, autoGainControl: false, advancedNoiseSuppression: false,
+    });
     expect(JSON.parse(localStorage.getItem("noxxie.voice.processing")!)).toEqual({
-      noiseSuppression: false, echoCancellation: true, autoGainControl: false,
+      noiseSuppression: false, echoCancellation: true, autoGainControl: false, advancedNoiseSuppression: false,
     });
     // The engine processes the microphone itself: the webview never opens it.
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();

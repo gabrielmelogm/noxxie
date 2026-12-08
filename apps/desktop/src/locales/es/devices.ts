@@ -102,6 +102,8 @@ export default {
   processing: "Procesamiento de audio",
   noiseSuppression: "Supresión de ruido",
   noiseSuppressionHint: "Reduce el ventilador, el siseo y otros ruidos de fondo constantes",
+  advancedNoiseSuppression: "Supresión de ruido avanzada",
+  advancedNoiseSuppressionHint: "Usa una red neuronal para quitar también el teclado, los clics y otros ruidos que van y vienen",
   echoCancellation: "Cancelación de eco",
   echoCancellationHint: "Evita que tu voz vuelva por los altavoces",
   autoGain: "Ganancia automática",
