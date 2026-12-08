@@ -11,8 +11,14 @@
 //! [`ProcessingControl::push_render`]; the microphone's thread feeds it to
 //! the echo canceller right before each of its own blocks, so the processor
 //! lives on that thread alone.
+//!
+//! The advanced noise suppression swaps WebRTC's NS for RNNoise
+//! (`nnnoiseless`), a small neural network that also removes noise that comes
+//! and goes (keys, clicks, a dog): it runs on what the echo canceller and the
+//! gain controller produced, so they still see the room as it is.
 
 use crate::audio::{CHUNK, RATE};
+use nnnoiseless::DenoiseState;
 use serde::Deserialize;
 use sonora::{
     config::{AdaptiveDigital, EchoCanceller, GainController2, HighPassFilter, NoiseSuppression},
@@ -37,13 +43,20 @@ const STREAM_DELAY_MS: i32 = 50;
 /// (-50 dBFS, on peaks), so the gain controller never opens the gate alone.
 const MAX_OUTPUT_NOISE_DBFS: f32 = -60.0;
 
-/// The three processing switches of the voice settings.
+/// RNNoise takes samples in the range of 16-bit integers.
+const RNNOISE_SCALE: f32 = 32_768.0;
+// RNNoise works on 10 ms at 48 kHz: the microphone's blocks.
+const _: () = assert!(CHUNK == DenoiseState::FRAME_SIZE);
+
+/// The processing switches of the voice settings.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProcessingSettings {
     pub noise_suppression: bool,
     pub echo_cancellation: bool,
     pub auto_gain_control: bool,
+    /// With `noise_suppression`, RNNoise instead of WebRTC's NS.
+    pub advanced_noise_suppression: bool,
 }
 
 impl Default for ProcessingSettings {
@@ -52,6 +65,7 @@ impl Default for ProcessingSettings {
             noise_suppression: true,
             echo_cancellation: true,
             auto_gain_control: true,
+            advanced_noise_suppression: false,
         }
     }
 }
@@ -61,7 +75,13 @@ impl ProcessingSettings {
         noise_suppression: false,
         echo_cancellation: false,
         auto_gain_control: false,
+        advanced_noise_suppression: false,
     };
+
+    /// Whether the noise is removed by RNNoise.
+    fn rnnoise(self) -> bool {
+        self.noise_suppression && self.advanced_noise_suppression
+    }
 
     fn any(self) -> bool {
         self.noise_suppression || self.echo_cancellation || self.auto_gain_control
@@ -71,6 +91,7 @@ impl ProcessingSettings {
         u8::from(self.noise_suppression)
             | u8::from(self.echo_cancellation) << 1
             | u8::from(self.auto_gain_control) << 2
+            | u8::from(self.advanced_noise_suppression) << 3
     }
 
     fn from_bits(bits: u8) -> Self {
@@ -78,6 +99,7 @@ impl ProcessingSettings {
             noise_suppression: bits & 1 != 0,
             echo_cancellation: bits & 2 != 0,
             auto_gain_control: bits & 4 != 0,
+            advanced_noise_suppression: bits & 8 != 0,
         }
     }
 
@@ -86,7 +108,8 @@ impl ProcessingSettings {
         Config {
             high_pass_filter: self.noise_suppression.then(HighPassFilter::default),
             echo_canceller: self.echo_cancellation.then(EchoCanceller::default),
-            noise_suppression: self.noise_suppression.then(NoiseSuppression::default),
+            noise_suppression: (self.noise_suppression && !self.rnnoise())
+                .then(NoiseSuppression::default),
             gain_controller2: self.auto_gain_control.then(|| GainController2 {
                 adaptive_digital: Some(AdaptiveDigital {
                     max_output_noise_level_dbfs: MAX_OUTPUT_NOISE_DBFS,
@@ -164,6 +187,8 @@ pub(crate) trait Stage {
 /// dropped when all are off: then the microphone passes through untouched.
 pub(crate) struct Processor {
     apm: Option<AudioProcessing>,
+    /// RNNoise, while the advanced noise suppression is on.
+    denoise: Option<Box<DenoiseState<'static>>>,
     applied: ProcessingSettings,
     render: Vec<f32>,
     scratch: Vec<f32>,
@@ -174,6 +199,7 @@ impl Processor {
     pub fn new() -> Self {
         Self {
             apm: None,
+            denoise: None,
             applied: ProcessingSettings::OFF,
             render: Vec::with_capacity(MAX_RENDER),
             scratch: vec![0.0; CHUNK],
@@ -205,6 +231,7 @@ impl Stage for Processor {
         let settings = control.settings();
         if !settings.any() || chunk.len() != CHUNK {
             self.apm = None;
+            self.denoise = None;
             self.applied = ProcessingSettings::OFF;
             control.clear_render();
             return;
@@ -215,6 +242,7 @@ impl Stage for Processor {
         self.render.clear();
         control.take_render(&mut self.render);
         self.process(chunk, settings);
+        self.denoise(chunk, settings);
     }
 }
 
@@ -249,6 +277,29 @@ impl Processor {
         self.render = render;
         self.scratch = scratch;
         self.out = out;
+    }
+
+    /// Removes the noise left in the processed block with RNNoise, when the
+    /// advanced noise suppression is on. Its first block only fills its
+    /// window (it fades in from silence), so it goes out silent.
+    fn denoise(&mut self, chunk: &mut [f32], settings: ProcessingSettings) {
+        if !settings.rnnoise() {
+            self.denoise = None;
+            return;
+        }
+        let fresh = self.denoise.is_none();
+        let denoise = self.denoise.get_or_insert_with(DenoiseState::new);
+        for (scaled, sample) in self.scratch.iter_mut().zip(chunk.iter()) {
+            *scaled = sample * RNNOISE_SCALE;
+        }
+        denoise.process_frame(&mut self.out, &self.scratch);
+        for (sample, denoised) in chunk.iter_mut().zip(&self.out) {
+            *sample = if fresh || !denoised.is_finite() {
+                0.0
+            } else {
+                (denoised / RNNOISE_SCALE).clamp(-1.0, 1.0)
+            };
+        }
     }
 }
 
@@ -291,7 +342,7 @@ mod tests {
             serde_json::json!({ "noiseSuppression": "yes" })
         )
         .is_err());
-        for bits in 0..8 {
+        for bits in 0..16 {
             assert_eq!(ProcessingSettings::from_bits(bits).bits(), bits);
         }
     }
@@ -418,6 +469,54 @@ mod tests {
         assert!(reduction > 6.0, "noise reduced by only {reduction:.1} dB");
     }
 
+    /// The advanced noise suppression removes more of the same noise, and
+    /// RNNoise is only kept while it is on.
+    #[test]
+    fn the_advanced_noise_suppression_uses_rnnoise() {
+        let advanced = ProcessingSettings {
+            noise_suppression: true,
+            advanced_noise_suppression: true,
+            ..ProcessingSettings::OFF
+        };
+        let control = ProcessingControl::new(advanced);
+        let mut processor = Processor::new();
+        let mut noise = Noise(5);
+        let mut first = noise.block(0.02);
+        processor.run(&mut first, &control);
+        assert!(
+            first.iter().all(|&sample| sample == 0.0),
+            "the first block is silent"
+        );
+        assert!(processor.denoise.is_some());
+        let (mut before, mut after) = (0.0, 0.0);
+        for index in 0..500 {
+            let mut chunk = noise.block(0.02);
+            let input = energy(&chunk);
+            processor.run(&mut chunk, &control);
+            assert!(chunk.iter().all(|sample| sample.abs() <= 1.0));
+            if index >= 400 {
+                before += input;
+                after += energy(&chunk);
+            }
+        }
+        let reduction = 10.0 * (before / after.max(1e-12)).log10();
+        assert!(reduction > 12.0, "noise reduced by only {reduction:.1} dB");
+
+        // Without the noise suppression the advanced switch does nothing.
+        control.set(ProcessingSettings {
+            noise_suppression: false,
+            ..advanced
+        });
+        processor.run(&mut noise.block(0.02), &control);
+        assert!(processor.denoise.is_none());
+        control.set(advanced);
+        processor.run(&mut noise.block(0.02), &control);
+        assert!(processor.denoise.is_some());
+        control.set(ProcessingSettings::OFF);
+        processor.run(&mut noise.block(0.02), &control);
+        assert!(processor.denoise.is_none());
+    }
+
     /// Speech-like audio: 150 ms syllables at a random pitch, with breath
     /// noise, then 100 ms of a quiet room (-75 dBFS). Steady signals are
     /// what the gain controller takes for background noise.
@@ -502,16 +601,27 @@ mod tests {
     #[test]
     #[ignore]
     fn cpu_cost_of_one_second() {
-        let control = ProcessingControl::new(ProcessingSettings::default());
-        let mut processor = Processor::new();
-        let mut noise = Noise(1);
-        let seconds = 20;
-        let start = std::time::Instant::now();
-        for _ in 0..seconds * 100 {
-            control.push_render(&noise.block(0.2));
-            processor.run(&mut noise.block(0.2), &control);
+        for (name, settings) in [
+            ("webrtc", ProcessingSettings::default()),
+            (
+                "rnnoise",
+                ProcessingSettings {
+                    advanced_noise_suppression: true,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let control = ProcessingControl::new(settings);
+            let mut processor = Processor::new();
+            let mut noise = Noise(1);
+            let seconds = 20;
+            let start = std::time::Instant::now();
+            for _ in 0..seconds * 100 {
+                control.push_render(&noise.block(0.2));
+                processor.run(&mut noise.block(0.2), &control);
+            }
+            let per_second = start.elapsed() / seconds;
+            println!("{name}: {per_second:?} per second of audio");
         }
-        let per_second = start.elapsed() / seconds;
-        println!("{per_second:?} per second of audio");
     }
 }

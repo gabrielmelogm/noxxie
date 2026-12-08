@@ -1,7 +1,8 @@
 import workletUrl from "./micGate.worklet.ts?worker&url";
 import type { GateMessage, GateSettings } from "./micGate";
+import { denoiserNode, type Denoiser } from "./denoiser";
 
-/** The microphone as sent in webview calls: through its volume and gate. */
+/** The microphone as sent in webview calls: through RNNoise (when on), its volume and gate. */
 export interface MicChain {
   /** What the peers receive (the microphone itself where Web Audio cannot process it). */
   stream: MediaStream;
@@ -19,10 +20,14 @@ export interface MicChain {
 const loaded = new WeakMap<BaseAudioContext, Promise<void>>();
 
 /**
- * Routes `raw` through the gate worklet in `context`. Without AudioWorklet
- * the microphone goes out as is: its volume and gate then do not apply.
+ * Routes `raw` through the gate worklet in `context`, after RNNoise when a
+ * `denoiser` is given (loaded in `context`, see `loadDenoiser`). Without
+ * AudioWorklet the microphone goes out as is: its volume and gate then do
+ * not apply.
  */
-export async function micChain(context: AudioContext | undefined, raw: MediaStream, initial: GateSettings): Promise<MicChain> {
+export async function micChain(
+  context: AudioContext | undefined, raw: MediaStream, initial: GateSettings, denoiser?: Denoiser,
+): Promise<MicChain> {
   const stopRaw = () => raw.getTracks().forEach(track => { track.onended = null; track.stop(); });
   if (!context?.audioWorklet || typeof AudioWorkletNode === "undefined") {
     return { stream: raw, raw, settings: () => {}, hold: () => {}, onLevel: () => {}, stop: stopRaw };
@@ -40,7 +45,8 @@ export async function micChain(context: AudioContext | undefined, raw: MediaStre
   });
   const destination = context.createMediaStreamDestination();
   destination.channelCount = 1;
-  source.connect(node).connect(destination);
+  const denoise = denoiser && denoiserNode(context, denoiser);
+  (denoise ? source.connect(denoise.node) : source).connect(node).connect(destination);
   const post = (message: GateMessage) => node.port.postMessage(message);
   return {
     stream: destination.stream,
@@ -51,6 +57,7 @@ export async function micChain(context: AudioContext | undefined, raw: MediaStre
     stop: () => {
       node.port.onmessage = null;
       source.disconnect();
+      if (denoise) { denoise.node.disconnect(); denoise.destroy(); }
       node.disconnect();
       destination.stream.getTracks().forEach(track => track.stop());
       stopRaw();

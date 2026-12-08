@@ -100,6 +100,19 @@ describe("device dashboard", () => {
     expect(screen.getByLabelText("Sensibilidade")).toHaveAttribute("aria-valuetext", "Sempre transmitir");
   });
 
+  it("offers the advanced noise suppression under the noise suppression", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    render(<DeviceSettings />);
+    const advanced = await screen.findByRole("switch", { name: /Supressão de ruído avançada/ });
+    expect(advanced).not.toBeChecked();
+    await user.click(advanced);
+    expect(JSON.parse(localStorage.getItem("noxxie.voice.processing")!)).toMatchObject({ noiseSuppression: true, advancedNoiseSuppression: true });
+    await user.click(screen.getByRole("switch", { name: /^Supressão de ruído(?! avançada)/ }));
+    expect(advanced).toBeDisabled();
+    expect(advanced).not.toBeChecked();
+  });
+
   it("explains browser preview and disables native audio controls", () => {
     vi.mocked(nativeAudio.available).mockReturnValue(false);
     render(<DeviceSettings />);
