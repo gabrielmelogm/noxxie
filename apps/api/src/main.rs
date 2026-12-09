@@ -116,6 +116,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Aviso de nova versão desativado: defina RELEASE_NOTIFY_TOKEN (o mesmo secret do workflow desktop.yml)."
         ),
     }
+    // Kept to close the realtime connections on shutdown.
+    let shutdown_state = state.clone();
     let app = router(state, origins).fallback_service(
         ServeDir::new(&dist).not_found_service(ServeFile::new(dist.join("index.html"))),
     );
@@ -129,9 +131,43 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        tracing::info!("Encerrando: fechando as conexões em tempo real");
+        // The apps reconnect to the next process right away (the deploy
+        // already points Caddy at it); then the HTTP requests in flight end.
+        shutdown_state
+            .shutdown_realtime(Duration::from_secs(5))
+            .await;
     })
     .await?;
+    tracing::info!("noxxie API encerrada");
     Ok(())
+}
+
+/// SIGTERM (`docker stop`, the deploy) or Ctrl+C. The API runs as PID 1 in
+/// its container, where a signal without a handler is ignored: without this,
+/// `docker stop` waits for its timeout and kills the process.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Não foi possível ouvir o SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
 }

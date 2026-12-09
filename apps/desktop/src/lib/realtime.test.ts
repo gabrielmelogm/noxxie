@@ -8,13 +8,13 @@ class Socket {
   readyState = 0;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
-  onclose?: () => void;
+  onclose?: (event?: { code: number }) => void;
   onerror?: () => void;
   send = vi.fn();
   constructor(public url: string) { Socket.instances.push(this); }
   open() { this.readyState = 1; this.onopen?.(); }
   event(data: unknown) { this.onmessage?.({ data: JSON.stringify(data) }); }
-  close() { this.readyState = 3; this.onclose?.(); }
+  close(code?: number) { this.readyState = 3; this.onclose?.(code === undefined ? undefined : { code }); }
 }
 
 beforeEach(() => {
@@ -149,4 +149,46 @@ it("reads from the API right away when the first connection fails", () => {
   expect(synced(client.getSnapshot(), "server-1")).toBe(-1);
   expect(synced(client.getSnapshot())).toBe(-1);
   client.stop();
+});
+
+it("sends the last connection's id back on reconnect, so a call survives an API restart", () => {
+  const client = new Realtime();
+  client.start();
+  const first = Socket.instances[0];
+  first.open();
+  first.event({ type: "ready", peerId: "peer-1", resume: "proof-1" });
+  first.close();
+  vi.advanceTimersByTime(1_000);
+  const second = Socket.instances[1];
+  second.open();
+  expect(JSON.parse(second.send.mock.calls[0][0])).toEqual({
+    type: "authenticate", token: sessionToken.get(), resume: { peerId: "peer-1", proof: "proof-1" },
+  });
+  // Logging out forgets it.
+  client.stop();
+  client.start();
+  const third = Socket.instances[2];
+  third.open();
+  expect(JSON.parse(third.send.mock.calls[0][0])).toEqual({ type: "authenticate", token: sessionToken.get() });
+  client.stop();
+});
+
+it("reconnects within a second when the API restarts, without the backoff", () => {
+  vi.spyOn(Math, "random").mockReturnValue(0.99);
+  const client = new Realtime();
+  client.start();
+  // Two failed attempts: the next plain retry would wait 2 s.
+  Socket.instances[0].close();
+  vi.advanceTimersByTime(500);
+  Socket.instances[1].close();
+  vi.advanceTimersByTime(1_000);
+  expect(Socket.instances).toHaveLength(3);
+  // The API closed with 1012 (Service Restart): back in under a second.
+  Socket.instances[2].close(1012);
+  vi.advanceTimersByTime(989);
+  expect(Socket.instances).toHaveLength(3);
+  vi.advanceTimersByTime(1);
+  expect(Socket.instances).toHaveLength(4);
+  client.stop();
+  vi.restoreAllMocks();
 });

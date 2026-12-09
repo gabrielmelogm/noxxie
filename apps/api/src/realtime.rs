@@ -8,9 +8,16 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::Mutex, time::Instant};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::Instant,
+};
 use tokio::{
-    sync::broadcast,
+    sync::{broadcast, watch},
     time::{interval, timeout, Duration as Timeout},
 };
 
@@ -139,11 +146,50 @@ pub(crate) struct Hub {
     budgets: Mutex<HashMap<Uuid, (Instant, u32)>>,
     /// When each account last asked to draw on each screen.
     asks: Mutex<HashMap<(Uuid, Uuid), Instant>>,
+    /// Connections that ended in this process, and when. Their ids cannot be
+    /// resumed here: the others were already told they left (see [`Hub::connect`]).
+    departed: Mutex<HashMap<Uuid, Instant>>,
+    /// The process is shutting down (see [`Hub::shutdown`]): connections end
+    /// without telling anyone that people left the calls or went offline.
+    draining: AtomicBool,
+    /// Turns `true` when every connection must close with 1012 (Service Restart).
+    closing: watch::Sender<bool>,
+}
+
+/// How long the id of a connection that ended stays in [`Hub::departed`].
+const DEPARTED_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Close code that tells the app the API is restarting (a deploy): it
+/// reconnects right away, without the backoff, and resumes its call.
+const SERVICE_RESTART: u16 = 1012;
+
+/// Proof that a connection id was given to this session, so the app can ask
+/// for the same id after the API restarts. Keyed by the session's stored hash,
+/// which only the API knows and survives restarts and new instances.
+fn resume_mac(session: &str, id: Uuid) -> Hmac<sha2::Sha256> {
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(session.as_bytes()).expect("HMAC key");
+    mac.update(b"noxxie-realtime-resume:");
+    mac.update(id.as_bytes());
+    mac
+}
+
+fn resume_proof(session: &str, id: Uuid) -> String {
+    STANDARD.encode(resume_mac(session, id).finalize().into_bytes())
+}
+
+/// Compared in constant time.
+fn valid_resume(session: &str, id: Uuid, proof: &str) -> bool {
+    STANDARD
+        .decode(proof)
+        .is_ok_and(|proof| resume_mac(session, id).verify_slice(&proof).is_ok())
 }
 
 impl Hub {
     pub(crate) fn new() -> Self {
         Self {
+            departed: Mutex::new(HashMap::new()),
+            draining: AtomicBool::new(false),
+            closing: watch::channel(false).0,
             clients: Mutex::new(HashMap::new()),
             activities: Mutex::new(HashMap::new()),
             statuses: Mutex::new(HashMap::new()),
@@ -495,17 +541,45 @@ impl Hub {
         Ok(previous != status)
     }
 
-    /// Adds a connection; returns whether it is the account's first one, or
-    /// `None` when the account already has [`MAX_CONNECTIONS_PER_USER`] open.
-    fn connect(&self, id: Uuid, client: Client) -> Option<bool> {
+    /// Adds a connection; returns its id and whether it is the account's
+    /// first one, or `None` when the account already has
+    /// [`MAX_CONNECTIONS_PER_USER`] open.
+    ///
+    /// `resume` is the id the app had before the API restarted, already
+    /// checked against its session. It is kept only when this process never
+    /// saw it: on the process that knew it, the others were already told that
+    /// connection left the call, so the app must join it again from scratch.
+    fn connect(&self, resume: Option<Uuid>, client: Client) -> Option<(Uuid, bool)> {
         let mut clients = self.clients.lock().unwrap();
         let user = client.user.id;
         let open = clients.values().filter(|c| c.user.id == user).count();
         if open >= MAX_CONNECTIONS_PER_USER {
             return None;
         }
+        let mut departed = self.departed.lock().unwrap();
+        departed.retain(|_, when| when.elapsed() < DEPARTED_TTL);
+        let id = resume
+            .filter(|id| !clients.contains_key(id) && !departed.contains_key(id))
+            .unwrap_or_else(Uuid::new_v4);
         clients.insert(id, client);
-        Some(open == 0)
+        Some((id, open == 0))
+    }
+
+    /// Starts the shutdown: every connection closes with
+    /// [`SERVICE_RESTART`], and nobody is told that people left the calls or
+    /// went offline, since the apps come back on the next process.
+    pub(crate) fn shutdown(&self) {
+        self.draining.store(true, Ordering::SeqCst);
+        self.closing.send_replace(true);
+    }
+
+    fn draining(&self) -> bool {
+        self.draining.load(Ordering::SeqCst)
+    }
+
+    /// Open connections.
+    pub(crate) fn connections(&self) -> usize {
+        self.clients.lock().unwrap().len()
     }
 
     /// Stores a user's activity; returns whether it changed.
@@ -635,6 +709,12 @@ impl Hub {
         self.budgets.lock().unwrap().remove(&id);
         let mut clients = self.clients.lock().unwrap();
         if let Some(client) = clients.remove(&id) {
+            self.departed.lock().unwrap().insert(id, Instant::now());
+            // Shutting down: the others keep their calls and the app resumes
+            // this one on the next process, so nobody hears it left.
+            if self.draining() {
+                return;
+            }
             if let Some(voice) = client.voice {
                 self.changed(&clients, &voice);
             }
@@ -897,6 +977,10 @@ enum Command {
         channel_id: Uuid,
         muted: bool,
         deafened: bool,
+        /// The app is coming back to the call it was in before the API
+        /// restarted: nobody is told it arrived.
+        #[serde(default)]
+        resume: bool,
     },
     #[serde(rename = "voice.leave")]
     Leave,
@@ -1056,6 +1140,7 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             channel_id,
             muted,
             deafened,
+            resume,
         } => {
             let channel = require_channel(&state.db, channel_id, user.id, "voice").await?;
             // Silenced by the moderation: it lasts across calls.
@@ -1066,6 +1151,7 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             if state
                 .realtime
                 .join(id, channel.clone(), muted, deafened, server_muted)?
+                && !resume
             {
                 // The arrival is only a notification: a failure here must not undo the join.
                 if let Err(error) = announce_arrival(state, user, &channel).await {
@@ -1180,11 +1266,21 @@ async fn session_user(state: &AppState, hash: &str) -> ApiResult<UserView> {
 async fn connected(state: AppState, mut socket: WebSocket) {
     // Browser WebSockets cannot attach an Authorization header. Authenticate in
     // the first frame, never putting the session token in URLs or access logs.
-    let hash = match timeout(Timeout::from_secs(5), socket.recv()).await {
+    let (hash, resume) = match timeout(Timeout::from_secs(5), socket.recv()).await {
         Ok(Some(Ok(Message::Text(text)))) => {
             let input = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
             match (input["type"].as_str(), input["token"].as_str()) {
-                (Some("authenticate"), Some(token)) if token.len() == 64 => token_hash(token),
+                (Some("authenticate"), Some(token)) if token.len() == 64 => {
+                    let hash = token_hash(token);
+                    // The connection id the app had before the API restarted.
+                    let resume = input["resume"]["peerId"]
+                        .as_str()
+                        .and_then(|id| Uuid::parse_str(id).ok())
+                        .zip(input["resume"]["proof"].as_str().filter(|p| p.len() <= 64))
+                        .filter(|(id, proof)| valid_resume(&hash, *id, proof))
+                        .map(|(id, _)| id);
+                    (hash, resume)
+                }
                 _ => return,
             }
         }
@@ -1201,10 +1297,10 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             return;
         }
     };
-    let id = Uuid::new_v4();
     let mut events = state.realtime.events.subscribe();
-    let Some(first) = state.realtime.connect(
-        id,
+    let mut closing = state.realtime.closing.subscribe();
+    let Some((id, first)) = state.realtime.connect(
+        resume,
         Client {
             user: user.clone(),
             session: hash.clone(),
@@ -1231,17 +1327,32 @@ async fn connected(state: AppState, mut socket: WebSocket) {
         announce(&state, user.id).await;
     }
     let (mut sender, mut receiver) = socket.split();
-    let ready = Message::Text(json!({ "type": "ready", "peerId": id }).to_string().into());
+    let ready = json!({ "type": "ready", "peerId": id, "resume": resume_proof(&hash, id) });
+    let ready = Message::Text(ready.to_string().into());
     if sender.send(ready).await.is_err() {
         state.realtime.disconnect(id);
         went_offline(&state, user.id).await;
         return;
     }
+    // Shutdown started before this connection subscribed.
+    let mut restarting = *closing.borrow();
     let mut heartbeat = interval(Timeout::from_secs(15));
     let mut last_seen = Instant::now();
     let mut window = Instant::now();
     let mut count = 0;
     loop {
+        if restarting {
+            let frame = axum::extract::ws::CloseFrame {
+                code: SERVICE_RESTART,
+                reason: "API reiniciando".into(),
+            };
+            let _ = timeout(
+                Timeout::from_secs(2),
+                sender.send(Message::Close(Some(frame))),
+            )
+            .await;
+            break;
+        }
         tokio::select! {
             incoming = receiver.next() => {
                 match incoming {
@@ -1277,6 +1388,10 @@ async fn connected(state: AppState, mut socket: WebSocket) {
                     if !matches!(result, Ok(Ok(()))) || event.close { break; }
                 }
             }
+            // The API is shutting down (a deploy): the app reconnects to the
+            // next process at once and resumes its call there.
+            // The only change is to `true`.
+            Ok(()) = closing.changed(), if !restarting => restarting = true,
             _ = heartbeat.tick() => {
                 if last_seen.elapsed().as_secs() > 45 { break; }
                 if session_user(&state, &hash).await.is_err() {
@@ -1301,7 +1416,8 @@ async fn announce(state: &AppState, user: Uuid) {
 
 /// After a connection ends (or a logout revoked it), the account may be gone.
 async fn went_offline(state: &AppState, user: Uuid) {
-    if state.realtime.presence(user) == Status::Offline {
+    // Shutting down: the app reconnects in a moment, so it never looks offline.
+    if !state.realtime.draining() && state.realtime.presence(user) == Status::Offline {
         announce(state, user).await;
     }
 }
@@ -1398,7 +1514,7 @@ mod tests {
                 voice: None,
                 typing: HashMap::new(),
             };
-            hub.connect(id, session)
+            hub.connect(None, session).map(|(_, first)| first)
         };
         assert_eq!(open(&hub, user), Some(true));
         for _ in 1..MAX_CONNECTIONS_PER_USER {
@@ -1411,6 +1527,65 @@ mod tests {
             hub.clients.lock().unwrap().len(),
             MAX_CONNECTIONS_PER_USER + 1
         );
+    }
+
+    fn session(user: Uuid) -> Client {
+        Client {
+            user: UserView {
+                id: user,
+                ..Default::default()
+            },
+            session: "hash".into(),
+            watching: None,
+            voice: None,
+            typing: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn resume_proof_is_bound_to_the_session_and_the_id() {
+        let id = Uuid::new_v4();
+        let proof = resume_proof("session-a", id);
+        assert!(valid_resume("session-a", id, &proof));
+        assert!(!valid_resume("session-b", id, &proof));
+        assert!(!valid_resume("session-a", Uuid::new_v4(), &proof));
+        assert!(!valid_resume("session-a", id, "não é base64"));
+        assert!(!valid_resume("session-a", id, ""));
+    }
+
+    #[test]
+    fn an_id_is_resumed_only_on_a_process_that_never_saw_it() {
+        let user = Uuid::new_v4();
+        // A new process (after a deploy) keeps the id the app had.
+        let hub = Hub::new();
+        let old = Uuid::new_v4();
+        let (id, _) = hub.connect(Some(old), session(user)).unwrap();
+        assert_eq!(id, old);
+        // Taken by a live connection: a new id.
+        let (other, _) = hub.connect(Some(old), session(user)).unwrap();
+        assert_ne!(other, old);
+        // Ended here: the others were told it left, so it starts over.
+        hub.disconnect(old);
+        let (again, _) = hub.connect(Some(old), session(user)).unwrap();
+        assert_ne!(again, old);
+    }
+
+    #[test]
+    fn shutting_down_closes_connections_without_announcing_departures() {
+        let hub = Hub::new();
+        let server = Uuid::new_v4();
+        let channel = room(server);
+        let (a, b) = (client(&hub, Uuid::new_v4()), client(&hub, Uuid::new_v4()));
+        hub.join(a, channel.clone(), false, false, false).unwrap();
+        hub.join(b, channel.clone(), false, false, false).unwrap();
+        let mut closing = hub.closing.subscribe();
+        let mut events = hub.events.subscribe();
+        hub.shutdown();
+        assert!(*closing.borrow_and_update());
+        assert!(hub.draining());
+        hub.disconnect(a);
+        assert!(emitted(&mut events, "voice.participants").is_empty());
+        assert_eq!(hub.connections(), 1);
     }
 
     fn room(server: Uuid) -> channel::Model {

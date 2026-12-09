@@ -1,6 +1,12 @@
 # Production stack for a single host (e.g. AWS Lightsail): PostgreSQL, the API
 # (image built elsewhere and loaded with `docker load`) and Caddy for HTTPS/WSS.
 # Run from the folder that holds this file, a Caddyfile and the .env.
+#
+# The API runs in two colors, api-blue and api-green, and only one serves at a
+# time: deploy.sh starts the new version in the idle color, points Caddy at it
+# (upstream.caddy) once it is healthy and then stops the old one, so a deploy
+# takes the API down for no time. Don't `docker compose up -d` without naming
+# services: it would start both colors. Use deploy.sh.
 name: disc-voice
 services:
   db:
@@ -17,8 +23,8 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
-  api:
-    image: disc-voice-api:prod
+  api-blue: &api
+    image: disc-voice-api:blue
     environment:
       DATABASE_URL: postgres://discvoice:${POSTGRES_PASSWORD}@db:5432/discvoice
       API_BIND: 0.0.0.0:3001
@@ -56,7 +62,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # On SIGTERM the API closes the realtime connections with 1012, so the apps
+    # reconnect to the other color, and then ends the requests in flight.
+    stop_grace_period: 30s
     restart: unless-stopped
+  api-green:
+    <<: *api
+    image: disc-voice-api:green
   caddy:
     image: caddy:2.10-alpine
     environment:
@@ -73,10 +85,10 @@ services:
       - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Which color serves the API, written by deploy.sh.
+      - ./upstream.caddy:/etc/caddy/upstream.caddy:ro
       - caddy-data:/data
       - caddy-config:/config
-    depends_on:
-      - api
     restart: unless-stopped
 volumes:
   postgres-data:

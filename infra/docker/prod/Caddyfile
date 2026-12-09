@@ -43,10 +43,15 @@
 	}
 }
 
+# The API: `reverse_proxy` to the color that serves now (api-blue or
+# api-green), in upstream.caddy, which deploy.sh writes before reloading Caddy.
+# Its `stream_close_delay` keeps the WebSockets open across that reload: the
+# old color closes them itself, with 1012, once Caddy points at the new one.
+
 {$APP_DOMAIN} {
 	import headers
 	import access_log
-	reverse_proxy api:3001
+	import /etc/caddy/upstream.caddy
 }
 
 {$API_DOMAIN}, {$LEGACY_DOMAIN} {
@@ -54,7 +59,7 @@
 	import access_log
 	@page not path /api/*
 	redir @page https://{$APP_DOMAIN}{uri} permanent
-	reverse_proxy api:3001
+	import /etc/caddy/upstream.caddy
 }
 
 # Ferramentas de operação (infra/docker/tools, outro projeto do Compose na

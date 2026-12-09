@@ -23,12 +23,20 @@ inputs = ["docker"]
 source = '''
 ts = timestamp(.timestamp) ?? now()
 service = string(.label."com.docker.compose.service") ?? ""
+# Blue/green deploy (infra/docker/prod/deploy.sh): api-blue and api-green are
+# the same API; the color goes in its own field.
+color = null
+if service == "api-blue" || service == "api-green" {
+  color = replace(service, "api-", "")
+  service = "api"
+}
 message = strip_ansi_escape_codes(string(.message) ?? "")
 base = {
   "_timestamp": to_unix_timestamp(ts, unit: "milliseconds") * 1000,
   "container": .container_name,
   "project": .label."com.docker.compose.project",
   "service": service,
+  "color": color,
   "image": .image,
   "stream": .stream,
   "message": message,
