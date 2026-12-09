@@ -108,7 +108,7 @@ A cópia é criptografada porque as duas chaves do bucket (a da API e a do site)
 age-keygen -o noxxie-backup.key   # guarde este arquivo num cofre de senhas; sem ele as cópias não abrem
 ```
 
-Copie a linha `# public key: age1...` para a variável `BACKUP_AGE_RECIPIENT` do repositório. O próximo deploy da API grava o valor no `.env` do servidor. Sem a variável, o script não faz backup e registra o motivo em `/opt/disc-voice/backups/backup.log`.
+Copie a linha `# public key: age1...` para a variável `BACKUP_AGE_RECIPIENT` do repositório. O próximo deploy da API grava o valor no `.env` do servidor e instala o cron. **Enquanto a variável não existir, o backup fica desligado:** o deploy não instala o cron.
 
 **Restaurar:**
 

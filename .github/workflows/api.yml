@@ -159,7 +159,8 @@ jobs:
           }
           sync KLIPY_TOKEN "$KLIPY_TOKEN"
           sync RELEASE_NOTIFY_TOKEN "$RELEASE_NOTIFY_TOKEN"
-          sync BACKUP_AGE_RECIPIENT "$BACKUP_AGE_RECIPIENT"
+          # Without it the backup stays off; no warning needed.
+          if [ -n "$BACKUP_AGE_RECIPIENT" ]; then sync BACKUP_AGE_RECIPIENT "$BACKUP_AGE_RECIPIENT"; fi
           # Without the key the API keeps files on the instance's volume.
           if [ -n "$FILES_ACCESS_KEY_ID" ] && [ -n "$FILES_SECRET_ACCESS_KEY" ]; then
             sync FILES_ACCESS_KEY_ID "$FILES_ACCESS_KEY_ID"
@@ -171,7 +172,9 @@ jobs:
           fi
       # Daily encrypted copy of PostgreSQL in the bucket (backup.sh), at 03:17
       # in Brasília. Idempotent: installs age once and rewrites the cron entry.
+      # Off until the BACKUP_AGE_RECIPIENT variable exists.
       - name: Install the daily database backup
+        if: ${{ vars.BACKUP_AGE_RECIPIENT != '' }}
         run: |
           ssh "ubuntu@$HOST" bash -s <<'EOF'
           set -euo pipefail
