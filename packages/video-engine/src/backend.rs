@@ -247,11 +247,6 @@ impl Frames {
         state.running && state.error.is_some()
     }
 
-    pub(crate) fn fail_current(&self, error: String) {
-        let generation = self.lock().generation;
-        self.fail(generation, error);
-    }
-
     fn publish(&self, generation: u64, frame: Vec<u8>) {
         let mut state = self.lock();
         if state.generation != generation || !state.running || state.error.is_some() {

@@ -15,6 +15,7 @@ import { audioProcessing, saveAudioProcessing, type AudioProcessing, type Voice,
 import { formatNumber, useT } from "@/i18n";
 import { devices as messages } from "@/locales/devices";
 import { hasEffect, useCameraBackground } from "@/lib/cameraEffect/settings";
+import { VIDEO_SECTION_ID } from "@/lib/settingsSections";
 import { InputModeSettings } from "./InputModeSettings";
 import { CameraBackgroundSettings, useEffectName } from "./CameraBackgroundSettings";
 import { useEffectPull, useEffectStream } from "./useEffectPreview";
@@ -141,8 +142,8 @@ export function DeviceSettings({ inCall = false, callDevices, userName: name, vo
 
     <InputModeSettings voice={voice} state={voiceState} testPeak={inputActive ? audio.status.peak : null} />
 
-    <section aria-labelledby="video-title">
-      <h2 id="video-title" className="settings-section-title">{t("video")}</h2>
+    <section aria-labelledby={VIDEO_SECTION_ID}>
+      <h2 id={VIDEO_SECTION_ID} className="settings-section-title">{t("video")}</h2>
       <div className={styles.videoLayout}>
         <div className="video-controls">
           <div className={`video-stage ${camera.live ? "is-live" : ""}`}>

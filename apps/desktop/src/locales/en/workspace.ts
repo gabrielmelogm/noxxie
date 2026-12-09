@@ -43,6 +43,7 @@ export default {
   chosenOutputMissing: "The chosen output isn't connected.",
   outputUnsupported: "This environment uses the system's default output.",
   voiceDevices: "Voice devices",
+  cameraDevices: "Camera devices",
   undeafen: "Turn on incoming audio",
   deafen: "Turn off incoming audio",
   // App bar: servers and shortcuts
