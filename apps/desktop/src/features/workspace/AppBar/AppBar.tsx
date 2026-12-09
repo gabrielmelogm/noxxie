@@ -77,10 +77,11 @@ export function cameraNotice(state: VoiceState): { title: string; hint: string }
  * Turns our webcam on or off in the call. The arrow opens the camera and
  * quality to use; they apply the next time it turns on (or at once, if on).
  * Without a webcam the button dims and says why on hover or focus; the arrow
- * stays usable to pick another one.
+ * stays usable to pick another one. Last, "Dispositivos de câmera" opens the
+ * video settings (test and background).
  */
-export function CameraButton({ voice, state, menuOpen, onMenu, onPicked }: {
-  voice: Voice; state: VoiceState; menuOpen: boolean; onMenu: () => void; onPicked: () => void;
+export function CameraButton({ voice, state, menuOpen, onMenu, onPicked, onCameraSettings }: {
+  voice: Voice; state: VoiceState; menuOpen: boolean; onMenu: () => void; onPicked: () => void; onCameraSettings?: () => void;
 }) {
   const t = useT(workspace);
   if (!state.cameraSupported) {
@@ -126,6 +127,10 @@ export function CameraButton({ voice, state, menuOpen, onMenu, onPicked }: {
         {(Object.keys(CAMERA_QUALITIES) as CameraQuality[]).map(quality => <button key={quality} role="menuitemradio" aria-checked={quality === state.cameraQuality} onClick={pick(() => voice.setCameraQuality(quality))}>
           <span>{CAMERA_QUALITIES[quality].label}</span>{quality === state.cameraQuality && <Check size={16} />}
         </button>)}
+        {onCameraSettings && <>
+          <hr />
+          <button role="menuitem" onClick={pick(onCameraSettings)}><span className="menu-icon"><Settings2 size={16} /></span>{t("cameraDevices")}</button>
+        </>}
       </GlideMenu>}
     </div>
   </div>;
@@ -279,7 +284,7 @@ function CallMark({ children, on }: { children: ReactNode; on: boolean }) {
  * back to the room when the user is elsewhere (`away`). Outside a call
  * (`app`) the mic and headphones stay, so the user can mute before joining.
  */
-export function AppBar({ user, status = "online", chosenStatus = status, onStatus = () => {}, servers, server, view, voice, voiceState, viewingCall = false, onOpenCall, dmUnread = 0, onSelectServer, onCreateServer, onManageServers, onLeaveServer, onDms, onVoice, onSettings, onVoiceSettings, onSearch, onFiles, onAskScreen, compact = false }: {
+export function AppBar({ user, status = "online", chosenStatus = status, onStatus = () => {}, servers, server, view, voice, voiceState, viewingCall = false, onOpenCall, dmUnread = 0, onSelectServer, onCreateServer, onManageServers, onLeaveServer, onDms, onVoice, onSettings, onVoiceSettings, onCameraSettings, onSearch, onFiles, onAskScreen, compact = false }: {
   user: User;
   /**
    * Phone browser: starts with everything grouped (the bar also groups by itself when it runs out
@@ -313,6 +318,8 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
   onVoice: () => void;
   onSettings: () => void;
   onVoiceSettings: () => void;
+  /** Opens the video settings (camera test and background). */
+  onCameraSettings?: () => void;
   onSearch: () => void;
   /** Opens the drawer with the user's files in the cloud. */
   onFiles?: () => void;
@@ -358,7 +365,7 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
     level >= FIT.noArrows && styles.noArrows,
     level >= FIT.dense && styles.dense, level >= FIT.squeeze && styles.squeeze,
   ].filter(Boolean).join(" ");
-  const cameraButton = <CameraButton voice={voice} state={voiceState} menuOpen={menu === "camera"} onMenu={() => setMenu(menu === "camera" ? null : "camera")} onPicked={() => setMenu(null)} />;
+  const cameraButton = <CameraButton voice={voice} state={voiceState} menuOpen={menu === "camera"} onMenu={() => setMenu(menu === "camera" ? null : "camera")} onPicked={() => setMenu(null)} onCameraSettings={onCameraSettings} />;
   const screenButton = showScreen && <ScreenButton voice={voice} state={voiceState} onAsk={onAskScreen && (() => { setMenu(null); onAskScreen(); })} />;
   // Reactions need the call joined: the server shows them to who is in it.
   const reactButton = voice.reactions && voiceState.status === "connected" && <ReactButton reactions={voice.reactions} />;
@@ -445,6 +452,7 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
           {onFiles && <button role="menuitem" aria-haspopup="dialog" aria-label={t("filesButton")} onClick={pick(onFiles)}><span className="menu-icon"><Cloud size={16} /></span>{t("filesButtonTitle")}</button>}
         </>}
         {level >= FIT.noArrows && <button role="menuitem" onClick={pick(onVoiceSettings)}><span className="menu-icon"><Mic size={16} /></span>{t("voiceDevices")}</button>}
+        {level >= FIT.noArrows && onCameraSettings && voiceState.cameraSupported && <button role="menuitem" onClick={pick(onCameraSettings)}><span className="menu-icon"><Video size={16} /></span>{t("cameraDevices")}</button>}
         <button role="menuitem" aria-keyshortcuts={settingsKeys} onClick={pick(onSettings)}><span className="menu-icon"><Settings2 size={16} /></span>{t("settings")}</button>
         {server && view === "server" && onLeaveServer && <>
           <hr />

@@ -11,7 +11,13 @@ function apiProxy(target?: string) {
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
   // "@/..." is src/, so imports read the same from any folder.
-  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // MediaPipe's runtime files, which its package.json "exports" leaves out (see src/lib/cameraEffect/segmenter.ts).
+      "@mediapipe-wasm": fileURLToPath(new URL("../../node_modules/@mediapipe/tasks-vision/wasm", import.meta.url)),
+    },
+  },
   publicDir: "../../public",
   // Tests (Vitest runs in "test" mode) skip the developer's .env: they call
   // the API at "/api", whatever the local app is pointed to (src/test has no .env).

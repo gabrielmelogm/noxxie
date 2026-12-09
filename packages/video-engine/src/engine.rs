@@ -12,7 +12,6 @@ use std::{
 
 const NOT_FOUND: &str = "A câmera selecionada não está disponível. Atualize os dispositivos.";
 const NO_MODE: &str = "A câmera não oferece um formato de vídeo compatível.";
-const DISCONNECTED: &str = "A webcam foi desconectada. Selecione outra câmera.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,19 +174,28 @@ impl<B: Backend> Worker<B> {
         }
     }
 
+    /// Lists the cameras. The one being captured stays listed (same ID) even
+    /// if the system leaves it out while it is busy: listing must never stop
+    /// a running capture. A camera that is really unplugged ends its capture
+    /// through the pipeline's own error (`FrameSink::fail`).
     fn devices(&mut self) -> Result<Vec<CameraDevice>, String> {
         let found = self.backend.devices()?;
-        self.devices = reconcile_devices(found, &self.devices, &mut self.next_device_id);
-        let disconnected = self.capture.as_ref().is_some_and(|capture| {
-            !self
-                .devices
+        let previous = std::mem::take(&mut self.devices);
+        let mut devices = reconcile_devices(found, &previous, &mut self.next_device_id);
+        if let Some(capture) = &self.capture {
+            if !devices
                 .iter()
                 .any(|entry| entry.info.id == capture.device_id)
-        });
-        if disconnected {
-            self.capture = None;
-            self.frames.fail_current(DISCONNECTED.into());
+            {
+                if let Some(entry) = previous
+                    .into_iter()
+                    .find(|entry| entry.info.id == capture.device_id)
+                {
+                    devices.push(entry);
+                }
+            }
         }
+        self.devices = devices;
         Ok(self
             .devices
             .iter()
@@ -526,16 +534,23 @@ mod tests {
     }
 
     #[test]
-    fn disconnected_camera_stops_with_an_error() {
+    fn listing_without_the_busy_camera_keeps_capturing_it() {
         let (mut worker, state, _) = worker();
         worker.start_test("camera-2").unwrap();
+        // PipeWire may leave out a camera that is in use.
         state
             .borrow_mut()
             .devices
             .retain(|&(device, _)| device != 2);
-        worker.devices().unwrap();
-        assert_eq!(state.borrow().open_streams, 0);
-        assert_eq!(worker.frames.next(Duration::ZERO), Err(DISCONNECTED.into()));
+        let listed = worker.devices().unwrap();
+        assert!(listed.iter().any(|device| device.id == "camera-2"));
+        assert_eq!(state.borrow().open_streams, 1);
+        assert_eq!(worker.frames.next(Duration::ZERO), Ok(None));
+
+        // Once stopped, the next listing drops it.
+        worker.stop();
+        let listed = worker.devices().unwrap();
+        assert!(!listed.iter().any(|device| device.id == "camera-2"));
     }
 
     #[test]

@@ -48,6 +48,7 @@ import { settingsPages } from "@/lib/serverSettingsPages";
 import { ServerDialog, type DialogMode } from "@/features/servers/ServerDialog";
 import { ServersDialog } from "@/features/servers/ServersDialog";
 import type { SettingsPage } from "@/features/settings/Settings";
+import { revealVideoSettings } from "@/lib/settingsSections";
 
 // Opened on demand: each loads the first time it opens, not with the app.
 const Settings = lazy(() => import("@/features/settings/Settings").then(m => ({ default: m.Settings })));
@@ -412,6 +413,12 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     setSettingsOpen(true);
   }
 
+  /** "Voz e vídeo", scrolled to the camera. */
+  function openCameraSettings() {
+    openSettings("voice");
+    revealVideoSettings();
+  }
+
   function acceptServer(next: Server) {
     setServers(current => current.some(s => s.id === next.id) ? current : [...current, next]);
     setSelected(next.id);
@@ -694,7 +701,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
           onCreateServer={() => setDialog({ kind: "create" })} onJoinServer={() => setDialog({ kind: "join" })}
           onManageServers={() => setServersOpen(true)} onLeaveServer={() => setLeavingServer(true)}
           onDms={() => { if (view !== "dms") setDmPane("list"); show(view === "dms" ? "server" : "dms"); }} onVoice={goToVoice} compact={compact}
-          onSettings={() => openSettings("overview")} onVoiceSettings={() => openSettings("voice")} onSearch={() => setSearching(true)} onFiles={() => setFilesOpen(true)}
+          onSettings={() => openSettings("overview")} onVoiceSettings={() => openSettings("voice")} onCameraSettings={openCameraSettings} onSearch={() => setSearching(true)} onFiles={() => setFilesOpen(true)}
           onAskScreen={() => setAskingScreen(true)} />
       </div>
     </>}

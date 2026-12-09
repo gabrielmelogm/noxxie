@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { pumpFrames } from "@/lib/frames";
+import { pumpFrames, type FramePull } from "@/lib/frames";
 
 const STATS_INTERVAL_MS = 1000;
 
@@ -17,7 +17,7 @@ export interface FrameStats {
  */
 export function NativeFramePreview({ active, pull, label, mirrored = false, maxFps, onError, onStats }: {
   active: boolean;
-  pull: () => Promise<ArrayBuffer>;
+  pull: FramePull;
   label: string;
   mirrored?: boolean;
   /** Draws fewer frames a second (thumbnails). */

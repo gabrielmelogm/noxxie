@@ -41,6 +41,7 @@ export default {
   chosenOutputMissing: "A saída escolhida não está conectada.",
   outputUnsupported: "Este ambiente usa a saída padrão do sistema.",
   voiceDevices: "Dispositivos de voz",
+  cameraDevices: "Dispositivos de câmera",
   undeafen: "Ativar áudio recebido",
   deafen: "Desativar áudio recebido",
   // App bar: servers and shortcuts

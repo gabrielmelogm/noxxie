@@ -590,6 +590,23 @@ describe("VoiceChannel webcam", () => {
     expect(controls.setCameraQuality).toHaveBeenCalledWith("720p");
   });
 
+  it("ends the camera menu with a shortcut to the camera settings", async () => {
+    const controls = voice();
+    const onPicked = vi.fn();
+    const onCameraSettings = vi.fn();
+    const props = { voice: controls as unknown as Voice, state: state({ camera: "live" }), menuOpen: true, onMenu: vi.fn(), onPicked };
+    const view = render(<CameraButton {...props} />);
+    expect(screen.queryByRole("menuitem", { name: "Dispositivos de câmera" })).toBeNull();
+    view.rerender(<CameraButton {...props} onCameraSettings={onCameraSettings} />);
+    const last = [...screen.getByRole("menu").querySelectorAll<HTMLElement>("[role^=menuitem]")].at(-1)!;
+    expect(last).toHaveAccessibleName("Dispositivos de câmera");
+    await userEvent.click(last);
+    expect(onCameraSettings).toHaveBeenCalledOnce();
+    expect(onPicked).toHaveBeenCalledOnce();
+    // Opening the menu leaves the camera on.
+    expect(controls.stopCamera).not.toHaveBeenCalled();
+  });
+
   it("shows cameras in the tiles: ours mirrored, others as they arrive", () => {
     const controls = voice() as unknown as Voice;
     const camFriend = { ...friend, screen: false, camera: true };

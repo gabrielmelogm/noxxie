@@ -65,12 +65,18 @@ export function fittedSize(width: number, height: number, box: { width: number; 
 }
 
 /**
+ * Next frame: JPEG bytes from a native engine (empty when none arrived in
+ * time) or a picture already decoded (the camera with a background effect).
+ */
+export type FramePull = () => Promise<ArrayBuffer | ImageBitmap>;
+
+/**
  * Draws JPEG frames pulled from a native engine (camera or screen) on
  * `canvas`. Pulling one frame at a time keeps latency low: a slow page skips
  * frames instead of queueing them. An empty frame means none arrived in
  * time. Returns a function that stops pulling.
  */
-export function pumpFrames(canvas: HTMLCanvasElement, pull: () => Promise<ArrayBuffer>, handlers: FramePump, options: FramePumpOptions = {}): () => void {
+export function pumpFrames(canvas: HTMLCanvasElement, pull: FramePull, handlers: FramePump, options: FramePumpOptions = {}): () => void {
   const context = canvas.getContext("2d");
   let disposed = false;
   // No 2D context (e.g. tests without canvas support): nothing to draw on.
@@ -105,7 +111,7 @@ export function pumpFrames(canvas: HTMLCanvasElement, pull: () => Promise<ArrayB
         if (wait > 0) await sleep(wait);
         if (disposed) return;
       }
-      let frame: ArrayBuffer;
+      let frame: ArrayBuffer | ImageBitmap;
       try {
         frame = await pull();
       } catch (cause) {
@@ -114,12 +120,12 @@ export function pumpFrames(canvas: HTMLCanvasElement, pull: () => Promise<ArrayB
       }
       if (disposed) return;
       handlers.onPull?.();
-      if (!frame.byteLength) {
+      if (frame instanceof ArrayBuffer && !frame.byteLength) {
         await sleep(IDLE_DELAY_MS);
         continue;
       }
       try {
-        const image = await createImageBitmap(new Blob([frame], { type: "image/jpeg" }));
+        const image = frame instanceof ArrayBuffer ? await createImageBitmap(new Blob([frame], { type: "image/jpeg" })) : frame;
         if (disposed) {
           image.close();
           return;
