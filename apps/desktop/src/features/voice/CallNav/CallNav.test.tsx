@@ -63,10 +63,9 @@ describe("in-call navigation", () => {
 
     rerender(bar(state(), false, onOpenCall));
     const away = screen.getByRole("toolbar", { name: "Controles da chamada" });
-    for (const name of ["Silenciar microfone", "Desativar áudio recebido", "Compartilhar tela", "Sair da chamada"]) {
+    for (const name of ["Silenciar microfone", "Desativar áudio recebido", "Ligar câmera", "Compartilhar tela", "Sair da chamada"]) {
       expect(within(away).getByRole("button", { name })).toBeInTheDocument();
     }
-    expect(within(away).queryByRole("button", { name: "Ligar câmera" })).not.toBeInTheDocument();
     expect(screen.getByText("Estúdio Norte · 1:05")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Voltar para a chamada em Sala de reunião, Estúdio Norte" }));
     expect(onOpenCall).toHaveBeenCalled();

@@ -274,8 +274,8 @@ function CallMark({ children, on }: { children: ReactNode; on: boolean }) {
 
 /**
  * Floating app bar: server switcher, call controls and global shortcuts.
- * In a call it shows the full controls on the call screen (`call`) and
- * shrinks them into a green chip anywhere else (`away`). Outside a call
+ * In a call it shows the full controls on any screen, with a green strip
+ * back to the room when the user is elsewhere (`away`). Outside a call
  * (`app`) the mic and headphones stay, so the user can mute before joining.
  */
 export function AppBar({ user, status = "online", chosenStatus = status, onStatus = () => {}, servers, server, view, voice, voiceState, viewingCall = false, onOpenCall, dmUnread = 0, onSelectServer, onCreateServer, onManageServers, onLeaveServer, onDms, onVoice, onSettings, onVoiceSettings, onSearch, onFiles, onAskScreen, compact = false }: {
@@ -352,7 +352,7 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
   const showScreen = voiceState.screenSupported || !compact;
   const level = useBarFit(ref, compact ? FIT.dense : 0, `${mode}:${showScreen}:${!!onFiles}:${dmUnread > 0}`);
   const grouped = level >= FIT.group;
-  const moreControls = mode === "call" && level >= FIT.more;
+  const moreControls = inCall && level >= FIT.more;
   const fitClasses = [
     level >= FIT.noArrows && styles.noArrows,
     level >= FIT.dense && styles.dense, level >= FIT.squeeze && styles.squeeze,
@@ -392,12 +392,12 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
       </div>
     </div>
 
-    {/* Mic and sound always; in a call, the screen and hanging up too (the camera only on the call screen). */}
+    {/* Mic and sound always; in a call, the camera, the screen and hanging up too, on any screen. */}
     <span className={styles.barDivider} />
     <div role="toolbar" aria-label={inCall ? t("callControls") : t("micAndAudio")} className={styles.barGroup}>
       <MicButton voice={voice} state={voiceState} menuOpen={menu === "mic"} onMenu={() => setMenu(menu === "mic" ? null : "mic")} onPicked={() => setMenu(null)} onVoiceSettings={onVoiceSettings} />
       <DeafenButton voice={voice} state={voiceState} />
-      {mode === "call" && (moreControls
+      {inCall && (moreControls
         // No room: the camera and the screen wait behind "⋯", in a row of their own.
         ? <div className="menu-anchor">
           <button className={`bar-button ${menu === "more" ? "current" : ""}`} aria-haspopup="true" aria-expanded={menu === "more"} aria-label={t("moreCallControls")}
@@ -407,7 +407,6 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
           </div>}
         </div>
         : <>{cameraButton}{screenButton}</>)}
-      {mode === "away" && screenButton}
       {inCall && <WarmTooltip content={t("leaveCall")}>
         <button className={`bar-button danger ${styles.wide}`} aria-label={t("leaveCall")} onClick={voice.hangUp}><PhoneOff size={20} /></button>
       </WarmTooltip>}
