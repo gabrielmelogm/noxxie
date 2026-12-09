@@ -267,4 +267,18 @@ export default {
   drawRequestsCount_one: "{count} solicitud para dibujar",
   drawRequestsCount_other: "{count} solicitudes para dibujar",
   drawingFull: "Esta pantalla ya tiene demasiados dibujos. Borra algunos para continuar.",
+
+  // Reactions in the call
+  react: "Reaccionar",
+  chooseReaction: "Elegir reacción",
+  reactionAnimated: "{name} (con animación)",
+  reacted: "{name} reaccionó con {reaction}",
+  reaction_thumbsUp: "Pulgar arriba",
+  reaction_heart: "Me encanta",
+  reaction_laugh: "Risa",
+  reaction_party: "Fiesta",
+  reaction_clap: "Aplausos",
+  reaction_fire: "Fuego",
+  reaction_wow: "Asombro",
+  reaction_sad: "Triste",
 } satisfies Translation<typeof pt>;

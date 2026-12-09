@@ -267,4 +267,18 @@ export default {
   drawRequestsCount_one: "{count} request to draw",
   drawRequestsCount_other: "{count} requests to draw",
   drawingFull: "This screen has too many drawings. Erase some to continue.",
+
+  // Reactions in the call
+  react: "React",
+  chooseReaction: "Choose a reaction",
+  reactionAnimated: "{name} (animated)",
+  reacted: "{name} reacted with {reaction}",
+  reaction_thumbsUp: "Thumbs up",
+  reaction_heart: "Love",
+  reaction_laugh: "Laugh",
+  reaction_party: "Party",
+  reaction_clap: "Applause",
+  reaction_fire: "Fire",
+  reaction_wow: "Wow",
+  reaction_sad: "Sad",
 } satisfies Translation<typeof pt>;

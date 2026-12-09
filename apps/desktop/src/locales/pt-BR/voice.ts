@@ -265,4 +265,18 @@ export default {
   drawRequestsCount_one: "{count} pedido para desenhar",
   drawRequestsCount_other: "{count} pedidos para desenhar",
   drawingFull: "Esta tela já tem desenhos demais. Apague alguns para continuar.",
+
+  // Reactions in the call
+  react: "Reagir",
+  chooseReaction: "Escolher reação",
+  reactionAnimated: "{name} (com animação)",
+  reacted: "{name} reagiu com {reaction}",
+  reaction_thumbsUp: "Joinha",
+  reaction_heart: "Amei",
+  reaction_laugh: "Risada",
+  reaction_party: "Festa",
+  reaction_clap: "Aplausos",
+  reaction_fire: "Fogo",
+  reaction_wow: "Uau",
+  reaction_sad: "Triste",
 };

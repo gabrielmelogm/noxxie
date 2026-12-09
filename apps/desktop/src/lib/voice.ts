@@ -1,9 +1,13 @@
 import type { Channel, DrawMode, DrawPolicy, RealtimeEvent, ScreenInfo, ScreenRequest, SignalPayload, VoiceParticipant } from "@noxxie/shared";
 import { voice } from "@/locales/voice";
 import { DEFAULT_POLICY, ScreenAnnotations } from "./annotations";
+import { CallReactions } from "./reactions";
 import { api, message } from "./api";
 import { nativeAudio } from "./audio";
 import { cameraError, stopStream } from "./camera";
+import { effectInCalls, cameraBackground } from "./cameraEffect/settings";
+import { effectTrack, NativeEffectLoop, type EffectTrack } from "./cameraEffect/pipelines";
+import type { FramePull } from "./frames";
 import { micChain, type MicChain } from "./micChain";
 import { DENOISER_RATE, loadDenoiser } from "./denoiser";
 import { nativeCamera, type CameraClaim } from "./nativeCamera";
@@ -89,7 +93,7 @@ export const CAMERA_QUALITIES: Record<CameraQuality, { width: number; height: nu
  * A video to draw: a media stream (the webview's WebRTC) or JPEG frames
  * pulled from a native engine.
  */
-export type VideoFeed = MediaStream | { pull: () => Promise<ArrayBuffer> };
+export type VideoFeed = MediaStream | { pull: FramePull };
 /** A shared screen. */
 export type ScreenFeed = VideoFeed;
 
@@ -531,8 +535,17 @@ export class Voice {
   private nativeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** The native engine is sending our screen. */
   private nativeShare = false;
-  /** Our webcam in the webview's peer connections. */
-  private cameraShare?: { stream: MediaStream; track: MediaStreamTrack };
+  /**
+   * Our webcam in the webview's peer connections: what is sent (`stream`,
+   * `track`), the camera itself (`source`) and, with a background effect,
+   * what draws it.
+   */
+  private cameraShare?: { stream: MediaStream; track: MediaStreamTrack; source: MediaStream; effect?: EffectTrack };
+  /** The native engine sends frames this loop draws with the background effect. */
+  private cameraEffect?: NativeEffectLoop;
+  /** Whether the running camera was started with the background effect. */
+  private cameraEffectOn = false;
+  private offBackground?: () => void;
   private cameraClaim?: CameraClaim;
   /** Increments on every camera start/stop, so a late answer is ignored. */
   private cameraAttempt = 0;
@@ -545,6 +558,8 @@ export class Voice {
 
   /** Pointers and drawings on the call's shared screens, kept apart so they don't re-render the call. */
   readonly annotations: ScreenAnnotations;
+  /** Reactions over the call's tiles, kept apart for the same reason. */
+  readonly reactions: CallReactions;
 
   constructor(private realtime: Realtime) {
     this.annotations = new ScreenAnnotations(
@@ -552,6 +567,11 @@ export class Voice {
       () => ({ channelId: this.state.channel?.id ?? null, peerId: this.state.peerId, participants: this.state.participants }),
       () => this.state.participants.find(p => p.peerId === this.state.peerId)?.user.id,
     );
+    this.reactions = new CallReactions(realtime, () => this.joined ? this.state.channel?.id ?? null : null);
+    // Turning the effect on or off restarts the camera; other changes apply to the next frame.
+    this.offBackground = cameraBackground.subscribe(() => {
+      if (this.state.camera === "live" && effectInCalls() !== this.cameraEffectOn) this.restartCamera();
+    });
   }
 
   private isNative() {
@@ -599,7 +619,7 @@ export class Voice {
   }
 
   start() {
-    this.offEvent = this.realtime.onEvent(event => { this.event(event); this.annotations.handle(event); });
+    this.offEvent = this.realtime.onEvent(event => { this.event(event); this.annotations.handle(event); this.reactions.handle(event); });
     this.offStatus = this.realtime.subscribe(() => {
       const connected = this.realtime.getSnapshot().status === "connected";
       if (!connected && this.wasConnected && this.state.channel && this.state.status !== "error") {
@@ -636,8 +656,10 @@ export class Voice {
   }
 
   dispose() {
+    this.offBackground?.();
     this.offEvent?.();
     this.annotations.reset();
+    this.reactions.reset();
     this.offStatus?.();
     this.offLatency?.();
     navigator.mediaDevices?.removeEventListener("devicechange", this.deviceChange);
@@ -1504,6 +1526,8 @@ export class Voice {
     const quality = CAMERA_QUALITIES[this.state.cameraQuality];
     const current = () => generation === this.generation && attempt === this.cameraAttempt;
     this.update({ camera: "starting", cameraError: "" });
+    const withEffect = effectInCalls();
+    this.cameraEffectOn = withEffect;
     try {
       if (this.nativeId !== undefined) {
         const claim: CameraClaim = nativeCamera.claim(() => {
@@ -1514,12 +1538,29 @@ export class Voice {
           this.syncControls();
         });
         this.cameraClaim = claim;
-        const info = await nativeCamera.startForCall(this.state.cameraId, quality.height);
+        // With the effect the page draws every frame from the camera's JPEGs, so no raw frames are needed.
+        const info = withEffect
+          ? await nativeCamera.start(this.state.cameraId)
+          : await nativeCamera.startForCall(this.state.cameraId, quality.height);
         if (!current()) { nativeCamera.releaseLate(); return; }
         this.nativeCamera = true;
-        await nativeCall.startCamera(Math.min(CAMERA_FRAME_RATE, Math.round(info.frameRate) || CAMERA_FRAME_RATE), quality.bitrate);
+        await nativeCall.startCamera(Math.min(CAMERA_FRAME_RATE, Math.round(info.frameRate) || CAMERA_FRAME_RATE), quality.bitrate, withEffect);
         if (!current()) { void nativeCall.stopCamera().catch(() => {}); return; }
-        this.update({ camera: "live", localCamera: { pull: nativeCamera.frame } });
+        let pull: FramePull = nativeCamera.frame;
+        if (withEffect) {
+          const loop: NativeEffectLoop = new NativeEffectLoop(nativeCamera.frame, {
+            maxHeight: quality.height,
+            push: nativeCall.pushCameraFrame,
+            onError: message => {
+              if (this.cameraEffect !== loop) return;
+              this.stopCamera();
+              this.cameraFailed(new Error(message));
+            },
+          });
+          this.cameraEffect = loop;
+          pull = loop.pull;
+        }
+        this.update({ camera: "live", localCamera: { pull } });
       } else {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error(voice.t("cameraUnavailableHere"));
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -1536,13 +1577,15 @@ export class Voice {
         // Favors smooth motion over detail when the bandwidth is short.
         track.contentHint = "motion";
         track.onended = () => {
-          if (this.cameraShare?.track !== track) return;
+          if (this.cameraShare?.source !== stream) return;
           this.stopCamera();
           this.cameraFailed(voice.t("cameraLost"));
         };
-        this.cameraShare = { stream, track };
+        const effect = withEffect ? effectTrack(track) : undefined;
+        if (effect) effect.track.contentHint = "motion";
+        this.cameraShare = { stream: effect?.stream ?? stream, track: effect?.track ?? track, source: stream, effect };
         this.peers.forEach(peer => this.sendCamera(peer));
-        this.update({ camera: "live", localCamera: stream });
+        this.update({ camera: "live", localCamera: this.cameraShare.stream });
       }
       this.syncControls();
     } catch (error) {
@@ -1566,6 +1609,8 @@ export class Voice {
       this.nativeCamera = false;
       void nativeCall.stopCamera().catch(() => {});
     }
+    this.cameraEffect?.stop();
+    this.cameraEffect = undefined;
     const claim = this.cameraClaim;
     this.cameraClaim = undefined;
     claim?.release();
@@ -1578,8 +1623,10 @@ export class Voice {
       peer.cameraSender = undefined;
     });
     if (share) {
-      share.track.onended = null;
-      stopStream(share.stream);
+      share.source.getVideoTracks().forEach(track => { track.onended = null; });
+      // The effect stops the camera it draws from.
+      if (share.effect) share.effect.stop();
+      else stopStream(share.stream);
     }
     if (this.state.camera !== "idle" || this.state.localCamera) this.update({ camera: "idle", localCamera: null });
   }
@@ -2138,6 +2185,7 @@ export class Voice {
   }
   private cleanup() {
     this.annotations.reset();
+    this.reactions.reset();
     // Sharing ends with the call; the voice.leave (or the lost socket)
     // already tells the others.
     const claim = this.screenClaim;

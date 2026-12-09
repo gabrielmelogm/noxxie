@@ -7,6 +7,21 @@ import { nativeScreen } from "./nativeScreen";
 import { nativePtt } from "./ptt";
 import { CAMERA_QUALITIES, RESUME_GRACE_MS, RESUME_WINDOW_MS, Voice, audibleScreen, connectionRoute, roundTripMs, videoSource } from "./voice";
 import type { Realtime } from "./realtime";
+import { cameraBackground, DEFAULT_BACKGROUND } from "./cameraEffect/settings";
+
+const effects = vi.hoisted(() => ({
+  track: vi.fn(),
+  loops: [] as { source: unknown; options: Record<string, unknown>; stop: () => void; pull: () => Promise<ArrayBuffer> }[],
+}));
+vi.mock("./cameraEffect/pipelines", () => ({
+  effectTrack: effects.track,
+  NativeEffectLoop: class {
+    stop = vi.fn();
+    pull = vi.fn(async () => new ArrayBuffer(0));
+    constructor(public source: unknown, public options: Record<string, unknown>) { effects.loops.push(this); }
+  },
+}));
+afterEach(() => { cameraBackground.set({ ...DEFAULT_BACKGROUND }); });
 
 const share = vi.hoisted(() => ({
   stop: vi.fn(),
@@ -1125,6 +1140,39 @@ describe("webcam in a call (webview)", () => {
     voice.dispose();
   });
 
+  it("sends the camera with the background effect, and restarts it when the effect is turned off", async () => {
+    cameraBackground.set({ mode: "blur", inCalls: true });
+    const processed = camera("effect");
+    const stopEffect = vi.fn();
+    effects.track.mockReturnValue({ track: processed.track, stream: processed.media, stop: stopEffect });
+    const { voice, cams } = await inCall();
+    await voice.startCamera();
+    expect(effects.track).toHaveBeenCalledWith(cams[0].track);
+    expect(voice.getSnapshot().localCamera).toBe(processed.media);
+    expect(cameraSenders(CameraPeer.all[0], processed.track)).toHaveLength(1);
+    expect(cameraSenders(CameraPeer.all[0], cams[0].track)).toHaveLength(0);
+    expect(processed.track.contentHint).toBe("motion");
+
+    // Switching blur for an image applies to the next frame: no restart.
+    cameraBackground.set({ mode: "image" });
+    expect(stopEffect).not.toHaveBeenCalled();
+
+    cameraBackground.set({ mode: "none" });
+    await vi.waitFor(() => expect(voice.getSnapshot().localCamera).toBe(cams[1].media));
+    expect(stopEffect).toHaveBeenCalledOnce();
+    expect(effects.track).toHaveBeenCalledOnce();
+    voice.dispose();
+  });
+
+  it("keeps the effect out of calls when it is only for the preview", async () => {
+    cameraBackground.set({ mode: "blur", inCalls: false });
+    const { voice, cams } = await inCall();
+    await voice.startCamera();
+    expect(effects.track).not.toHaveBeenCalled();
+    expect(voice.getSnapshot().localCamera).toBe(cams[0].media);
+    voice.dispose();
+  });
+
   it("turns the camera off with an error when the webcam is unplugged", async () => {
     const { voice, cams } = await inCall();
     await voice.startCamera();
@@ -1385,6 +1433,29 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     expect(engine.peers).toHaveBeenLastCalledWith("self", []);
     voice.dispose();
   });
+  it("sends the camera with the background effect as frames the page draws", async () => {
+    cameraBackground.set({ mode: "image", image: "space", inCalls: true });
+    const start = vi.spyOn(nativeCamera, "start").mockResolvedValue({ deviceId: "camera-1", width: 1280, height: 720, frameRate: 30, passthrough: true });
+    const startForCall = vi.spyOn(nativeCamera, "startForCall");
+    vi.spyOn(nativeCamera, "stop").mockResolvedValue(undefined);
+    const { voice, engine } = await inNativeCall();
+    await voice.startCamera();
+    // Only the JPEGs: the page draws the frames the call sends.
+    expect(start).toHaveBeenCalledOnce();
+    expect(startForCall).not.toHaveBeenCalled();
+    expect(engine.startCamera).toHaveBeenCalledWith(30, CAMERA_QUALITIES["360p"].bitrate, true);
+    const loop = effects.loops.at(-1)!;
+    expect(loop.source).toBe(nativeCamera.frame);
+    expect(loop.options).toMatchObject({ maxHeight: 360, push: nativeCall.pushCameraFrame });
+    expect((voice.getSnapshot().localCamera as { pull: unknown }).pull).toBe(loop.pull);
+
+    voice.stopCamera();
+    expect(loop.stop).toHaveBeenCalledOnce();
+    expect(engine.stopCamera).toHaveBeenCalled();
+    expect(voice.getSnapshot()).toMatchObject({ camera: "idle", localCamera: null });
+    voice.dispose();
+  });
+
   it("sends the camera through the engine and shows received cameras as frames", async () => {
     const startForCall = vi.spyOn(nativeCamera, "startForCall").mockResolvedValue({ deviceId: "camera-2", width: 1280, height: 720, frameRate: 30, passthrough: true });
     const stopCamera = vi.spyOn(nativeCamera, "stop").mockResolvedValue(undefined);
@@ -1392,7 +1463,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     voice.setCamera("camera-2");
     await voice.startCamera();
     expect(startForCall).toHaveBeenCalledWith("camera-2", 360);
-    expect(engine.startCamera).toHaveBeenCalledWith(30, CAMERA_QUALITIES["360p"].bitrate);
+    expect(engine.startCamera).toHaveBeenCalledWith(30, CAMERA_QUALITIES["360p"].bitrate, false);
     expect((voice.getSnapshot().localCamera as { pull: unknown }).pull).toBe(nativeCamera.frame);
     expect(send).toHaveBeenLastCalledWith({ type: "voice.state", muted: false, deafened: false, screen: false, camera: true, screenAudio: false });
 
@@ -1401,7 +1472,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     voice.setCameraQuality("720p");
     await vi.waitFor(() => expect(startForCall).toHaveBeenLastCalledWith("camera-2", 720));
     await vi.waitFor(() => expect(voice.getSnapshot().camera).toBe("live"));
-    expect(engine.startCamera).toHaveBeenLastCalledWith(30, CAMERA_QUALITIES["720p"].bitrate);
+    expect(engine.startCamera).toHaveBeenLastCalledWith(30, CAMERA_QUALITIES["720p"].bitrate, false);
     expect(send.mock.calls.every(([command]) => command.type !== "voice.state" || command.camera)).toBe(true);
 
     engine.emit({ type: "videoEnded", source: "camera", message: "A webcam parou de enviar vídeo." });

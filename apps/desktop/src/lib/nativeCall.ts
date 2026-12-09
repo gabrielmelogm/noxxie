@@ -93,8 +93,14 @@ export const nativeCall = {
   setVoiceVolume: (peerId: string, volume: number) => invoke<void>("call_voice_volume", { peerId, volume }),
   /** `inputLevel` events while on, for the settings meter. */
   meter: (on: boolean) => invoke<void>("call_meter", { on }),
-  /** Sends what the camera engine captures (after `startForCall`) to the call. */
-  startCamera: (frameRate: number, bitrate: number) => invoke<void>("call_camera_start", { frameRate, bitrate }),
+  /**
+   * Sends what the camera engine captures (after `startForCall`) to the call,
+   * or with `pushed` the frames given to `pushCameraFrame` (background effects).
+   */
+  startCamera: (frameRate: number, bitrate: number, pushed = false) => invoke<void>("call_camera_start", { frameRate, bitrate, pushed }),
+  /** One I420 camera frame drawn by the page, for a camera started with `pushed`. */
+  pushCameraFrame: (i420: Uint8Array, width: number, height: number) =>
+    invoke<void>("call_camera_push", i420, { headers: { "x-width": String(width), "x-height": String(height) } }),
   stopCamera: () => invoke<void>("call_camera_stop"),
   /** Next JPEG of a peer's screen or camera; empty when none arrived in time. */
   frame: (peerId: string, source: VideoSource) => invoke<ArrayBuffer>("call_video_frame", { peerId, source }),

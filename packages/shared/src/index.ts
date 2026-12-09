@@ -610,6 +610,9 @@ export interface DrawPolicy {
   allowed: string[];
 }
 
+/** What someone may react with in a call (`voice.react`); the API accepts only these. */
+export type CallReaction = "thumbsUp" | "heart" | "laugh" | "party" | "clap" | "fire" | "wow" | "sad";
+
 export type DrawTool = "pen" | "marker";
 export type DrawColor = "red" | "lime" | "blue" | "yellow" | "white";
 /**
@@ -688,6 +691,8 @@ export type RealtimeEvent =
   | { type: "screen.erase"; channelId: string; screenId: string; userId: string | null; stroke: number | null }
   /** Someone asks to draw on the screen the user shares. */
   | { type: "screen.asked"; channelId: string; screenId: string; user: User }
+  /** Someone in the call (the user too) reacted: shown over their tile for a few seconds. */
+  | { type: "voice.reaction"; channelId: string; peerId: string; userId: string; reaction: CallReaction }
   /**
    * `removed`: the user left or was banned, or the server was deleted.
    * `moved`: `by` moved the user to the room `to`, which the app joins next.
@@ -761,4 +766,6 @@ export type RealtimeCommand =
   /** Who may draw on the screen the user shares. */
   | { type: "screen.policy"; mode: DrawMode; allowed: string[] }
   /** Asks the person sharing a screen to let the user draw on it. */
-  | { type: "screen.ask"; screenId: string };
+  | { type: "screen.ask"; screenId: string }
+  /** Shows a reaction over the user's tile to everyone in their call (at most one a second). */
+  | { type: "voice.react"; reaction: CallReaction };

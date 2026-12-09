@@ -23,6 +23,8 @@ use tokio::{
 
 mod annotations;
 use annotations::{Board, Color, DrawMode, DrawPolicy, Point, Tool};
+mod reactions;
+use reactions::Reaction;
 
 #[derive(Clone)]
 struct Event {
@@ -146,6 +148,8 @@ pub(crate) struct Hub {
     budgets: Mutex<HashMap<Uuid, (Instant, u32)>>,
     /// When each account last asked to draw on each screen.
     asks: Mutex<HashMap<(Uuid, Uuid), Instant>>,
+    /// When each account last reacted in a call.
+    reacted: Mutex<HashMap<Uuid, Instant>>,
     /// Connections that ended in this process, and when. Their ids cannot be
     /// resumed here: the others were already told they left (see [`Hub::connect`]).
     departed: Mutex<HashMap<Uuid, Instant>>,
@@ -199,6 +203,7 @@ impl Hub {
             boards: Mutex::new(HashMap::new()),
             budgets: Mutex::new(HashMap::new()),
             asks: Mutex::new(HashMap::new()),
+            reacted: Mutex::new(HashMap::new()),
             events: broadcast::channel(512).0,
             capacity: std::env::var("VOICE_CHANNEL_CAPACITY")
                 .ok()
@@ -1046,6 +1051,9 @@ enum Command {
     /// Asks the person sharing a screen to let the user draw on it.
     #[serde(rename = "screen.ask", rename_all = "camelCase")]
     Ask { screen_id: Uuid },
+    /// Shows a reaction over the user's tile to everyone in their call.
+    #[serde(rename = "voice.react")]
+    React { reaction: Reaction },
 }
 
 /// Calls `target` into the room connection `id` is in, if they are a member
@@ -1225,6 +1233,9 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
         } => state.realtime.erase(id, screen_id, stroke, all)?,
         Command::Policy { mode, allowed } => state.realtime.set_policy(id, mode, allowed)?,
         Command::Ask { screen_id } => state.realtime.ask_to_draw(id, screen_id)?,
+        Command::React { reaction } => {
+            state.realtime.react(id, reaction)?;
+        }
     }
     Ok(())
 }
@@ -2128,6 +2139,62 @@ mod tests {
             .unwrap();
         hub.leave(sharer);
         assert_eq!(hub.strokes_on(sharer), 0);
+    }
+
+    #[test]
+    fn reactions_reach_only_the_room_and_are_throttled_per_account() {
+        let hub = Hub::new();
+        let server = Uuid::new_v4();
+        let voice_room = room(server);
+        let me = Uuid::new_v4();
+        let mine = client(&hub, me);
+        let friend = client(&hub, Uuid::new_v4());
+        let elsewhere = client(&hub, Uuid::new_v4());
+        let watcher = client(&hub, Uuid::new_v4());
+        for id in [mine, friend] {
+            hub.join(id, voice_room.clone(), false, false, false)
+                .unwrap();
+        }
+        hub.join(elsewhere, room(server), false, false, false)
+            .unwrap();
+        hub.watch(watcher, Some(server));
+        // Out of a call there is nobody to react to.
+        assert!(hub.react(watcher, Reaction::Heart).is_err());
+
+        let mut events = hub.events.subscribe();
+        assert!(hub.react(mine, Reaction::Fire).unwrap());
+        let reacted = emitted(&mut events, "voice.reaction");
+        assert_eq!(reacted.len(), 1);
+        // The whole room sees it, the sender included; other rooms and watchers don't.
+        assert_eq!(reacted[0].0, sorted(vec![mine, friend]));
+        assert_eq!(reacted[0].1["reaction"], "fire");
+        assert_eq!(reacted[0].1["peerId"], json!(mine));
+        assert_eq!(reacted[0].1["userId"], json!(me));
+
+        // Right away again, even from another device of the account: dropped.
+        assert!(!hub.react(mine, Reaction::Clap).unwrap());
+        let laptop = client(&hub, me);
+        hub.join(laptop, voice_room.clone(), false, false, false)
+            .unwrap();
+        while events.try_recv().is_ok() {}
+        assert!(!hub.react(laptop, Reaction::Clap).unwrap());
+        assert!(events.try_recv().is_err());
+        // Others are not affected.
+        assert!(hub.react(friend, Reaction::ThumbsUp).unwrap());
+    }
+
+    #[test]
+    fn reactions_accept_only_the_known_set() {
+        let parse = |text: &str| serde_json::from_str::<Command>(text);
+        assert!(matches!(
+            parse(r#"{"type":"voice.react","reaction":"party"}"#),
+            Ok(Command::React {
+                reaction: Reaction::Party
+            })
+        ));
+        assert!(parse(r#"{"type":"voice.react","reaction":"🎉"}"#).is_err());
+        assert!(parse(r#"{"type":"voice.react","reaction":"x"}"#).is_err());
+        assert!(parse(r#"{"type":"voice.react"}"#).is_err());
     }
 
     #[test]
