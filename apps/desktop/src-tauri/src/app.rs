@@ -410,6 +410,7 @@ pub fn run() {
             ptt::ptt_unbind,
             call::native::call_camera_start,
             call::native::call_camera_stop,
+            call::native::call_camera_push,
             call::native::call_video_frame,
             notify::show_notification,
             sounds::sound_native,
