@@ -8,6 +8,7 @@ import { CHOSEN_STATUSES, statusLabel } from "@/lib/presence";
 import { desktopOverlay } from "@/lib/desktopOverlay";
 import { CAMERA_QUALITIES, screenLabel, type CameraQuality, type Voice, type VoiceState } from "@/lib/voice";
 import { CallBanner } from "@/features/voice/CallNav";
+import { ReactButton } from "@/features/voice/CallReactions";
 import { ScreenShareDialog } from "@/features/voice/ScreenShareDialog";
 import { UpdateButton } from "@/features/settings/UpdateDialog";
 import { Avatar, Badge, unreadLabel } from "@/shared/ui";
@@ -357,7 +358,7 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
   useRowInView(rowRef, ref);
   // Phone browsers can't share the screen: there the always-dimmed button would only take room.
   const showScreen = voiceState.screenSupported || !compact;
-  const level = useBarFit(ref, compact ? FIT.dense : 0, `${mode}:${showScreen}:${!!onFiles}:${dmUnread > 0}`);
+  const level = useBarFit(ref, compact ? FIT.dense : 0, `${mode}:${showScreen}:${!!onFiles}:${dmUnread > 0}:${voiceState.status}`);
   const grouped = level >= FIT.group;
   const moreControls = inCall && level >= FIT.more;
   const fitClasses = [
@@ -366,6 +367,8 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
   ].filter(Boolean).join(" ");
   const cameraButton = <CameraButton voice={voice} state={voiceState} menuOpen={menu === "camera"} onMenu={() => setMenu(menu === "camera" ? null : "camera")} onPicked={() => setMenu(null)} onCameraSettings={onCameraSettings} />;
   const screenButton = showScreen && <ScreenButton voice={voice} state={voiceState} onAsk={onAskScreen && (() => { setMenu(null); onAskScreen(); })} />;
+  // Reactions need the call joined: the server shows them to who is in it.
+  const reactButton = voice.reactions && voiceState.status === "connected" && <ReactButton reactions={voice.reactions} />;
 
   // The buttons share one label, which glides from one to the next.
   return <WarmTooltipGroup><nav ref={ref} className={`${styles.appBar} ${mode === "away" ? styles.hasBanner : ""} ${fitClasses}`} data-fit={level} aria-label={t("appBar")}>
@@ -410,10 +413,10 @@ export function AppBar({ user, status = "online", chosenStatus = status, onStatu
           <button className={`bar-button ${menu === "more" ? "current" : ""}`} aria-haspopup="true" aria-expanded={menu === "more"} aria-label={t("moreCallControls")}
             title={t("moreCallControls")} onClick={() => setMenu(menu === "more" ? null : "more")}><MoreHorizontal size={20} /></button>
           {menu === "more" && <div className={styles.moreControls} role="group" aria-label={t("moreCallControls")}>
-            {cameraButton}{screenButton}
+            {cameraButton}{screenButton}{reactButton}
           </div>}
         </div>
-        : <>{cameraButton}{screenButton}</>)}
+        : <>{cameraButton}{screenButton}{reactButton}</>)}
       {inCall && <WarmTooltip content={t("leaveCall")}>
         <button className={`bar-button danger ${styles.wide}`} aria-label={t("leaveCall")} onClick={voice.hangUp}><PhoneOff size={20} /></button>
       </WarmTooltip>}

@@ -156,3 +156,6 @@
   .call-grid { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); align-content: start; }
   .stage-header .viewers { display: none; }
 }
+/* A reaction over a small tile of the strip shrinks with it. */
+.strip .call-tile :global(.call-reaction) { top: 6px; right: 6px; width: 36px; height: 36px; font-size: 20px; }
+.strip .call-tile :global(.tile-badge) ~ :global(.call-reaction) { right: 40px; }
