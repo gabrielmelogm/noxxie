@@ -2,12 +2,19 @@ import { paintPreset } from "./backgrounds";
 import { loadSegmenter, type PersonMask, type Segmenter } from "./segmenter";
 import { cameraBackground, type CameraBackground } from "./settings";
 
-/**
- * How much smaller the blurred background is drawn before being stretched
- * back: shrinking and enlarging with smoothing blurs without `ctx.filter`,
- * which WebKitGTK lacks, at a fraction of its cost.
+/*
+ * Blur without `ctx.filter`, which WebKitGTK lacks: shrinking the frame and
+ * enlarging it back with smoothing.
+ *
+ * Smooth (default): halves the frame `BLUR_LEVELS` times, then doubles it
+ * back one step at a time. Each enlargement smooths the one before, which
+ * approaches a Gaussian blur, with no visible squares.
+ *
+ * "Modo leve": one shrink to `LITE_SCALE` and one stretch back. Two draws
+ * instead of about a dozen, but the enlarged pixels show as soft squares.
  */
-const BLUR_SCALE: Record<CameraBackground["blur"], number> = { light: 1 / 10, strong: 1 / 24 };
+const BLUR_LEVELS: Record<CameraBackground["blur"], number> = { light: 3, strong: 5 };
+const LITE_SCALE = 1 / 10;
 
 /** Width the segmenter sees (the model works at 256 × 256 anyway). */
 const SEGMENT_WIDTH = 256;
@@ -56,6 +63,8 @@ export class EffectCompositor {
   private maskData: ImageData | null = null;
   private person = canvas();
   private blurred = canvas();
+  /** Levels of the smooth blur, from half size down. */
+  private pyramid: HTMLCanvasElement[] = [];
   private backdrop = canvas();
   private backdropKey = "";
   private customImage: HTMLImageElement | null = null;
@@ -94,14 +103,12 @@ export class EffectCompositor {
     }
     // Background.
     if (settings.mode === "blur") {
-      const scale = BLUR_SCALE[settings.blur];
-      fit(this.blurred, Math.max(2, Math.round(outWidth * scale)), Math.max(2, Math.round(outHeight * scale)));
-      const blur = context(this.blurred);
-      blur.imageSmoothingQuality = "high";
-      blur.drawImage(frame, 0, 0, this.blurred.width, this.blurred.height);
+      const blurred = settings.lite
+        ? this.liteBlur(frame, outWidth, outHeight)
+        : this.smoothBlur(frame, outWidth, outHeight, BLUR_LEVELS[settings.blur]);
       out.imageSmoothingEnabled = true;
       out.imageSmoothingQuality = "high";
-      out.drawImage(this.blurred, 0, 0, outWidth, outHeight);
+      out.drawImage(blurred, 0, 0, outWidth, outHeight);
     } else {
       out.drawImage(this.background(settings, outWidth, outHeight), 0, 0);
     }
@@ -116,6 +123,46 @@ export class EffectCompositor {
     person.drawImage(frame, 0, 0, outWidth, outHeight);
     person.globalCompositeOperation = "source-over";
     out.drawImage(this.person, 0, 0);
+  }
+
+  /** One shrink to `LITE_SCALE`; the caller stretches it back. */
+  private liteBlur(frame: CanvasImageSource, width: number, height: number): HTMLCanvasElement {
+    fit(this.blurred, Math.max(2, Math.round(width * LITE_SCALE)), Math.max(2, Math.round(height * LITE_SCALE)));
+    const ctx = context(this.blurred);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(frame, 0, 0, this.blurred.width, this.blurred.height);
+    return this.blurred;
+  }
+
+  /**
+   * Halves `frame` `levels` times, then doubles it back to half its size;
+   * the caller draws the result (half size) at full size.
+   */
+  private smoothBlur(frame: CanvasImageSource, width: number, height: number, levels: number): HTMLCanvasElement {
+    const sizes: { width: number; height: number }[] = [];
+    let w = width, h = height;
+    for (let level = 0; level < levels; level++) {
+      w = Math.max(2, Math.round(w / 2));
+      h = Math.max(2, Math.round(h / 2));
+      sizes.push({ width: w, height: h });
+    }
+    let source: CanvasImageSource = frame;
+    sizes.forEach((size, level) => {
+      const target = this.pyramid[level] ??= canvas();
+      fit(target, size.width, size.height);
+      const ctx = context(target);
+      ctx.globalCompositeOperation = "copy";
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(source, 0, 0, size.width, size.height);
+      source = target;
+    });
+    for (let level = levels - 2; level >= 0; level--) {
+      const target = this.pyramid[level];
+      context(target).drawImage(this.pyramid[level + 1], 0, 0, target.width, target.height);
+    }
+    return this.pyramid[0];
   }
 
   /** The mask of `frame` as an alpha-only canvas, or null when segmenting failed. */
@@ -174,7 +221,7 @@ export class EffectCompositor {
   dispose() {
     this.disposed = true;
     this.onStatus = undefined;
-    for (const element of [this.output, this.small, this.maskCanvas, this.person, this.blurred, this.backdrop]) {
+    for (const element of [this.output, this.small, this.maskCanvas, this.person, this.blurred, this.backdrop, ...this.pyramid]) {
       element.width = 0;
       element.height = 0;
     }

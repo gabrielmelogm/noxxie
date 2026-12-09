@@ -129,6 +129,8 @@ export default {
   blurLight: "Light",
   blurStrong: "Strong",
   blurHint: "Only what is behind you gets blurred.",
+  blurLite: "Lite mode",
+  blurLiteHint: "A simpler blur that uses less processor. The background may look blocky.",
   chooseImage: "Choose an image",
   backgroundImageLabel: "Background image",
   uploadImage: "Upload",

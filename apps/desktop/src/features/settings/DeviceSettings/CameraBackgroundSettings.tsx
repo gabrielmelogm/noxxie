@@ -111,6 +111,9 @@ export function CameraBackgroundSettings({ status }: { status?: "loading" | "rea
           })}
         </div>
         <p className="field-help">{t("blurHint")}</p>
+        <div className="switch-list">
+          <Switch id="camera-background-lite" label={t("blurLite")} description={t("blurLiteHint")} checked={settings.lite} onChange={lite => cameraBackground.set({ lite })} />
+        </div>
       </div>}
 
       {settings.mode === "image" && <div className={styles.backgroundGroup}>

@@ -14,9 +14,11 @@ export interface CameraBackground {
   image: BackgroundImage;
   /** Whether calls send the camera with this background (otherwise only the test preview shows it). */
   inCalls: boolean;
+  /** "Modo leve": a simpler blur (one pass at 1/10) that spares the processor. */
+  lite: boolean;
 }
 
-export const DEFAULT_BACKGROUND: CameraBackground = { mode: "none", blur: "strong", image: "beach", inCalls: true };
+export const DEFAULT_BACKGROUND: CameraBackground = { mode: "none", blur: "strong", image: "beach", inCalls: true, lite: false };
 
 /** Larger pictures are refused before decoding them. */
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -41,6 +43,7 @@ export function parseBackground(raw: string | null): CameraBackground {
     blur: pick(saved.blur, BLURS, DEFAULT_BACKGROUND.blur),
     image: pick<BackgroundImage>(saved.image, [...PRESET_IMAGES, "custom"], DEFAULT_BACKGROUND.image),
     inCalls: typeof saved.inCalls === "boolean" ? saved.inCalls : DEFAULT_BACKGROUND.inCalls,
+    lite: typeof saved.lite === "boolean" ? saved.lite : DEFAULT_BACKGROUND.lite,
   };
 }
 

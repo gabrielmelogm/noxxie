@@ -143,6 +143,10 @@ describe("camera background", () => {
     expect(within(intensity).getByRole("radio", { name: "Forte" })).toHaveAttribute("aria-checked", "true");
     await user.click(within(intensity).getByRole("radio", { name: "Leve" }));
     expect(saved()).toMatchObject({ mode: "blur", blur: "light" });
+    const lite = screen.getByRole("switch", { name: /Modo leve/ });
+    expect(lite).not.toBeChecked();
+    await user.click(lite);
+    expect(saved()).toMatchObject({ lite: true });
 
     await user.click(within(type).getByRole("radio", { name: "Imagem" }));
     expect(screen.queryByRole("radiogroup", { name: "Intensidade do desfoque" })).not.toBeInTheDocument();

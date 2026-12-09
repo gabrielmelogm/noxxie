@@ -13,9 +13,11 @@ describe("camera background settings", () => {
     expect(parseBackground(null)).toEqual(DEFAULT_BACKGROUND);
     expect(parseBackground("not json")).toEqual(DEFAULT_BACKGROUND);
     expect(parseBackground("[1]")).toEqual(DEFAULT_BACKGROUND);
-    expect(parseBackground(JSON.stringify({ mode: "image", blur: "light", image: "space", inCalls: false })))
-      .toEqual({ mode: "image", blur: "light", image: "space", inCalls: false });
-    expect(parseBackground(JSON.stringify({ mode: "video", blur: 3, image: "../x", inCalls: "yes" }))).toEqual(DEFAULT_BACKGROUND);
+    expect(parseBackground(JSON.stringify({ mode: "image", blur: "light", image: "space", inCalls: false, lite: true })))
+      .toEqual({ mode: "image", blur: "light", image: "space", inCalls: false, lite: true });
+    expect(parseBackground(JSON.stringify({ mode: "video", blur: 3, image: "../x", inCalls: "yes", lite: 1 }))).toEqual(DEFAULT_BACKGROUND);
+    // Saved before "Modo leve" existed: smooth blur.
+    expect(parseBackground(JSON.stringify({ mode: "blur" })).lite).toBe(false);
   });
 
   it("saves changes and falls back to a preset when the user's picture is gone", () => {

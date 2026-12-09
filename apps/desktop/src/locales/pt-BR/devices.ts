@@ -127,6 +127,8 @@ export default {
   blurLight: "Leve",
   blurStrong: "Forte",
   blurHint: "Só o que está atrás de você fica desfocado.",
+  blurLite: "Modo leve",
+  blurLiteHint: "Desfoque mais simples, que usa menos o processador. O fundo pode ficar quadriculado.",
   chooseImage: "Escolha uma imagem",
   backgroundImageLabel: "Imagem de fundo",
   uploadImage: "Enviar",
