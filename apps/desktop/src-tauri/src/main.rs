@@ -30,6 +30,8 @@ mod overlay;
 mod pip;
 #[cfg(any(windows, target_os = "linux"))]
 mod ptt;
+#[cfg(target_os = "linux")]
+mod pushed_frames;
 #[cfg(any(windows, target_os = "linux"))]
 mod room_chat;
 #[cfg(any(windows, target_os = "linux"))]

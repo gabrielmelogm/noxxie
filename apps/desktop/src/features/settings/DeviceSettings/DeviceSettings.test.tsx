@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_AUDIO_STATUS } from "@noxxie/shared";
 import { DeviceSettings } from "./DeviceSettings";
 import { nativeAudio } from "@/lib/audio";
+import { cameraBackground, reloadCameraBackground } from "@/lib/cameraEffect/settings";
 
 vi.mock("@/lib/audio", async (original) => ({
   ...await original<typeof import("@/lib/audio")>(),
@@ -119,5 +120,60 @@ describe("device dashboard", () => {
     expect(screen.getByText("Abra o app no Windows para testar o áudio.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Testar microfone" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Tocar som" })).toBeDisabled();
+  });
+});
+
+describe("camera background", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    reloadCameraBackground();
+  });
+
+  const saved = () => JSON.parse(localStorage.getItem("noxxie.camera.background")!);
+
+  it("switches between no background, blur and an image, and saves each choice", async () => {
+    const user = userEvent.setup();
+    render(<DeviceSettings />);
+    const type = screen.getByRole("radiogroup", { name: "Tipo de fundo" });
+    expect(within(type).getByRole("radio", { name: "Nenhum" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("Sua câmera aparece como está, sem efeito no fundo.")).toBeVisible();
+
+    await user.click(within(type).getByRole("radio", { name: "Desfoque" }));
+    const intensity = screen.getByRole("radiogroup", { name: "Intensidade do desfoque" });
+    expect(within(intensity).getByRole("radio", { name: "Forte" })).toHaveAttribute("aria-checked", "true");
+    await user.click(within(intensity).getByRole("radio", { name: "Leve" }));
+    expect(saved()).toMatchObject({ mode: "blur", blur: "light" });
+
+    await user.click(within(type).getByRole("radio", { name: "Imagem" }));
+    expect(screen.queryByRole("radiogroup", { name: "Intensidade do desfoque" })).not.toBeInTheDocument();
+    const images = screen.getByRole("radiogroup", { name: "Imagem de fundo" });
+    expect(within(images).getAllByRole("radio").map(radio => radio.getAttribute("aria-label")))
+      .toEqual(["Escritório", "Praia", "Montanhas", "noxxie", "Espaço"]);
+    await user.click(within(images).getByRole("radio", { name: "Espaço" }));
+    expect(saved()).toMatchObject({ mode: "image", image: "space" });
+    expect(within(images).getByRole("radio", { name: "Espaço" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("refuses uploads that are not JPG or PNG, or larger than 5 MB", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    cameraBackground.set({ mode: "image" });
+    render(<DeviceSettings />);
+    const input = screen.getByLabelText("Enviar", { selector: "input" });
+    await user.upload(input, new File(["gif"], "a.gif", { type: "image/gif" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Envie uma imagem JPG ou PNG.");
+    const large = new File(["x"], "a.png", { type: "image/png" });
+    Object.defineProperty(large, "size", { value: 5 * 1024 * 1024 + 1 });
+    await user.upload(input, large);
+    expect(screen.getByRole("alert")).toHaveTextContent("A imagem passa de 5 MB.");
+    expect(localStorage.getItem("noxxie.camera.backgroundImage")).toBeNull();
+  });
+
+  it("can keep the background out of calls", async () => {
+    const user = userEvent.setup();
+    render(<DeviceSettings />);
+    const inCalls = screen.getByRole("switch", { name: "Usar este fundo em todas as chamadas" });
+    expect(inCalls).toBeChecked();
+    await user.click(inCalls);
+    expect(saved()).toMatchObject({ inCalls: false });
   });
 });
