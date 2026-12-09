@@ -81,9 +81,45 @@ A regra vive no workflow: no plano Free do GitHub, repositórios privados não t
 
 ## Deploy da API
 
-`.github/workflows/api.yml` testa a API e, na `main`, compila a imagem no runner, envia por SSH (`docker save | docker load`), troca a tag `disc-voice-api:prod` e reinicia só o container da API. A troca derruba a API por poucos segundos. Se `/api/health` não responder, o workflow volta para a imagem anterior (`disc-voice-api:previous`).
+`.github/workflows/api.yml` testa a API e, na `main`, compila a imagem no runner, envia por SSH (`docker save | docker load`) e roda `infra/docker/prod/deploy.sh` no servidor. A troca não tira a API do ar (blue/green na mesma instância):
+
+1. A API roda em duas cores, `api-blue` e `api-green`, e só uma atende por vez (`/opt/disc-voice/.active-color`). A imagem nova recebe a tag da cor parada (`disc-voice-api:blue` ou `:green`) e sobe nela. As migrações rodam antes de a porta abrir.
+2. Quando `/api/health` responde direto no container novo, o script reescreve `upstream.caddy` e recarrega o Caddy. O `stream_close_delay` mantém os WebSockets abertos durante o reload.
+3. A cor antiga recebe SIGTERM. A API fecha os WebSockets com o código 1012 (Service Restart), sem avisar ninguém que as pessoas saíram das chamadas ou ficaram offline, e termina as requisições em andamento. O app reconecta na cor nova em até 1 s (sem o backoff) e retoma a chamada com o mesmo id de conexão, comprovado por um HMAC da sessão. Áudio e vídeo vão direto entre os participantes, então a chamada não cai.
+4. A cor antiga fica parada, mas guardada. Se `/api/health` público falhar depois da troca, o workflow roda `deploy.sh rollback`, que religa a cor antiga e volta o Caddy para ela. Se a cor nova nem ficar saudável, o Caddy nunca sai da antiga.
+
+Regras para não quebrar isso:
+
+- **Migrações compatíveis com a versão anterior.** A migração nova roda enquanto a versão antiga ainda atende. Adicione colunas como nullable ou com default e não renomeie nem apague colunas ou tabelas que a versão no ar usa. Para remover, faça em dois deploys: primeiro o código para de usar, depois a migração apaga.
+- **Não rode `docker compose up -d` sem nomear serviços** no servidor: subiria as duas cores. Use o `deploy.sh`. Para reiniciar só o Caddy ou o banco, nomeie o serviço (`docker compose up -d caddy`).
+- O primeiro deploy com blue/green recria o container do Caddy (a configuração dele ganhou o `upstream.caddy`), então derruba as conexões uma última vez. O container `api` antigo fica parado para o rollback e é apagado no deploy seguinte.
 
 A porta 22 não fica aberta para a internet. Antes de enviar a imagem, o deploy assume a role `disc-voice-github-deploy`, que só pode ler e regravar o firewall da instância, e abre a porta 22 para o IP do próprio runner. No fim, mesmo se algo falhar, ele restaura as regras de antes. Para entrar no servidor, use o SSH pelo navegador no console do Lightsail ou acrescente o seu IP em `SSH_ALLOWED_CIDRS` e rode o workflow **Terraform**.
+
+## Backup do banco
+
+Todo dia, às 03:17 de Brasília, o cron do servidor (`/etc/cron.d/noxxie-backup`, instalado pelo deploy da API) roda `infra/docker/prod/backup.sh`. Ele faz um `pg_dump`, criptografa com [age](https://age-encryption.org) para uma chave pública e envia para `backups/` no bucket de arquivos, que guarda as 7 cópias mais recentes. A última também fica em `/opt/disc-voice/backups`. Não muda o custo: as cópias ocupam alguns MB do plano de 5 GB do bucket, e o script recusa uma cópia acima de 300 MB.
+
+A cópia é criptografada porque as duas chaves do bucket (a da API e a do site) leem tudo nele. A chave privada fica só com quem opera, fora do servidor e do repositório.
+
+**Configurar (uma vez):**
+
+```sh
+age-keygen -o noxxie-backup.key   # guarde este arquivo num cofre de senhas; sem ele as cópias não abrem
+```
+
+Copie a linha `# public key: age1...` para a variável `BACKUP_AGE_RECIPIENT` do repositório. O próximo deploy da API grava o valor no `.env` do servidor e instala o cron. **Enquanto a variável não existir, o backup fica desligado:** o deploy não instala o cron.
+
+**Restaurar:**
+
+```sh
+aws s3 cp s3://disc-voice-files-481116707314/backups/<arquivo>.dump.age . --region sa-east-1
+age -d -i noxxie-backup.key <arquivo>.dump.age > noxxie.dump
+# no servidor, com a API parada ou num banco novo:
+docker compose exec -T db pg_restore -U discvoice -d discvoice --clean --if-exists < noxxie.dump
+```
+
+Teste a restauração de vez em quando num banco descartável. Um backup que nunca foi restaurado não está garantido.
 
 ## Rodar localmente
 

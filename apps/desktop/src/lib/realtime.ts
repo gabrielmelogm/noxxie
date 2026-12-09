@@ -31,8 +31,13 @@ export function synced(state: RealtimeSnapshot, serverId?: string | null): numbe
   return key || -1;
 }
 
+/** Close code the API sends when it restarts (a deploy): the next process is already up. */
+const SERVICE_RESTART = 1012;
+
 export class Realtime {
   private socket?: WebSocket;
+  /** The last connection's id and its proof: after the API restarts, the new process keeps the id, so a call resumes without starting over. */
+  private resume?: { peerId: string; proof: string };
   private retry?: ReturnType<typeof setTimeout>;
   private heartbeat?: ReturnType<typeof setInterval>;
   private stopped = true;
@@ -95,6 +100,7 @@ export class Realtime {
 
   stop() {
     this.stopped = true;
+    this.resume = undefined;
     clearTimeout(this.retry);
     clearInterval(this.heartbeat);
     const socket = this.socket;
@@ -123,7 +129,7 @@ export class Realtime {
     this.lastSeen = Date.now();
     socket.onopen = () => {
       if (this.socket !== socket) return;
-      socket.send(JSON.stringify({ type: "authenticate", token: sessionToken.get() }));
+      socket.send(JSON.stringify({ type: "authenticate", token: sessionToken.get(), ...(this.resume ? { resume: this.resume } : {}) }));
     };
     socket.onmessage = event => {
       if (this.socket !== socket) return;
@@ -142,6 +148,7 @@ export class Realtime {
       }
       if (data.type === "ready") {
         this.attempts = 0;
+        this.resume = data.resume ? { peerId: data.peerId, proof: data.resume } : undefined;
         this.status("connected");
         this.watch(this.watching);
         // Measure right away instead of after the first heartbeat.
@@ -156,12 +163,17 @@ export class Realtime {
       this.listeners.forEach(listener => listener(data));
     };
     socket.onerror = () => socket.close();
-    socket.onclose = () => {
+    socket.onclose = event => {
       if (this.socket !== socket || this.stopped) return;
       this.socket = undefined;
       clearInterval(this.heartbeat);
       this.status("reconnecting");
-      this.retry = setTimeout(() => this.connect(), Math.min(10_000, 500 * 2 ** this.attempts++));
+      // A deploy: the new API is already answering, so come back at once,
+      // spread over a second so every app doesn't arrive at the same instant.
+      const delay = event?.code === SERVICE_RESTART
+        ? Math.random() * 1_000
+        : Math.min(10_000, 500 * 2 ** this.attempts++);
+      this.retry = setTimeout(() => this.connect(), delay);
     };
     clearInterval(this.heartbeat);
     this.heartbeat = setInterval(() => {

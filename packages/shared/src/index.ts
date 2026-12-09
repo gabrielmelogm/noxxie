@@ -652,7 +652,8 @@ export interface SignalPayload {
 }
 
 export type RealtimeEvent =
-  | { type: "ready"; peerId: string }
+  /** `resume` proves `peerId` belongs to this session: sent back on reconnect, it keeps the id after the API restarts. */
+  | { type: "ready"; peerId: string; resume?: string }
   | { type: "pong" }
   | { type: "session.expired" }
   /** A new desktop version was released on these update channels. */
@@ -746,7 +747,8 @@ export type VoiceRingEnd = "accepted" | "declined" | "timeout" | "cancelled";
 export type RealtimeCommand =
   | { type: "ping" }
   | { type: "server.watch"; serverId: string | null }
-  | { type: "voice.join"; channelId: string; muted: boolean; deafened: boolean }
+  /** `resume`: back in the call it was in before the API restarted, without announcing an arrival. */
+  | { type: "voice.join"; channelId: string; muted: boolean; deafened: boolean; resume?: boolean }
   | { type: "voice.leave" }
   | { type: "voice.state"; muted: boolean; deafened: boolean; screen: boolean; camera: boolean; screenAudio?: boolean }
   | { type: "voice.signal"; peerId: string; data: SignalPayload }

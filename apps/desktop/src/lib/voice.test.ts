@@ -5,7 +5,7 @@ import { nativeCall, type CallEvent } from "./nativeCall";
 import { nativeCamera } from "./nativeCamera";
 import { nativeScreen } from "./nativeScreen";
 import { nativePtt } from "./ptt";
-import { CAMERA_QUALITIES, Voice, audibleScreen, connectionRoute, roundTripMs, videoSource } from "./voice";
+import { CAMERA_QUALITIES, RESUME_GRACE_MS, RESUME_WINDOW_MS, Voice, audibleScreen, connectionRoute, roundTripMs, videoSource } from "./voice";
 import type { Realtime } from "./realtime";
 import { cameraBackground, DEFAULT_BACKGROUND } from "./cameraEffect/settings";
 
@@ -174,7 +174,7 @@ describe("voice lifecycle", () => {
     voice.dispose();
   });
 
-  it("releases tracks on disconnect and restores controls when reconnecting", async () => {
+  it("starts the call over when the API did not keep our id, restoring the controls", async () => {
     const first = stream();
     const second = stream();
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
@@ -189,10 +189,12 @@ describe("voice lifecycle", () => {
     expect(first.track.enabled).toBe(false);
     expect(send).toHaveBeenLastCalledWith({ type: "voice.state", muted: true, deafened: true, screen: false, camera: false, screenAudio: false });
     status("reconnecting");
-    expect(first.track.stop).toHaveBeenCalledOnce();
+    // The peers keep talking meanwhile: nothing is released yet.
+    expect(first.track.stop).not.toHaveBeenCalled();
     expect(voice.getSnapshot().status).toBe("reconnecting");
     status("connected");
     event({ type: "ready", peerId: "new-self" });
+    expect(first.track.stop).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({
       type: "voice.join", channelId: channel.id, muted: true, deafened: true,
     }));
@@ -365,6 +367,90 @@ describe("voice lifecycle", () => {
     expect(send).toHaveBeenLastCalledWith({ type: "voice.signal", peerId: "remote", data: { description: { type: "answer", sdp: "answer" }, streams: {} } });
     voice.dispose();
     expect(peer.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("call resume after the API restarts", () => {
+  class ResumePeer {
+    static all: ResumePeer[] = [];
+    remoteDescription = null;
+    signalingState = "stable";
+    connectionState = "connected";
+    onnegotiationneeded = null;
+    onconnectionstatechange: (() => void) | null = null;
+    addTrack = vi.fn();
+    close = vi.fn();
+    setLocalDescription = vi.fn().mockResolvedValue(undefined);
+    constructor() { ResumePeer.all.push(this); }
+  }
+  const others = ["ana", "caio"].map(name => ({ ...participant, peerId: name, user: { ...participant.user, id: name } }));
+
+  async function inCall() {
+    const media = stream();
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      getUserMedia: vi.fn().mockResolvedValue(media.media),
+      enumerateDevices: vi.fn().mockResolvedValue([]), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    ResumePeer.all = [];
+    vi.stubGlobal("RTCPeerConnection", ResumePeer);
+    const call = setup();
+    await call.voice.join(channel);
+    call.event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant, ...others] });
+    expect(ResumePeer.all).toHaveLength(2);
+    return { ...call, media };
+  }
+
+  it("keeps the peers through the drop and resumes with the same id", async () => {
+    const { voice, event, status, send, media } = await inCall();
+    sounds.playVoiceConnectSound.mockClear();
+    voice.toggleMute();
+    status("reconnecting");
+    expect(voice.getSnapshot()).toMatchObject({ status: "reconnecting", channel: { id: channel.id } });
+    expect(voice.getSnapshot().participants).toHaveLength(3);
+    status("connected");
+    send.mockClear();
+    event({ type: "ready", peerId: "self" });
+    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: true, deafened: false, resume: true });
+    // Ana is back on the new API; Caio's app is still reconnecting.
+    event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant, others[0]] });
+    expect(send).toHaveBeenLastCalledWith({ type: "voice.state", muted: true, deafened: false, screen: false, camera: false, screenAudio: false });
+    expect(voice.getSnapshot().status).toBe("connected");
+    expect(voice.getSnapshot().participants.map(p => p.peerId)).toEqual(["ana", "caio", "self"]);
+    expect(ResumePeer.all).toHaveLength(2);
+    expect(ResumePeer.all.some(peer => peer.close.mock.calls.length)).toBe(false);
+    expect(media.track.stop).not.toHaveBeenCalled();
+    expect(sounds.playVoiceConnectSound).not.toHaveBeenCalled();
+    // Caio returns within the grace: the same connection goes on.
+    event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, ...others] });
+    vi.advanceTimersByTime(RESUME_GRACE_MS);
+    expect(ResumePeer.all.some(peer => peer.close.mock.calls.length)).toBe(false);
+    voice.dispose();
+  });
+
+  it("drops a peer that is still missing when the grace ends", async () => {
+    const { voice, event, status } = await inCall();
+    status("reconnecting");
+    status("connected");
+    event({ type: "ready", peerId: "self" });
+    event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant, others[0]] });
+    vi.advanceTimersByTime(RESUME_GRACE_MS - 1);
+    expect(voice.getSnapshot().participants).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    expect(voice.getSnapshot().participants.map(p => p.peerId)).toEqual(["self", "ana"]);
+    expect(ResumePeer.all[1].close).toHaveBeenCalledOnce();
+    voice.dispose();
+  });
+
+  it("starts over when it was gone longer than the resume window", async () => {
+    const { voice, event, status, send, media } = await inCall();
+    status("reconnecting");
+    vi.advanceTimersByTime(RESUME_WINDOW_MS + 1);
+    status("connected");
+    event({ type: "ready", peerId: "self" });
+    expect(media.track.stop).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({ type: "voice.join", channelId: channel.id, muted: false, deafened: false }));
+    voice.dispose();
   });
 });
 

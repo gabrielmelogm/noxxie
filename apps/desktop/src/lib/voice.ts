@@ -66,6 +66,17 @@ const CAMERA_FRAME_RATE = 30;
 const CAMERA_WATCH_MS = 3_000;
 /** How often the webview reads each peer connection's round trip. */
 const LATENCY_EVERY_MS = 2_000;
+/**
+ * The call's audio and video go peer to peer, so losing the API's connection
+ * doesn't stop them. Back within this long (a deploy takes about a second),
+ * the call resumes with the same connection id instead of starting over.
+ */
+export const RESUME_WINDOW_MS = 10_000;
+/**
+ * After resuming, a peer still connected to us but not yet back in the API's
+ * list (its app is still reconnecting) is kept this long before it counts as gone.
+ */
+export const RESUME_GRACE_MS = 20_000;
 
 export type CameraQuality = "360p" | "720p";
 
@@ -491,6 +502,13 @@ export class Voice {
   private joined = false;
   /** The user asked to join (not an automatic reconnect): the connect cue plays once confirmed. */
   private announceJoin = false;
+  /** When the API's connection dropped during the call, kept alive to resume it; 0 otherwise. */
+  private droppedAt = 0;
+  /** Until when peers missing from the API's list are kept, after resuming (see `RESUME_GRACE_MS`). */
+  private graceUntil = 0;
+  private graceTimer?: ReturnType<typeof setTimeout>;
+  /** The participants as the API last listed them, without the peers kept by the grace. */
+  private listed: VoiceParticipant[] = [];
   private iceServers: RTCIceServer[] = [];
   private deadline?: ReturnType<typeof setTimeout>;
   private meter?: ReturnType<typeof setInterval>;
@@ -605,9 +623,15 @@ export class Voice {
     this.offStatus = this.realtime.subscribe(() => {
       const connected = this.realtime.getSnapshot().status === "connected";
       if (!connected && this.wasConnected && this.state.channel && this.state.status !== "error") {
-        this.cleanup();
-        this.update({ status: "reconnecting", participants: [] });
-        this.setSpeaking([]);
+        if (this.joined && this.mediaReady) {
+          // The peers keep talking without the API: hold the call and resume it once back.
+          this.droppedAt ||= Date.now();
+          this.update({ status: "reconnecting" });
+        } else {
+          this.cleanup();
+          this.update({ status: "reconnecting", participants: [] });
+          this.setSpeaking([]);
+        }
       }
       this.wasConnected = connected;
     });
@@ -1832,7 +1856,12 @@ export class Voice {
 
   private event(event: RealtimeEvent) {
     const channel = this.state.channel;
-    if (event.type === "ready" && this.state.status === "reconnecting" && channel) void this.join(channel);
+    if (event.type === "ready" && (this.state.status === "reconnecting" || this.droppedAt) && channel) {
+      // The API restarted and kept our id: the call goes on. Otherwise (the
+      // same API saw us leave, or we were gone too long) it starts over.
+      if (this.droppedAt && event.peerId === this.peerId && Date.now() - this.droppedAt <= RESUME_WINDOW_MS) this.resume(channel);
+      else void this.join(channel);
+    }
     if (!channel) return;
     if (event.type === "error" && event.operation === "voice.join") this.fail(event.message);
     if (event.type === "voice.left" && event.channelId === channel.id && this.joined) {
@@ -1848,16 +1877,25 @@ export class Voice {
       }
     }
     if (event.type === "voice.joined" && event.channelId === channel.id && this.mediaReady) {
+      const resumed = this.droppedAt > 0 && this.joined && event.peerId === this.peerId;
+      this.droppedAt = 0;
       this.peerId = event.peerId;
       this.joined = true;
       // Same cue the others in the call hear; automatic reconnects stay silent.
       if (this.announceJoin && !this.state.deafened) playVoiceConnectSound();
       this.announceJoin = false;
       this.update({ peerId: event.peerId });
-      // The webview lists webcams without asking; Linux's portal would ask, so it waits for the camera button.
-      if (!this.state.native) void this.listCameras().catch(() => {});
-      if (this.stream) this.analyse(this.peerId, this.stream);
+      if (!resumed) {
+        // The webview lists webcams without asking; Linux's portal would ask, so it waits for the camera button.
+        if (!this.state.native) void this.listCameras().catch(() => {});
+        if (this.stream) this.analyse(this.peerId, this.stream);
+      }
       this.participants(event.participants);
+      // The new API process only knows we joined: tell it the microphone, screen and camera.
+      if (resumed) {
+        this.syncControls();
+        this.connectionState();
+      }
       if (this.nativeId === undefined && !this.latencyTimer) {
         this.latencyTimer = setInterval(() => void this.measureLatency(), LATENCY_EVERY_MS);
       }
@@ -1887,7 +1925,38 @@ export class Voice {
     this.update({ screenPausedBy: paused ? { ...rest, [peerId]: true } : rest });
   }
 
-  private participants(participants: VoiceParticipant[]) {
+  /** Back in the call after the API restarted, with the peer connections we kept. */
+  private resume(channel: Channel) {
+    try {
+      this.send({ type: "voice.join", channelId: channel.id, muted: this.state.muted || this.state.deafened, deafened: this.state.deafened, resume: true });
+    } catch { return; /* Dropped again: the next connection tries once more. */ }
+    this.graceUntil = Date.now() + RESUME_GRACE_MS;
+  }
+
+  /**
+   * During the grace after resuming, keeps the peers still connected to us
+   * that the API doesn't list yet: their apps are reconnecting too.
+   */
+  private withPending(listed: VoiceParticipant[]) {
+    const wait = this.graceUntil - Date.now();
+    if (wait <= 0) return listed;
+    const pending = this.state.participants.filter(p =>
+      p.peerId !== this.peerId && !listed.some(l => l.peerId === p.peerId) && this.peerAlive(p.peerId));
+    if (!pending.length) return listed;
+    clearTimeout(this.graceTimer);
+    // Whoever is still missing when the grace ends is gone.
+    this.graceTimer = setTimeout(() => { if (this.joined) this.participants(this.listed); }, wait);
+    return [...listed, ...pending].sort((a, b) => (a.peerId < b.peerId ? -1 : a.peerId > b.peerId ? 1 : 0));
+  }
+
+  private peerAlive(id: string) {
+    const state = this.nativeId !== undefined ? this.nativeStates.get(id) : this.peers.get(id)?.pc.connectionState;
+    return !!state && state !== "failed" && state !== "closed";
+  }
+
+  private participants(listed: VoiceParticipant[]) {
+    this.listed = listed;
+    const participants = this.withPending(listed);
     const serverMuted = !!participants.find(p => p.peerId === this.peerId)?.serverMuted;
     const silenced = serverMuted && !this.state.serverMuted;
     const freed = !serverMuted && this.state.serverMuted;
@@ -2048,7 +2117,8 @@ export class Voice {
   }
 
   private connectionState() {
-    if (!this.joined) return;
+    // Resuming: stays "reconnecting" until the API takes us back.
+    if (!this.joined || this.droppedAt) return;
     const connected = this.nativeId !== undefined
       ? [...this.nativeStates.values()].every(state => state === "connected")
       : [...this.peers.values()].every(peer => peer.pc.connectionState === "connected");
@@ -2125,6 +2195,11 @@ export class Voice {
     this.endCamera();
     this.generation++;
     this.joined = false;
+    this.droppedAt = 0;
+    this.graceUntil = 0;
+    clearTimeout(this.graceTimer);
+    this.graceTimer = undefined;
+    this.listed = [];
     this.processingPending = false;
     this.watchCameras();
     if (this.state.cameraError) this.update({ cameraError: "" });

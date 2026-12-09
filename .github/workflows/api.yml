@@ -130,7 +130,8 @@ jobs:
       - name: Upload image and stack files
         run: |
           docker save "$IMAGE" | gzip -1 | ssh "ubuntu@$HOST" 'gunzip | docker load'
-          scp infra/docker/prod/compose.yaml infra/docker/prod/Caddyfile "ubuntu@$HOST:/opt/disc-voice/"
+          scp infra/docker/prod/compose.yaml infra/docker/prod/Caddyfile infra/docker/prod/deploy.sh \
+            infra/docker/prod/backup.sh "ubuntu@$HOST:/opt/disc-voice/"
       # The .env only exists on the server; secrets kept in GitHub are written
       # into it here. The value goes through stdin, never on a command line.
       - name: Sync secrets to the server .env
@@ -143,6 +144,8 @@ jobs:
           # The Lightsail bucket from infra/terraform (aws_lightsail_bucket.files).
           FILES_BUCKET: disc-voice-files-481116707314
           FILES_REGION: sa-east-1
+          # Public age key the daily database backup is encrypted to (backup.sh).
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
         run: |
           # Writes NAME=<stdin> into the server .env, replacing any old line.
           # Single quotes: everything runs on the server, reading the value from stdin.
@@ -156,6 +159,8 @@ jobs:
           }
           sync KLIPY_TOKEN "$KLIPY_TOKEN"
           sync RELEASE_NOTIFY_TOKEN "$RELEASE_NOTIFY_TOKEN"
+          # Without it the backup stays off; no warning needed.
+          if [ -n "$BACKUP_AGE_RECIPIENT" ]; then sync BACKUP_AGE_RECIPIENT "$BACKUP_AGE_RECIPIENT"; fi
           # Without the key the API keeps files on the instance's volume.
           if [ -n "$FILES_ACCESS_KEY_ID" ] && [ -n "$FILES_SECRET_ACCESS_KEY" ]; then
             sync FILES_ACCESS_KEY_ID "$FILES_ACCESS_KEY_ID"
@@ -165,19 +170,28 @@ jobs:
           else
             echo "::warning::Secrets FILES_ACCESS_KEY_ID/FILES_SECRET_ACCESS_KEY are not set; files stay on the server volume."
           fi
-      - name: Switch to the new version
+      # Daily encrypted copy of PostgreSQL in the bucket (backup.sh), at 03:17
+      # in Brasília. Idempotent: installs age once and rewrites the cron entry.
+      # Off until the BACKUP_AGE_RECIPIENT variable exists.
+      - name: Install the daily database backup
+        if: ${{ vars.BACKUP_AGE_RECIPIENT != '' }}
         run: |
-          ssh "ubuntu@$HOST" IMAGE="$IMAGE" bash -s <<'EOF'
+          ssh "ubuntu@$HOST" bash -s <<'EOF'
           set -euo pipefail
-          cd /opt/disc-voice
-          # Keep the running image for a rollback.
-          if docker image inspect disc-voice-api:prod >/dev/null 2>&1; then
-            docker tag disc-voice-api:prod disc-voice-api:previous
-          fi
-          docker tag "$IMAGE" disc-voice-api:prod
-          docker compose up -d --remove-orphans
-          docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+          command -v age >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq age; }
+          chmod +x /opt/disc-voice/backup.sh
+          mkdir -p /opt/disc-voice/backups
+          # The server runs in UTC: 06:17 UTC is 03:17 in Brasília.
+          printf '%s\n' \
+            '17 6 * * * ubuntu /opt/disc-voice/backup.sh >> /opt/disc-voice/backups/backup.log 2>&1' \
+            | sudo tee /etc/cron.d/noxxie-backup > /dev/null
+          sudo chmod 644 /etc/cron.d/noxxie-backup
           EOF
+      # Blue/green (infra/docker/prod/deploy.sh): the new version starts in
+      # the idle color, Caddy moves to it once it is healthy and the old one
+      # closes its WebSockets with 1012, so the API never goes down.
+      - name: Switch to the new version
+        run: ssh "ubuntu@$HOST" "bash /opt/disc-voice/deploy.sh '$IMAGE'"
       - name: Health check (rolls back on failure)
         run: |
           for i in $(seq 1 30); do
@@ -188,14 +202,14 @@ jobs:
             sleep 4
           done
           echo "::error::$PUBLIC_URL/api/health did not respond; rolling back"
-          ssh "ubuntu@$HOST" 'cd /opt/disc-voice && docker compose logs --tail 50 api; docker tag disc-voice-api:previous disc-voice-api:prod && docker compose up -d api'
+          ssh "ubuntu@$HOST" 'cd /opt/disc-voice && docker compose logs --tail 50 "api-$(cat .active-color)"; bash deploy.sh rollback'
           exit 1
       - name: Remove old images
         if: success()
         run: |
           ssh "ubuntu@$HOST" IMAGE="$IMAGE" bash -s <<'EOF'
           docker images --format '{{.Repository}}:{{.Tag}}' disc-voice-api \
-            | grep -vE ":(prod|previous)$" | grep -vF "$IMAGE" | xargs -r docker rmi
+            | grep -vE ":(blue|green)$" | grep -vF "$IMAGE" | xargs -r docker rmi || true
           docker image prune -f
           EOF
       # Always, even when a step above failed: put back the rules from before.

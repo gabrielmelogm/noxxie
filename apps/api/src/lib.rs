@@ -92,6 +92,18 @@ impl AppState {
         }
     }
 
+    /// Closes every realtime connection with 1012 (Service Restart), without
+    /// telling anyone that people left the calls or went offline, and waits
+    /// up to `limit` for them to end. The apps reconnect to the next process
+    /// (the deploy already points Caddy at it) and resume their calls there.
+    pub async fn shutdown_realtime(&self, limit: std::time::Duration) {
+        self.realtime.shutdown();
+        let start = std::time::Instant::now();
+        while self.realtime.connections() > 0 && start.elapsed() < limit {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
     /// Limits how often each client may call the costly routes.
     pub fn with_rate_limits(mut self) -> Self {
         self.limits = Some(Arc::new(rate_limit::Limiter::new()));
