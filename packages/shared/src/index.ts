@@ -27,7 +27,8 @@ export type AudioAction =
   | { type: "playTone"; deviceId: string; volume: number }
   | { type: "playRecording"; deviceId: string; volume: number }
   | { type: "stopOutput" }
-  | { type: "stopAll" };
+  | { type: "stopAll" }
+  | { type: "discardRecording" };
 
 export const MAX_RECORDING_SECONDS = 10;
 
@@ -498,6 +499,8 @@ export interface DirectConversation {
   lastMessageId: string | null;
   /** Preview of the newest message. Absent from older servers. */
   lastMessage?: MessagePreview | null;
+  /** When the conversation was opened. Absent from older servers. */
+  startedAt?: string;
 }
 
 export interface MessagePreview {
@@ -609,6 +612,9 @@ export interface DrawPolicy {
   allowed: string[];
 }
 
+/** What someone may react with in a call (`voice.react`); the API accepts only these. */
+export type CallReaction = "thumbsUp" | "heart" | "laugh" | "party" | "clap" | "fire" | "wow" | "sad";
+
 export type DrawTool = "pen" | "marker";
 export type DrawColor = "red" | "lime" | "blue" | "yellow" | "white";
 /**
@@ -639,10 +645,17 @@ export interface SignalPayload {
    * (`false`) sending it the screen and its audio, to save its connection.
    */
   screenPaused?: boolean;
+  /**
+   * From a receiver to whoever shares a screen: stop (`true`) or resume
+   * (`false`) sending it the screen's audio only, which it would not play
+   * (another screen is in focus, or it is silenced there).
+   */
+  screenAudioPaused?: boolean;
 }
 
 export type RealtimeEvent =
-  | { type: "ready"; peerId: string }
+  /** `resume` proves `peerId` belongs to this session: sent back on reconnect, it keeps the id after the API restarts. */
+  | { type: "ready"; peerId: string; resume?: string }
   | { type: "pong" }
   | { type: "session.expired" }
   /** A new desktop version was released on these update channels. */
@@ -680,6 +693,8 @@ export type RealtimeEvent =
   | { type: "screen.erase"; channelId: string; screenId: string; userId: string | null; stroke: number | null }
   /** Someone asks to draw on the screen the user shares. */
   | { type: "screen.asked"; channelId: string; screenId: string; user: User }
+  /** Someone in the call (the user too) reacted: shown over their tile for a few seconds. */
+  | { type: "voice.reaction"; channelId: string; peerId: string; userId: string; reaction: CallReaction }
   /**
    * `removed`: the user left or was banned, or the server was deleted.
    * `moved`: `by` moved the user to the room `to`, which the app joins next.
@@ -736,7 +751,8 @@ export type VoiceRingEnd = "accepted" | "declined" | "timeout" | "cancelled";
 export type RealtimeCommand =
   | { type: "ping" }
   | { type: "server.watch"; serverId: string | null }
-  | { type: "voice.join"; channelId: string; muted: boolean; deafened: boolean }
+  /** `resume`: back in the call it was in before the API restarted, without announcing an arrival. */
+  | { type: "voice.join"; channelId: string; muted: boolean; deafened: boolean; resume?: boolean }
   | { type: "voice.leave" }
   | { type: "voice.state"; muted: boolean; deafened: boolean; screen: boolean; camera: boolean; screenAudio?: boolean }
   | { type: "voice.signal"; peerId: string; data: SignalPayload }
@@ -754,7 +770,9 @@ export type RealtimeCommand =
   /** Who may draw on the screen the user shares. */
   | { type: "screen.policy"; mode: DrawMode; allowed: string[] }
   /** Asks the person sharing a screen to let the user draw on it. */
-  | { type: "screen.ask"; screenId: string };
+  | { type: "screen.ask"; screenId: string }
+  /** Shows a reaction over the user's tile to everyone in their call (at most one a second). */
+  | { type: "voice.react"; reaction: CallReaction };
 
 /**
  * What a plugin may do, as declared in its manifest. The API keeps the same

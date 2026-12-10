@@ -4,7 +4,7 @@ import type pt from "../pt-BR/workspace";
 export default {
   // App bar: screen sharing
   screenUnavailableLabel: "Compartir pantalla (no disponible)",
-  screenUnavailableHint: "Compartir pantalla solo está disponible en la aplicación para Windows y Linux.",
+  screenUnavailableHint: "Este navegador no comparte la pantalla. Usa Chrome, Edge o Firefox en una computadora, o la aplicación para Windows y Linux.",
   screenWithAudio: "{screen}, con audio",
   stopScreenSharing: "Dejar de compartir pantalla",
   stopScreenSharingDetails: "Dejar de compartir pantalla ({details})",
@@ -43,6 +43,7 @@ export default {
   chosenOutputMissing: "La salida elegida no está conectada.",
   outputUnsupported: "Este entorno usa la salida predeterminada del sistema.",
   voiceDevices: "Dispositivos de voz",
+  cameraDevices: "Dispositivos de cámara",
   undeafen: "Activar audio entrante",
   deafen: "Desactivar audio entrante",
   // App bar: servers and shortcuts
@@ -81,6 +82,10 @@ export default {
   textChannelImported: "Canal de texto · importado desde Discord",
   textChannel: "Canal de texto",
   hideDetails: "Ocultar detalles",
+  backToChannels: "Volver a los canales",
+  backToConversations: "Volver a las conversaciones",
+  searchMenu: "Buscar",
+  moreCallControls: "Más controles de la llamada",
   showDetails: "Mostrar detalles",
   channelOptionsSoon: "Opciones del canal (próximamente)",
   channelOptionsSoonTitle: "Opciones del canal próximamente",

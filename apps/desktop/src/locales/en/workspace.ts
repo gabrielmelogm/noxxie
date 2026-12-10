@@ -4,7 +4,7 @@ import type pt from "../pt-BR/workspace";
 export default {
   // App bar: screen sharing
   screenUnavailableLabel: "Share screen (unavailable)",
-  screenUnavailableHint: "Screen sharing is only available in the Windows and Linux app.",
+  screenUnavailableHint: "This browser can't share the screen. Use Chrome, Edge or Firefox on a computer, or the Windows and Linux app.",
   screenWithAudio: "{screen}, with audio",
   stopScreenSharing: "Stop sharing screen",
   stopScreenSharingDetails: "Stop sharing screen ({details})",
@@ -43,6 +43,7 @@ export default {
   chosenOutputMissing: "The chosen output isn't connected.",
   outputUnsupported: "This environment uses the system's default output.",
   voiceDevices: "Voice devices",
+  cameraDevices: "Camera devices",
   undeafen: "Turn on incoming audio",
   deafen: "Turn off incoming audio",
   // App bar: servers and shortcuts
@@ -81,6 +82,10 @@ export default {
   textChannelImported: "Text channel · imported from Discord",
   textChannel: "Text channel",
   hideDetails: "Hide details",
+  backToChannels: "Back to channels",
+  backToConversations: "Back to conversations",
+  searchMenu: "Search",
+  moreCallControls: "More call controls",
   showDetails: "Show details",
   channelOptionsSoon: "Channel options (coming soon)",
   channelOptionsSoonTitle: "Channel options coming soon",

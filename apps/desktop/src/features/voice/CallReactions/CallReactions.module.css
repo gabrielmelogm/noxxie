@@ -1,0 +1,37 @@
+/* The "Reagir" button and its picker, in the call controls. */
+.anchor { position: relative; display: flex; }
+.picker { position: absolute; left: 50%; bottom: calc(100% + 14px); z-index: 10; display: flex; gap: 2px; padding: 10px; transform: translateX(-50%); border-radius: 18px; background: var(--surface-raised); box-shadow: var(--shadow-md), 0 0 0 1px var(--line); white-space: nowrap; }
+.emoji { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: transparent; font-size: 26px; line-height: 1; transition: transform .12s, background .12s; }
+.emoji:hover:not(:disabled), .emoji:focus-visible { background: var(--fill); transform: scale(1.15); }
+.emoji:disabled { opacity: .45; }
+/* The dot marks the reactions with an animation. */
+.fx-dot { position: absolute; right: 2px; top: 2px; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--brand); box-shadow: 0 0 0 2px var(--surface-raised); }
+/* On a narrow window the eight wrap into two rows, held inside the screen. */
+@media (max-width: 520px) { .picker { display: grid; grid-template-columns: repeat(4, 44px); left: auto; right: -60px; transform: none; } }
+
+/* Over a tile: the bubble in its corner, and the animation across it. */
+@keyframes pop { 0% { transform: scale(.3) translateY(10px); opacity: 0; } 40% { transform: scale(1.18); opacity: 1; } 60% { transform: scale(.95); } 100% { transform: scale(1); } }
+@keyframes fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+.bubble { position: absolute; top: 8px; right: 8px; z-index: 3; display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--radius-full); background: var(--surface-raised); box-shadow: var(--shadow-md), 0 0 0 3px var(--video-bg); font-size: 28px; line-height: 1; pointer-events: none; animation: pop .45s cubic-bezier(.3, 1.5, .5, 1) both, fade 4s linear forwards; }
+/* Next to the badge of a shared screen, not over it. */
+:global(.tile-badge) ~ .bubble { right: 44px; }
+@keyframes clap { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-14deg) scale(1.1); } 75% { transform: rotate(14deg) scale(1.1); } }
+.bubble.clap span { display: inline-block; animation: clap .35s ease-in-out 6; }
+
+.fx { position: absolute; inset: 0; z-index: 2; overflow: hidden; border-radius: inherit; pointer-events: none; animation: fade 4s linear forwards; }
+@keyframes confetti { 0% { transform: translateY(-20px) rotate(0); opacity: 1; } 100% { transform: translateY(260px) rotate(540deg); opacity: 0; } }
+.confetti { position: absolute; top: 0; width: 8px; height: 12px; border-radius: 2px; animation: confetti 1.8s ease-in both; }
+@keyframes heart { 0% { transform: translateY(0) scale(.6); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(-220px) scale(1.2); opacity: 0; } }
+.heart { position: absolute; bottom: 10px; font-size: 22px; animation: heart 2.2s ease-out both; }
+@keyframes glow { 0%, 100% { box-shadow: inset 0 0 0 3px #ff8a1a, inset 0 -40px 60px -20px rgba(255, 120, 20, .55); } 50% { box-shadow: inset 0 0 0 3px #ffb347, inset 0 -70px 80px -20px rgba(255, 90, 10, .75); } }
+.glow { position: absolute; inset: 0; border-radius: inherit; animation: glow .7s ease-in-out 4; }
+@keyframes flame { 0% { transform: translateY(0) scale(.8); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(-120px) scale(.4); opacity: 0; } }
+.flame { position: absolute; bottom: 0; font-size: 20px; animation: flame 1.4s ease-out both; }
+
+/* Still: only the bubble, which leaves without moving. */
+@media (prefers-reduced-motion: reduce) {
+  .bubble { animation: fade 4s linear forwards; }
+  .bubble.clap span, .glow { animation: none; }
+  .confetti, .heart, .flame { display: none; }
+  .emoji { transition: none; }
+}

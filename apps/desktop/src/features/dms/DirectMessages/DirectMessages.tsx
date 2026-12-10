@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useStableCallback } from "@/hooks/useStableCallback";
 import { Clock, MessageCircle, Plus, RefreshCw, Search, UserCheck, UserPlus, Users, X } from "lucide-react";
 import type { DirectConversation, Friendship, PresenceStatus, ReadState, Server, User, UserProfile } from "@noxxie/shared";
 import { formatDate, lower, useT } from "@/i18n";
@@ -75,8 +76,11 @@ export function DirectMessagesSidebar({ conversations, selectedId, selfId, unrea
 }
 
 /** The open conversation, or an invitation to start one. */
-export function DirectMessages({ conversation, realtime, revision, self, readState, onRead, onNew, profileOpen, onProfile, servers = [], onJoined, onInviteOpen }: {
+export function DirectMessages({ conversation, realtime, revision, self, readState, onRead, onNew, profileOpen, onProfile, servers = [], onJoined, onInviteOpen, covered = false, focusId, focusKey }: {
   conversation: DirectConversation | undefined;
+  /** Opens the history at this message and highlights it; a new `focusKey` jumps again. */
+  focusId?: string;
+  focusKey?: number;
   realtime: Realtime;
   revision: number;
   self: User;
@@ -88,6 +92,8 @@ export function DirectMessages({ conversation, realtime, revision, self, readSta
   /** The profile panel beside the conversation, and the button that shows or hides it. */
   profileOpen?: boolean;
   onProfile?: () => void;
+  /** Hidden behind the conversation list (on a phone): nothing counts as read. */
+  covered?: boolean;
 }) {
   const t = useT(dms);
   if (!conversation) {
@@ -101,6 +107,7 @@ export function DirectMessages({ conversation, realtime, revision, self, readSta
     </main>;
   }
   const { channel, user } = conversation;
+  const readHere = useStableCallback((messageId: string, remaining: number) => onRead(channel.id, messageId, remaining));
   return <main className="channel-main">
     <header className="channel-header">
       <Avatar name={user.name} src={user.avatar} still={user.avatarStill} size="sm" />
@@ -108,9 +115,9 @@ export function DirectMessages({ conversation, realtime, revision, self, readSta
       {onProfile && <button className={`icon-button ${profileOpen ? "active" : ""}`} aria-pressed={profileOpen}
         aria-label={profileOpen ? t("hideProfile") : t("showProfile")} title={profileOpen ? t("hideProfile") : t("showProfile")} onClick={onProfile}><Users size={20} /></button>}
     </header>
-    <TextChannel key={channel.id} channel={channel} peer={user} autoFocus realtime={realtime} revision={revision} self={self}
-      servers={servers} onJoined={onJoined} onInviteOpen={onInviteOpen}
-      readState={readState} onRead={(messageId, remaining) => onRead(channel.id, messageId, remaining)} />
+    <TextChannel key={`${channel.id}:${focusId ? focusKey ?? "" : ""}`} channel={channel} peer={user} autoFocus realtime={realtime} revision={revision} self={self} focusId={focusId}
+      servers={servers} onJoined={onJoined} onInviteOpen={onInviteOpen} covered={covered}
+      readState={readState} onRead={readHere} />
   </main>;
 }
 

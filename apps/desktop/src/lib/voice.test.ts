@@ -5,8 +5,23 @@ import { nativeCall, type CallEvent } from "./nativeCall";
 import { nativeCamera } from "./nativeCamera";
 import { nativeScreen } from "./nativeScreen";
 import { nativePtt } from "./ptt";
-import { CAMERA_QUALITIES, Voice, roundTripMs, videoSource } from "./voice";
+import { CAMERA_QUALITIES, RESUME_GRACE_MS, RESUME_WINDOW_MS, Voice, audibleScreen, connectionRoute, roundTripMs, videoSource } from "./voice";
 import type { Realtime } from "./realtime";
+import { cameraBackground, DEFAULT_BACKGROUND } from "./cameraEffect/settings";
+
+const effects = vi.hoisted(() => ({
+  track: vi.fn(),
+  loops: [] as { source: unknown; options: Record<string, unknown>; stop: () => void; pull: () => Promise<ArrayBuffer> }[],
+}));
+vi.mock("./cameraEffect/pipelines", () => ({
+  effectTrack: effects.track,
+  NativeEffectLoop: class {
+    stop = vi.fn();
+    pull = vi.fn(async () => new ArrayBuffer(0));
+    constructor(public source: unknown, public options: Record<string, unknown>) { effects.loops.push(this); }
+  },
+}));
+afterEach(() => { cameraBackground.set({ ...DEFAULT_BACKGROUND }); });
 
 const share = vi.hoisted(() => ({
   stop: vi.fn(),
@@ -34,6 +49,8 @@ vi.mock("./screenAudio", () => ({
   opusStereo: (sdp: string) => `${sdp}[stereo]`,
 }));
 
+const denoiser = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock("./denoiser", async original => ({ ...await original<typeof import("./denoiser")>(), loadDenoiser: denoiser.load }));
 const sounds = vi.hoisted(() => ({ playMicSound: vi.fn(), playScreenSound: vi.fn(), playLeaveSound: vi.fn(), playVoiceConnectSound: vi.fn() }));
 vi.mock("./notifications", () => sounds);
 
@@ -157,7 +174,7 @@ describe("voice lifecycle", () => {
     voice.dispose();
   });
 
-  it("releases tracks on disconnect and restores controls when reconnecting", async () => {
+  it("starts the call over when the API did not keep our id, restoring the controls", async () => {
     const first = stream();
     const second = stream();
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
@@ -172,10 +189,12 @@ describe("voice lifecycle", () => {
     expect(first.track.enabled).toBe(false);
     expect(send).toHaveBeenLastCalledWith({ type: "voice.state", muted: true, deafened: true, screen: false, camera: false, screenAudio: false });
     status("reconnecting");
-    expect(first.track.stop).toHaveBeenCalledOnce();
+    // The peers keep talking meanwhile: nothing is released yet.
+    expect(first.track.stop).not.toHaveBeenCalled();
     expect(voice.getSnapshot().status).toBe("reconnecting");
     status("connected");
     event({ type: "ready", peerId: "new-self" });
+    expect(first.track.stop).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({
       type: "voice.join", channelId: channel.id, muted: true, deafened: true,
     }));
@@ -382,6 +401,90 @@ describe("voice lifecycle", () => {
   });
 });
 
+describe("call resume after the API restarts", () => {
+  class ResumePeer {
+    static all: ResumePeer[] = [];
+    remoteDescription = null;
+    signalingState = "stable";
+    connectionState = "connected";
+    onnegotiationneeded = null;
+    onconnectionstatechange: (() => void) | null = null;
+    addTrack = vi.fn();
+    close = vi.fn();
+    setLocalDescription = vi.fn().mockResolvedValue(undefined);
+    constructor() { ResumePeer.all.push(this); }
+  }
+  const others = ["ana", "caio"].map(name => ({ ...participant, peerId: name, user: { ...participant.user, id: name } }));
+
+  async function inCall() {
+    const media = stream();
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      getUserMedia: vi.fn().mockResolvedValue(media.media),
+      enumerateDevices: vi.fn().mockResolvedValue([]), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    ResumePeer.all = [];
+    vi.stubGlobal("RTCPeerConnection", ResumePeer);
+    const call = setup();
+    await call.voice.join(channel);
+    call.event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant, ...others] });
+    expect(ResumePeer.all).toHaveLength(2);
+    return { ...call, media };
+  }
+
+  it("keeps the peers through the drop and resumes with the same id", async () => {
+    const { voice, event, status, send, media } = await inCall();
+    sounds.playVoiceConnectSound.mockClear();
+    voice.toggleMute();
+    status("reconnecting");
+    expect(voice.getSnapshot()).toMatchObject({ status: "reconnecting", channel: { id: channel.id } });
+    expect(voice.getSnapshot().participants).toHaveLength(3);
+    status("connected");
+    send.mockClear();
+    event({ type: "ready", peerId: "self" });
+    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: true, deafened: false, resume: true });
+    // Ana is back on the new API; Caio's app is still reconnecting.
+    event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant, others[0]] });
+    expect(send).toHaveBeenLastCalledWith({ type: "voice.state", muted: true, deafened: false, screen: false, camera: false, screenAudio: false });
+    expect(voice.getSnapshot().status).toBe("connected");
+    expect(voice.getSnapshot().participants.map(p => p.peerId)).toEqual(["ana", "caio", "self"]);
+    expect(ResumePeer.all).toHaveLength(2);
+    expect(ResumePeer.all.some(peer => peer.close.mock.calls.length)).toBe(false);
+    expect(media.track.stop).not.toHaveBeenCalled();
+    expect(sounds.playVoiceConnectSound).not.toHaveBeenCalled();
+    // Caio returns within the grace: the same connection goes on.
+    event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, ...others] });
+    vi.advanceTimersByTime(RESUME_GRACE_MS);
+    expect(ResumePeer.all.some(peer => peer.close.mock.calls.length)).toBe(false);
+    voice.dispose();
+  });
+
+  it("drops a peer that is still missing when the grace ends", async () => {
+    const { voice, event, status } = await inCall();
+    status("reconnecting");
+    status("connected");
+    event({ type: "ready", peerId: "self" });
+    event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant, others[0]] });
+    vi.advanceTimersByTime(RESUME_GRACE_MS - 1);
+    expect(voice.getSnapshot().participants).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    expect(voice.getSnapshot().participants.map(p => p.peerId)).toEqual(["self", "ana"]);
+    expect(ResumePeer.all[1].close).toHaveBeenCalledOnce();
+    voice.dispose();
+  });
+
+  it("starts over when it was gone longer than the resume window", async () => {
+    const { voice, event, status, send, media } = await inCall();
+    status("reconnecting");
+    vi.advanceTimersByTime(RESUME_WINDOW_MS + 1);
+    status("connected");
+    event({ type: "ready", peerId: "self" });
+    expect(media.track.stop).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({ type: "voice.join", channelId: channel.id, muted: false, deafened: false }));
+    voice.dispose();
+  });
+});
+
 describe("screen sharing in a call", () => {
   const info = { source: "unknown" as const, width: 2560, height: 1440, maxWidth: 1920, maxHeight: 1080, frameRate: 30, cursor: true };
 
@@ -402,6 +505,7 @@ describe("screen sharing in a call", () => {
       return sender;
     });
     removeTrack = vi.fn();
+    getSenders = () => this.senders;
     close = vi.fn();
     constructor() { ScreenPeer.all.push(this); }
   }
@@ -493,12 +597,131 @@ describe("screen sharing in a call", () => {
     const [peer] = ScreenPeer.all;
     peer.connectionState = "connected";
     peer.onconnectionstatechange?.();
-    expect(send).toHaveBeenLastCalledWith({ type: "voice.signal", peerId: "remote", data: { screenPaused: true } });
+    expect(send).toHaveBeenCalledWith({ type: "voice.signal", peerId: "remote", data: { screenPaused: true } });
 
     // The screen ended: the next one arrives as usual.
     event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, { ...sharing, screen: false }] });
     expect(send).toHaveBeenLastCalledWith({ type: "voice.signal", peerId: "remote", data: { screenPaused: false } });
     expect(voice.getSnapshot().pausedScreens).toEqual({});
+    voice.dispose();
+  });
+
+  it("asks whoever shares to stop sending the audio we would not play, and stops playing it", async () => {
+    const elements: HTMLAudioElement[] = [];
+    const RealAudio = window.Audio;
+    vi.stubGlobal("Audio", class extends RealAudio { constructor() { super(); elements.push(this); } });
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const { voice, send, event } = await inCall();
+    const bia = { ...participant, peerId: "remote", user: { ...participant.user, id: "user-2", name: "Bia" }, screen: true, screenAudio: true };
+    const caio = { ...participant, peerId: "caio", user: { ...participant.user, id: "user-3", name: "Caio" }, screen: true, screenAudio: true };
+    const asked = (peerId: string) => send.mock.calls.map(([command]) => command)
+      .filter(command => command.type === "voice.signal" && command.peerId === peerId && "screenAudioPaused" in command.data)
+      .map(command => (command as { data: { screenAudioPaused: boolean } }).data.screenAudioPaused);
+    event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, bia, caio] });
+    // Bia's screen is in focus: only Caio is asked to stop sending his audio.
+    expect(asked("remote")).toEqual([]);
+    expect(asked("caio")).toEqual([true]);
+
+    // Bia's screen audio arrives and plays.
+    const peers = (voice as unknown as { peers: Map<string, { streams: Record<string, string> }> }).peers;
+    peers.get("remote")!.streams = { "{screen}": "screen" };
+    const biaPeer = ScreenPeer.all.find(peer => ScreenPeer.all.indexOf(peer) === [...peers.keys()].indexOf("remote"))!;
+    biaPeer.ontrack!({ track: { kind: "audio" }, streams: [{ id: "{screen}" } as MediaStream] });
+    const screenElement = elements.at(-1)!;
+    expect(screenElement.muted).toBe(false);
+    play.mockClear();
+
+    // The focus moves to Caio: Bia stops sending and her element stops playing; Caio resumes.
+    voice.focusScreen("caio");
+    expect(asked("remote")).toEqual([true]);
+    expect(asked("caio")).toEqual([true, false]);
+    expect(screenElement.muted).toBe(true);
+    expect(pause).toHaveBeenCalled();
+
+    // Back to Bia: asked again, and her audio plays again.
+    voice.focusScreen("remote");
+    expect(asked("remote")).toEqual([true, false]);
+    expect(asked("caio")).toEqual([true, false, true]);
+    expect(screenElement.muted).toBe(false);
+    expect(play).toHaveBeenCalled();
+
+    // Silenced or deafened, nothing is worth sending either.
+    voice.toggleScreenMute("user-2");
+    expect(asked("remote")).toEqual([true, false, true]);
+    voice.toggleScreenMute("user-2");
+    voice.toggleDeafen();
+    expect(asked("remote")).toEqual([true, false, true, false, true]);
+    voice.toggleDeafen();
+    expect(asked("remote").at(-1)).toBe(false);
+
+    // A reconnection on their side forgets it: said again once connected.
+    const caioPeer = ScreenPeer.all.find(peer => ScreenPeer.all.indexOf(peer) === [...peers.keys()].indexOf("caio"))!;
+    caioPeer.connectionState = "connected";
+    caioPeer.onconnectionstatechange?.();
+    expect(asked("caio").at(-1)).toBe(true);
+    voice.dispose();
+  });
+
+  it("turns the browser's noise suppression off where RNNoise runs instead", async () => {
+    const { voice } = await inCall();
+    const getUserMedia = vi.mocked(navigator.mediaDevices.getUserMedia);
+    denoiser.load.mockResolvedValueOnce({ wasmBinary: new ArrayBuffer(4) });
+    getUserMedia.mockResolvedValueOnce(stream().media);
+    await voice.setProcessing({ advancedNoiseSuppression: true });
+    expect(denoiser.load).toHaveBeenLastCalledWith(expect.any(AudioContext));
+    expect(getUserMedia).toHaveBeenLastCalledWith({
+      audio: { deviceId: undefined, noiseSuppression: false, echoCancellation: true, autoGainControl: true },
+      video: false,
+    });
+    // RNNoise could not load: the browser's noise suppression stays.
+    denoiser.load.mockResolvedValueOnce(undefined);
+    getUserMedia.mockResolvedValueOnce(stream().media);
+    await voice.setProcessing({ echoCancellation: false });
+    expect(getUserMedia).toHaveBeenLastCalledWith({
+      audio: { deviceId: undefined, noiseSuppression: true, echoCancellation: false, autoGainControl: true },
+      video: false,
+    });
+    denoiser.load.mockClear();
+    await voice.setProcessing({ noiseSuppression: false });
+    expect(denoiser.load).not.toHaveBeenCalled();
+  });
+
+  it("reopens the microphone with new processing switches and sends it to every peer", async () => {
+    const { voice, event } = await inCall();
+    const bia = { ...participant, peerId: "remote", user: { ...participant.user, id: "user-2", name: "Bia" } };
+    event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, bia] });
+    await vi.waitFor(() => expect(ScreenPeer.all.at(-1)?.senders.length).toBeGreaterThan(0));
+    const getUserMedia = vi.mocked(navigator.mediaDevices.getUserMedia);
+    const previous = (await getUserMedia.mock.results[0].value as MediaStream).getAudioTracks()[0];
+    const next = stream();
+    getUserMedia.mockResolvedValueOnce(next.media);
+    await voice.setProcessing({ echoCancellation: false });
+    expect(getUserMedia).toHaveBeenLastCalledWith({
+      audio: { deviceId: undefined, noiseSuppression: true, echoCancellation: false, autoGainControl: true },
+      video: false,
+    });
+    const mic = ScreenPeer.all.at(-1)!.senders[0];
+    expect(mic.replaceTrack).toHaveBeenLastCalledWith(next.track);
+    expect(previous.stop).toHaveBeenCalled();
+    expect(next.track.stop).not.toHaveBeenCalled();
+    expect(voice.getSnapshot().deviceBusy).toBe(false);
+    voice.dispose();
+  });
+
+  it("stops sending our screen's audio, not its picture, to whoever does not play it", async () => {
+    const { voice, event } = await inCall(true);
+    const viewer = { ...participant, peerId: "remote", user: { ...participant.user, id: "user-2", name: "Bia" } };
+    event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, viewer] });
+    await voice.startScreen();
+    await vi.waitFor(() => expect(voice.getSnapshot().screenAudio).toBe(true));
+    const peer = ScreenPeer.all.at(-1)!;
+    const [screenSender, audioSender] = peer.senders.slice(-2);
+    event({ type: "voice.signal", channelId: channel.id, peerId: "remote", data: { screenAudioPaused: true } });
+    await vi.waitFor(() => expect(audioSender.replaceTrack).toHaveBeenLastCalledWith(null));
+    expect(screenSender.replaceTrack).not.toHaveBeenCalledWith(null);
+    event({ type: "voice.signal", channelId: channel.id, peerId: "remote", data: { screenAudioPaused: false } });
+    await vi.waitFor(() => expect(audioSender.replaceTrack).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "audio" })));
     voice.dispose();
   });
 
@@ -948,6 +1171,39 @@ describe("webcam in a call (webview)", () => {
     voice.dispose();
   });
 
+  it("sends the camera with the background effect, and restarts it when the effect is turned off", async () => {
+    cameraBackground.set({ mode: "blur", inCalls: true });
+    const processed = camera("effect");
+    const stopEffect = vi.fn();
+    effects.track.mockReturnValue({ track: processed.track, stream: processed.media, stop: stopEffect });
+    const { voice, cams } = await inCall();
+    await voice.startCamera();
+    expect(effects.track).toHaveBeenCalledWith(cams[0].track);
+    expect(voice.getSnapshot().localCamera).toBe(processed.media);
+    expect(cameraSenders(CameraPeer.all[0], processed.track)).toHaveLength(1);
+    expect(cameraSenders(CameraPeer.all[0], cams[0].track)).toHaveLength(0);
+    expect(processed.track.contentHint).toBe("motion");
+
+    // Switching blur for an image applies to the next frame: no restart.
+    cameraBackground.set({ mode: "image" });
+    expect(stopEffect).not.toHaveBeenCalled();
+
+    cameraBackground.set({ mode: "none" });
+    await vi.waitFor(() => expect(voice.getSnapshot().localCamera).toBe(cams[1].media));
+    expect(stopEffect).toHaveBeenCalledOnce();
+    expect(effects.track).toHaveBeenCalledOnce();
+    voice.dispose();
+  });
+
+  it("keeps the effect out of calls when it is only for the preview", async () => {
+    cameraBackground.set({ mode: "blur", inCalls: false });
+    const { voice, cams } = await inCall();
+    await voice.startCamera();
+    expect(effects.track).not.toHaveBeenCalled();
+    expect(voice.getSnapshot().localCamera).toBe(cams[0].media);
+    voice.dispose();
+  });
+
   it("turns the camera off with an error when the webcam is unplugged", async () => {
     const { voice, cams } = await inCall();
     await voice.startCamera();
@@ -1006,18 +1262,24 @@ describe("webcam in a call (webview)", () => {
 
   it("reads each peer's round trip every few seconds and forgets it when they leave", async () => {
     const { voice, event, serverLatency } = await inCall();
-    expect(voice.getSnapshot().serverLatency).toBe(30);
+    expect(voice.getLatency().server).toBe(30);
+    // A heartbeat redraws only what shows the round trip, never the whole app.
+    const app = vi.fn(), tiles = vi.fn();
+    const offApp = voice.subscribe(app), offTiles = voice.subscribeLatency(tiles);
     serverLatency(55);
-    expect(voice.getSnapshot().serverLatency).toBe(55);
+    expect(voice.getLatency().server).toBe(55);
+    expect(app).not.toHaveBeenCalled();
+    expect(tiles).toHaveBeenCalledTimes(1);
+    offApp(); offTiles();
     CameraPeer.all[0].stats = new Map([
       ["T1", { id: "T1", type: "transport", selectedCandidatePairId: "P2" }],
       ["P1", { id: "P1", type: "candidate-pair", currentRoundTripTime: 0.3 }],
       ["P2", { id: "P2", type: "candidate-pair", currentRoundTripTime: 0.0424 }],
     ]);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(voice.getSnapshot().latency).toEqual({ remote: 42 });
+    expect(voice.getLatency().peers).toEqual({ remote: 42 });
     event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [{ ...participant, peerId: "a-self" }] });
-    expect(voice.getSnapshot().latency).toEqual({});
+    expect(voice.getLatency().peers).toEqual({});
     voice.dispose();
   });
 
@@ -1050,6 +1312,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
       setScreenVolume: vi.spyOn(nativeCall, "setScreenVolume").mockResolvedValue(undefined),
       setVoiceVolume: vi.spyOn(nativeCall, "setVoiceVolume").mockResolvedValue(undefined),
       setInputSettings: vi.spyOn(nativeCall, "setInputSettings").mockResolvedValue(undefined),
+      setProcessing: vi.spyOn(nativeCall, "setProcessing").mockResolvedValue(undefined),
       setOutputVolume: vi.spyOn(nativeCall, "setOutputVolume").mockResolvedValue(undefined),
       pushToTalk: vi.spyOn(nativeCall, "pushToTalk").mockResolvedValue(undefined),
       meter: vi.spyOn(nativeCall, "meter").mockResolvedValue(undefined),
@@ -1118,15 +1381,23 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
 
     engine.emit({ type: "peerState", peerId: "remote", state: "connected" });
     expect(voice.getSnapshot().status).toBe("connected");
+    // Who speaks has listeners of its own: the app's state, and so the whole app, stays put.
+    const changes = vi.fn(), speakers = vi.fn();
+    const off = [voice.subscribe(changes), voice.subscribeSpeaking(speakers)];
     engine.emit({ type: "speaking", peerIds: ["remote", "self"] });
-    expect(voice.getSnapshot().speaking).toEqual(["remote", "self"]);
+    expect(voice.getSpeaking()).toEqual(["remote", "self"]);
+    expect(speakers).toHaveBeenCalledTimes(1);
+    engine.emit({ type: "speaking", peerIds: ["remote", "self"] });
+    expect(speakers).toHaveBeenCalledTimes(1);
+    expect(changes).not.toHaveBeenCalled();
+    off.forEach(unsubscribe => unsubscribe());
 
     voice.toggleMute();
     expect(engine.mute).toHaveBeenLastCalledWith(true);
     voice.leave();
     expect(engine.leave).toHaveBeenCalledWith(7);
     engine.emit({ type: "speaking", peerIds: ["remote"] });
-    expect(voice.getSnapshot().speaking).toEqual([]);
+    expect(voice.getSpeaking()).toEqual([]);
     voice.dispose();
   });
 
@@ -1203,6 +1474,29 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     expect(engine.peers).toHaveBeenLastCalledWith("self", [], []);
     voice.dispose();
   });
+  it("sends the camera with the background effect as frames the page draws", async () => {
+    cameraBackground.set({ mode: "image", image: "space", inCalls: true });
+    const start = vi.spyOn(nativeCamera, "start").mockResolvedValue({ deviceId: "camera-1", width: 1280, height: 720, frameRate: 30, passthrough: true });
+    const startForCall = vi.spyOn(nativeCamera, "startForCall");
+    vi.spyOn(nativeCamera, "stop").mockResolvedValue(undefined);
+    const { voice, engine } = await inNativeCall();
+    await voice.startCamera();
+    // Only the JPEGs: the page draws the frames the call sends.
+    expect(start).toHaveBeenCalledOnce();
+    expect(startForCall).not.toHaveBeenCalled();
+    expect(engine.startCamera).toHaveBeenCalledWith(30, CAMERA_QUALITIES["360p"].bitrate, true);
+    const loop = effects.loops.at(-1)!;
+    expect(loop.source).toBe(nativeCamera.frame);
+    expect(loop.options).toMatchObject({ maxHeight: 360, push: nativeCall.pushCameraFrame });
+    expect((voice.getSnapshot().localCamera as { pull: unknown }).pull).toBe(loop.pull);
+
+    voice.stopCamera();
+    expect(loop.stop).toHaveBeenCalledOnce();
+    expect(engine.stopCamera).toHaveBeenCalled();
+    expect(voice.getSnapshot()).toMatchObject({ camera: "idle", localCamera: null });
+    voice.dispose();
+  });
+
   it("sends the camera through the engine and shows received cameras as frames", async () => {
     const startForCall = vi.spyOn(nativeCamera, "startForCall").mockResolvedValue({ deviceId: "camera-2", width: 1280, height: 720, frameRate: 30, passthrough: true });
     const stopCamera = vi.spyOn(nativeCamera, "stop").mockResolvedValue(undefined);
@@ -1210,7 +1504,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     voice.setCamera("camera-2");
     await voice.startCamera();
     expect(startForCall).toHaveBeenCalledWith("camera-2", 360);
-    expect(engine.startCamera).toHaveBeenCalledWith(30, CAMERA_QUALITIES["360p"].bitrate);
+    expect(engine.startCamera).toHaveBeenCalledWith(30, CAMERA_QUALITIES["360p"].bitrate, false);
     expect((voice.getSnapshot().localCamera as { pull: unknown }).pull).toBe(nativeCamera.frame);
     expect(send).toHaveBeenLastCalledWith({ type: "voice.state", muted: false, deafened: false, screen: false, camera: true, screenAudio: false });
 
@@ -1219,7 +1513,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     voice.setCameraQuality("720p");
     await vi.waitFor(() => expect(startForCall).toHaveBeenLastCalledWith("camera-2", 720));
     await vi.waitFor(() => expect(voice.getSnapshot().camera).toBe("live"));
-    expect(engine.startCamera).toHaveBeenLastCalledWith(30, CAMERA_QUALITIES["720p"].bitrate);
+    expect(engine.startCamera).toHaveBeenLastCalledWith(30, CAMERA_QUALITIES["720p"].bitrate, false);
     expect(send.mock.calls.every(([command]) => command.type !== "voice.state" || command.camera)).toBe(true);
 
     engine.emit({ type: "videoEnded", source: "camera", message: "A webcam parou de enviar vídeo." });
@@ -1241,7 +1535,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     vi.spyOn(nativeScreen, "start").mockResolvedValue({ source: "monitor", width: 1920, height: 1080, maxWidth: 1920, maxHeight: 1080, frameRate: 30, cursor: true });
     vi.spyOn(nativeScreen, "stop").mockResolvedValue(undefined);
     const { voice, send, event, engine } = await inNativeCall();
-    const bia = { ...participant, peerId: "remote", user: { ...participant.user, id: "user-2", name: "Bia" } };
+    const bia = { ...participant, peerId: "remote", user: { ...participant.user, id: "user-2", name: "Bia" }, screen: true };
     event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, bia] });
     expect(engine.setScreenVolume).toHaveBeenLastCalledWith("remote", 1);
     voice.setScreenVolume("user-2", 0.3);
@@ -1261,6 +1555,53 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     await voice.startScreen();
     await vi.waitFor(() => expect(voice.getSnapshot().error).toMatch(/sem servidor/));
     expect(voice.getSnapshot()).toMatchObject({ screen: "live", screenAudio: false });
+    voice.dispose();
+  });
+
+  it("plays only the screen in focus: the audio follows the focus, and each screen keeps its volume", async () => {
+    const { voice, event, engine } = await inNativeCall();
+    const bia = { ...participant, peerId: "remote", user: { ...participant.user, id: "user-2", name: "Bia" }, screen: true, screenAudio: true };
+    const caio = { ...participant, peerId: "caio", user: { ...participant.user, id: "user-3", name: "Caio" }, screen: true, screenAudio: true };
+    event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, bia, caio] });
+    const volumeOf = (peerId: string) => engine.setScreenVolume.mock.calls.filter(([id]) => id === peerId).at(-1)?.[1];
+    // Nothing chosen: the first screen received is in focus.
+    expect(volumeOf("remote")).toBe(1);
+    expect(volumeOf("caio")).toBe(0);
+
+    voice.focusScreen("caio");
+    expect(volumeOf("remote")).toBe(0);
+    expect(volumeOf("caio")).toBe(1);
+    // Bia's volume, set while out of focus, applies once her screen is back in it.
+    voice.setScreenVolume("user-2", 0.4);
+    expect(volumeOf("remote")).toBe(0);
+    voice.focusScreen("remote");
+    expect(volumeOf("remote")).toBe(0.4);
+    expect(volumeOf("caio")).toBe(0);
+
+    // The screen in focus closes: the audio goes to the one that takes its place.
+    event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant, { ...bia, screen: false }, caio] });
+    expect(volumeOf("remote")).toBe(0);
+    expect(volumeOf("caio")).toBe(1);
+    // Voices are not affected.
+    expect(engine.setVoiceVolume).not.toHaveBeenCalledWith(expect.anything(), 0);
+    voice.dispose();
+  });
+
+  it("gives the engine the processing switches at join and changes them during the call", async () => {
+    localStorage.setItem("noxxie.voice.processing", JSON.stringify({ noiseSuppression: false }));
+    const { voice, engine } = await inNativeCall();
+    expect(engine.join).toHaveBeenCalledWith(expect.objectContaining({
+      processing: { noiseSuppression: false, echoCancellation: true, autoGainControl: true, advancedNoiseSuppression: false },
+    }), expect.any(Function));
+    await voice.setProcessing({ autoGainControl: false });
+    expect(engine.setProcessing).toHaveBeenLastCalledWith({
+      noiseSuppression: false, echoCancellation: true, autoGainControl: false, advancedNoiseSuppression: false,
+    });
+    expect(JSON.parse(localStorage.getItem("noxxie.voice.processing")!)).toEqual({
+      noiseSuppression: false, echoCancellation: true, autoGainControl: false, advancedNoiseSuppression: false,
+    });
+    // The engine processes the microphone itself: the webview never opens it.
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
     voice.dispose();
   });
 
@@ -1304,14 +1645,14 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
   it("shows the round trip the engine measures to each peer", async () => {
     const { voice, event, engine } = await inNativeCall();
     engine.emit({ type: "latency", peerId: "remote", ms: 87 });
-    expect(voice.getSnapshot().latency).toEqual({ remote: 87 });
+    expect(voice.getLatency().peers).toEqual({ remote: 87 });
     engine.emit({ type: "latency", peerId: "stranger", ms: 5 });
-    expect(voice.getSnapshot().latency).toEqual({ remote: 87 });
+    expect(voice.getLatency().peers).toEqual({ remote: 87 });
     engine.emit({ type: "latency", peerId: "remote", ms: null });
-    expect(voice.getSnapshot().latency).toEqual({});
+    expect(voice.getLatency().peers).toEqual({});
     engine.emit({ type: "latency", peerId: "remote", ms: 90 });
     event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant] });
-    expect(voice.getSnapshot().latency).toEqual({});
+    expect(voice.getLatency().peers).toEqual({});
     voice.dispose();
   });
 
@@ -1354,6 +1695,32 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
   });
 });
 
+describe("audibleScreen", () => {
+  const sharer = (peerId: string) => ({ ...participant, peerId, user: { ...participant.user, id: peerId }, screen: true });
+  const base = { peerId: "self", focusedScreen: null, pausedScreens: {}, localScreen: null, participants: [{ ...participant, peerId: "self" }, sharer("bia"), sharer("caio")] };
+
+  it("is the screen in focus, else the first one we still receive", () => {
+    expect(audibleScreen(base)).toBe("bia");
+    expect(audibleScreen({ ...base, focusedScreen: "caio" })).toBe("caio");
+    expect(audibleScreen({ ...base, pausedScreens: { bia: true } })).toBe("caio");
+    // A screen chosen that is gone gives way to the next one.
+    expect(audibleScreen({ ...base, focusedScreen: "gone" })).toBe("bia");
+    expect(audibleScreen({ ...base, participants: [base.participants[0]] })).toBeNull();
+  });
+
+  it("never is our own share, not even from another device of our account", () => {
+    const otherDevice = { ...sharer("other-device"), user: base.participants[0].user };
+    expect(audibleScreen({ ...base, participants: [base.participants[0], otherDevice], focusedScreen: "other-device" })).toBeNull();
+  });
+
+  it("is no one while our own screen is in focus", () => {
+    const self = { ...base, participants: [{ ...base.participants[0], screen: true }, sharer("bia")], localScreen: {} as MediaStream, focusedScreen: "self" };
+    expect(audibleScreen(self)).toBeNull();
+    // Without our share, the focus on it falls back to the others'.
+    expect(audibleScreen({ ...self, localScreen: null })).toBe("bia");
+  });
+});
+
 describe("round trip from WebRTC stats", () => {
   const report = (...entries: Record<string, unknown>[]) => new Map(entries.map(entry => [String(entry.id), entry])) as unknown as RTCStatsReport;
 
@@ -1372,5 +1739,119 @@ describe("round trip from WebRTC stats", () => {
       { id: "R2", type: "remote-inbound-rtp", roundTripTime: 0.15 },
     ))).toBe(150);
     expect(roundTripMs(report({ id: "A", type: "candidate-pair", nominated: true, state: "succeeded" }))).toBeNull();
+  });
+
+  it("describes the route of the selected ICE pair", () => {
+    const pair = (local: Record<string, unknown>, remote: Record<string, unknown>) => report(
+      { id: "T", type: "transport", selectedCandidatePairId: "P" },
+      { id: "P", type: "candidate-pair", localCandidateId: "L", remoteCandidateId: "R" },
+      { id: "L", type: "local-candidate", ...local },
+      { id: "R", type: "remote-candidate", ...remote },
+    );
+    expect(connectionRoute(pair({ address: "2804:14c::1", candidateType: "host" }, { address: "2804:7f0::9", candidateType: "srflx" })))
+      .toEqual({ family: "ipv6", relay: false });
+    expect(connectionRoute(pair({ address: "203.0.113.7", candidateType: "srflx" }, { address: "198.51.100.2", candidateType: "relay" })))
+      .toEqual({ family: "ipv4", relay: true });
+    // A peer behind an mDNS name, and an old browser with `ip` only.
+    expect(connectionRoute(pair({ ip: "192.168.0.5", candidateType: "host" }, { address: "f1c2.local", candidateType: "host" })))
+      .toEqual({ family: "ipv4", relay: false });
+    expect(connectionRoute(report({ id: "T", type: "transport" }))).toBeNull();
+  });
+});
+
+describe("screen sharing in the browser", () => {
+  class BrowserPeer {
+    static all: BrowserPeer[] = [];
+    remoteDescription = null;
+    signalingState = "stable";
+    connectionState = "new";
+    addTrack = vi.fn((track: unknown) => ({
+      track, getParameters: () => ({ encodings: [{}] }), setParameters: vi.fn().mockResolvedValue(undefined),
+      replaceTrack: vi.fn().mockResolvedValue(undefined),
+    }));
+    removeTrack = vi.fn();
+    getSenders = () => [];
+    close = vi.fn();
+    constructor() { BrowserPeer.all.push(this); }
+  }
+
+  function display(withAudio: boolean) {
+    const video = { kind: "video", contentHint: "", stop: vi.fn(), onended: null as (() => void) | null,
+      getSettings: () => ({ width: 1920, height: 1080, frameRate: 30, displaySurface: "monitor" }) };
+    const audio = { kind: "audio", contentHint: "", stop: vi.fn() };
+    const tracks = withAudio ? [video, audio] : [video];
+    const media = { id: "display", getTracks: () => tracks, getVideoTracks: () => [video], getAudioTracks: () => (withAudio ? [audio] : []) };
+    return { video, audio, media: media as unknown as MediaStream };
+  }
+
+  async function inBrowserCall(getDisplayMedia: ReturnType<typeof vi.fn>) {
+    const mic = stream();
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      getUserMedia: vi.fn().mockResolvedValue(mic.media), getDisplayMedia,
+      enumerateDevices: vi.fn().mockResolvedValue([]), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    BrowserPeer.all = [];
+    vi.stubGlobal("RTCPeerConnection", BrowserPeer);
+    const native = vi.spyOn(nativeScreen, "start");
+    const call = setup();
+    await call.voice.join(channel);
+    call.event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [
+      participant, { ...participant, peerId: "remote" },
+    ] });
+    return { ...call, native };
+  }
+
+  it("offers sharing and sends the browser's capture, with its audio, to the peers", async () => {
+    const captured = display(true);
+    const getDisplayMedia = vi.fn().mockResolvedValue(captured.media);
+    const { voice, send, native } = await inBrowserCall(getDisplayMedia);
+    expect(voice.getSnapshot().screenSupported).toBe(true);
+    await voice.startScreen({ quality: "720p", frameRate: 60, audio: true });
+    expect(native).not.toHaveBeenCalled();
+    expect(getDisplayMedia).toHaveBeenCalledWith(expect.objectContaining({
+      video: expect.objectContaining({ width: { max: 1280 }, height: { max: 720 } }), systemAudio: "include",
+    }));
+    expect(voice.getSnapshot()).toMatchObject({ screen: "live", screenAudio: true, localScreen: captured.media, error: "" });
+    expect(voice.getSnapshot().screenInfo).toMatchObject({ source: "monitor", width: 1920, height: 1080 });
+    const sent = BrowserPeer.all[0].addTrack.mock.calls.map(([track]) => track);
+    expect(sent).toEqual(expect.arrayContaining([captured.video, captured.audio]));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "voice.state", screen: true, screenAudio: true }));
+
+    voice.stopScreen();
+    expect(captured.video.stop).toHaveBeenCalled();
+    expect(captured.audio.stop).toHaveBeenCalled();
+    expect(voice.getSnapshot()).toMatchObject({ screen: "idle", localScreen: null, screenAudio: false });
+    voice.dispose();
+  });
+
+  it("stops when the browser ends the capture, and says when no audio came", async () => {
+    const captured = display(false);
+    const { voice } = await inBrowserCall(vi.fn().mockResolvedValue(captured.media));
+    await voice.startScreen({ audio: true });
+    expect(voice.getSnapshot()).toMatchObject({ screen: "live", screenAudio: false });
+    expect(voice.getSnapshot().error).toMatch(/Compartilhar áudio/);
+    captured.video.onended!();
+    expect(voice.getSnapshot().screen).toBe("idle");
+    voice.dispose();
+  });
+
+  it("goes back to idle when the picker is closed, and drops a capture that arrives after cancelling", async () => {
+    const getDisplayMedia = vi.fn().mockRejectedValueOnce(new DOMException("Permission denied", "NotAllowedError"));
+    const { voice } = await inBrowserCall(getDisplayMedia);
+    await voice.startScreen();
+    expect(voice.getSnapshot()).toMatchObject({ screen: "idle", error: "" });
+
+    const captured = display(false);
+    let answer!: (media: MediaStream) => void;
+    getDisplayMedia.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const starting = voice.startScreen();
+    expect(voice.getSnapshot().screen).toBe("picking");
+    voice.stopScreen();
+    answer(captured.media);
+    await starting;
+    expect(captured.video.stop).toHaveBeenCalled();
+    expect(voice.getSnapshot().screen).toBe("idle");
+    voice.dispose();
   });
 });

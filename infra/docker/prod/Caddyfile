@@ -20,19 +20,69 @@
 		# it too; images and media also come from Discord, Klipy and links.
 		# `?` keeps the stricter CSP the API sets itself on stored files and
 		# on the Discord confirmation page.
-		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' wss://{host}; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		?Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' wss://{host}; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		-Server
 	}
 }
 
+# Uma linha JSON por requisição (status, rota, duração), lida pelo Vector e
+# enviada ao OpenObserve (infra/docker/tools). O Caddy já omite Cookie e
+# Authorization; da query saem o código e o state do retorno OAuth e o texto
+# das buscas.
+(access_log) {
+	log {
+		output stderr
+		format filter {
+			wrap json
+			request>uri query {
+				delete code
+				delete state
+				replace q REDACTED
+			}
+		}
+	}
+}
+
+# The API: `reverse_proxy` to the color that serves now (api-blue or
+# api-green), in upstream.caddy, which deploy.sh writes before reloading Caddy.
+# Its `stream_close_delay` keeps the WebSockets open across that reload: the
+# old color closes them itself, with 1012, once Caddy points at the new one.
+
 {$APP_DOMAIN} {
 	import headers
-	reverse_proxy api:3001
+	import access_log
+	import /etc/caddy/upstream.caddy
 }
 
 {$API_DOMAIN}, {$LEGACY_DOMAIN} {
 	import headers
+	import access_log
 	@page not path /api/*
 	redir @page https://{$APP_DOMAIN}{uri} permanent
-	reverse_proxy api:3001
+	import /etc/caddy/upstream.caddy
+}
+
+# Ferramentas de operação (infra/docker/tools, outro projeto do Compose na
+# mesma rede). Sem o snippet `headers`: a CSP do cliente web quebraria as
+# interfaces delas.
+(tool_headers) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# O domínio fica só no `.env` do servidor (o repositório é público); sem ele,
+# o bloco cai num nome `.localhost`, que não sai da máquina.
+# O OpenObserve não tem domínio: guarda todos os logs de acesso e só abre por
+# túnel SSH (veja infra/docker/tools/compose.yaml).
+
+# Portainer: painel do Docker.
+{$PORTAINER_DOMAIN} {
+	import tool_headers
+	reverse_proxy portainer:9000
 }

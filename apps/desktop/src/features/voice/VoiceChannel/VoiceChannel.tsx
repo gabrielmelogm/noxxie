@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import {
-  ArrowRightLeft, ExternalLink, Eye, EyeOff, Headphones, LoaderCircle, Maximize, MessageSquareText, Mic, MicOff, Minimize, MonitorUp, PhoneOff, ShieldOff,
+  ArrowRightLeft, ExternalLink, Eye, EyeOff, Headphones, LayoutGrid, LoaderCircle, Maximize, MessageSquareText, Mic, MicOff, Minimize, MonitorUp, PhoneOff, Pin, PinOff, ShieldOff,
   Signal, SignalHigh, SignalLow, SignalMedium, SignalZero, Users, Video, Volume2, VolumeOff, VolumeX, type LucideIcon,
 } from "lucide-react";
 import type { Channel, DrawColor, DrawTool, User, VoiceParticipant } from "@noxxie/shared";
@@ -11,8 +11,13 @@ import { api, message } from "@/lib/api";
 import type { Realtime } from "@/lib/realtime";
 import {
   DEFAULT_SCREEN_VOLUME, DEFAULT_VOICE_VOLUME, effectiveVolume, MAX_VOICE_VOLUME, screenLabel, type ScreenFeed, type ScreenVolume, type VideoFeed, type Voice, type VoiceState,
+  type SpeakingSource, type ConnectionRoute,
 } from "@/lib/voice";
+import type { CallReactions } from "@/lib/reactions";
+import { useSpeaking } from "@/hooks/useVoice";
+import { isCompact, useCompact } from "@/hooks/useCompact";
 import { NativeFramePreview } from "@/features/voice/NativeFramePreview";
+import { TileReaction } from "@/features/voice/CallReactions";
 import { AnnotationLayer, DrawPermissions, DrawToolbar, PointersBadge, ToolButton, useAnnotations, type AnnotationTool } from "@/features/voice/ScreenAnnotations";
 import { ProfileButton, useUserMenu } from "@/features/profile/ProfileCard";
 import { canModerateVoice, useServerRoles } from "@/features/servers/ServerRoles";
@@ -35,21 +40,25 @@ export const voiceStatusKeys = {
 /**
  * Status pill above the app bar. A healthy call is already shown by the bar's call
  * controls, so this only appears while connecting, on errors or when autoplay is blocked.
+ * With the call's screen open (`viewing`), that screen shows the progress instead.
  */
-export function CallStatus({ voice, state, serverName, onOpen }: {
-  voice: Voice; state: VoiceState; serverName?: string; onOpen: () => void;
+export function CallStatus({ voice, state, serverName, viewing = false, onOpen }: {
+  voice: Voice; state: VoiceState; serverName?: string; viewing?: boolean; onOpen: () => void;
 }) {
   const t = useT(messages);
   const tc = useT(common);
   // Being moved, disconnected or silenced by the moderation.
   const notice = state.notice ? <p className={styles.callStatus} role="status">{state.notice}</p> : null;
   if (!state.channel) return state.error ? <p className={`${styles.callStatus} error`} role="status">{state.error}</p> : notice;
-  if (state.status === "connected" && !state.playbackBlocked && !state.error) return notice;
+  const healthy = state.status === "connected" || (viewing && state.status !== "error");
+  if (healthy && !state.playbackBlocked && !state.error) return notice;
   return <section className={`${styles.callStatus} ${state.status === "error" ? "error" : ""}`} aria-label={t("currentCall")}>
     <span className={`status-dot ${state.status === "connected" ? "ok" : ""}`} />
-    <button className={styles.callStatusMain} onClick={onOpen}><strong role="status">{t(voiceStatusKeys[state.status])}</strong><span>{state.channel.name}{serverName ? ` · ${serverName}` : ""}</span></button>
-    {state.error && <span role="alert">{state.error}</span>}
-    {state.status === "error" && <button className="link-button" onClick={() => void voice.join(state.channel!)}>{tc("retry")}</button>}
+    <div className={styles.callStatusBody}>
+      <button className={styles.callStatusMain} onClick={onOpen}><strong role="status">{t(voiceStatusKeys[state.status])}</strong><span>{state.channel.name}{serverName ? ` · ${serverName}` : ""}</span></button>
+      {state.error && <span className={styles.callStatusError} role="alert">{state.error}</span>}
+    </div>
+    {state.status === "error" && <button className="button secondary small" onClick={() => void voice.join(state.channel!)}>{tc("retry")}</button>}
     {state.playbackBlocked && <button className="button secondary small" onClick={() => void voice.resumePlayback()}>{t("enablePlayback")}</button>}
   </section>;
 }
@@ -89,13 +98,86 @@ function useFullscreen(element: RefObject<HTMLElement | null>) {
   return [on, toggle] as const;
 }
 
-/** A webcam: a media stream (webview) or JPEG frames from a native engine. */
+/**
+ * A webcam's picture: a media stream (webview) or JPEG frames from a native engine.
+ * In the spotlight, a double click on it goes full screen.
+ */
+function CameraFrames({ feed, label, mirrored }: { feed: VideoFeed; label: string; mirrored: boolean }) {
+  return "pull" in feed
+    ? <NativeFramePreview active pull={feed.pull} label={label} mirrored={mirrored} onError={ignoreFrameError} />
+    : <StreamVideo stream={feed} label={label} mirrored={mirrored} fullscreen={false} />;
+}
+
+/** A webcam filling its tile. */
 export function CameraVideo({ feed, label, mirrored }: { feed: VideoFeed; label: string; mirrored: boolean }) {
-  return <div className={styles.tileVideo}>
-    {"pull" in feed
-      ? <NativeFramePreview active pull={feed.pull} label={label} mirrored={mirrored} onError={ignoreFrameError} />
-      : <StreamVideo stream={feed} label={label} mirrored={mirrored} />}
-  </div>;
+  return <div className={styles.tileVideo}><CameraFrames feed={feed} label={label} mirrored={mirrored} /></div>;
+}
+
+/** Whether `participant`'s camera is on in the call we are in (ours: while sending). */
+function cameraOn(participant: VoiceParticipant, state: VoiceState, active: boolean) {
+  if (!active) return false;
+  return state.peerId && participant.peerId === state.peerId ? state.camera === "live" : !!participant.camera;
+}
+
+/**
+ * Someone in the spotlight, chosen by us with a click on the tile: their
+ * camera (or, with it off, their avatar) fills the stage and everyone else
+ * (screens included) goes to the strip below. A double click on the camera
+ * puts it in full screen, as with a screen; the button goes back to the grid
+ * (or to the shared screen).
+ */
+function SpotlightStage({ participant, self, camera, feed, speakers, reactions, sharing, strip, onExit, end, start }: {
+  participant: VoiceParticipant; self: boolean;
+  /** The reactions of the call, shown over the stage for this person. */
+  reactions?: CallReactions;
+  /** Who speaks in our call. */
+  speakers: SpeakingSource;
+  /** The camera is on (for us: sending); `feed` is its picture, once it arrives. */
+  camera: boolean; feed: VideoFeed | null | undefined;
+  /** A screen is shared in the call: going back shows it again. */
+  sharing: boolean;
+  strip: ReactNode;
+  onExit: () => void;
+  end?: ReactNode;
+  start?: ReactNode;
+}) {
+  const t = useT(messages);
+  const speaking = useSpeaking(speakers, participant.peerId);
+  const stage = useRef<HTMLElement>(null);
+  const [fullscreen, toggleFullscreen] = useFullscreen(stage);
+  const name = participant.user.name;
+  const video = camera && feed;
+  const label = camera ? (self ? t("yourCamera") : t("cameraOf", { name })) : self ? `${name} ${t("youSuffix")}` : name;
+  return <>
+    <header className={styles.stageHeader}>
+      {start}
+      <h1>{label}</h1>
+      <span className={styles.callHeaderEnd}>
+        <button type="button" className={styles.pill} onClick={onExit}>
+          {sharing ? <MonitorUp size={16} aria-hidden /> : <LayoutGrid size={16} aria-hidden />}{sharing ? t("backToScreen") : t("backToGrid")}
+        </button>
+        {video && <button type="button" className={`${styles.pill} ${styles.pillIcon}`} aria-pressed={fullscreen}
+          aria-label={fullscreen ? t("exitFullscreen") : t("fullscreen")} title={fullscreen ? t("exitFullscreenEsc") : t("fullscreen")} onClick={toggleFullscreen}>
+          {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+        </button>}
+        {end}
+      </span>
+    </header>
+
+    <section ref={stage} className={`${styles.stage} ${speaking ? "is-speaking" : ""}`} aria-label={label}>
+      {video
+        ? <div className={styles.stageFrames} onDoubleClick={toggleFullscreen}>
+          <CameraFrames feed={video} label={label} mirrored={self} />
+        </div>
+        : <div className={styles.stageAvatar}>
+          <Avatar name={name} src={participant.user.avatar} still={participant.user.avatarStill} size="xl" />
+          {camera && <p className={styles.stageNote} role="status">{t("loadingCamera")}</p>}
+        </div>}
+      {reactions && <TileReaction reactions={reactions} peerId={participant.peerId} name={name} />}
+    </section>
+
+    <ul className={styles.strip} aria-label={sharing ? t("otherScreens") : t("otherParticipants")}>{strip}</ul>
+  </>;
 }
 
 /**
@@ -150,7 +232,8 @@ export function callShares(state: VoiceState, participants: VoiceParticipant[]):
 
 /**
  * The share in focus: the one chosen, while it lasts; else the first one
- * received we still get, else any.
+ * received we still get, else any. Only its audio plays: `audibleScreen`
+ * (in `lib/voice.ts`) follows the same rule.
  */
 export function mainShare(shares: Share[], chosen: string | null): Share | undefined {
   return shares.find(s => s.peerId === chosen) ?? shares.find(s => !s.mine && !s.paused) ?? shares[0];
@@ -174,7 +257,7 @@ function ShareFrames({ feed, label, paused, thumb = false }: { feed: ScreenFeed;
  * focus on click; its eye stops receiving that screen, which the person
  * sharing stops sending us.
  */
-function ScreenStage({ voice, state, participants, paused, strip, end }: {
+function ScreenStage({ voice, state, participants, paused, strip, end, start }: {
   voice: Voice; state: VoiceState; participants: VoiceParticipant[];
   /** Picture-in-picture draws a screen meanwhile: stop reading frames here. */
   paused: boolean;
@@ -182,6 +265,8 @@ function ScreenStage({ voice, state, participants, paused, strip, end }: {
   strip: ReactNode;
   /** At the end of the header (open chat). */
   end?: ReactNode;
+  /** At the start of the header (on a phone, back to the channel list). */
+  start?: ReactNode;
 }) {
   const t = useT(messages);
   const stage = useRef<HTMLElement>(null);
@@ -203,6 +288,7 @@ function ScreenStage({ voice, state, participants, paused, strip, end }: {
 
   return <>
     <header className={styles.stageHeader}>
+      {start}
       {main && <LiveTag />}
       <h1>{picking && !main ? t("shareScreen") : title}</h1>
       {main && <span className={styles.viewers}><Users size={16} aria-hidden />{t("watching", { count: viewers })}</span>}
@@ -381,7 +467,11 @@ function reorderProps(reorder: Reorder, keyTarget: (event: KeyboardEvent<HTMLLIE
 }
 
 /** Thumbnail of a screen out of focus: click to focus it, the eye to stop receiving it. */
-function ShareThumb({ share, voice, paused, reorder }: { share: Share; voice: Voice; paused: boolean; reorder: Reorder }) {
+function ShareThumb({ share, voice, paused, reorder, onFocus }: {
+  share: Share; voice: Voice; paused: boolean; reorder: Reorder;
+  /** Also takes whoever is in the spotlight out of it. */
+  onFocus?: () => void;
+}) {
   const t = useT(messages);
   const label = shareTitle(share);
   return <li className={styles.thumb}
@@ -391,7 +481,7 @@ function ShareThumb({ share, voice, paused, reorder }: { share: Share; voice: Vo
       : share.feed ? <ShareFrames feed={share.feed} label={label} paused={paused} thumb /> : <span className={styles.thumbStopped} aria-hidden><LoaderCircle size={22} className="spin" /></span>}
     <button type="button" className={styles.thumbOpen} title={t("focus")} data-reorder=""
       aria-label={share.mine ? t("focusMine") : t(share.paused ? "focusOtherPaused" : "focusOther", { name: share.participant?.user.name ?? t("someone") })}
-      onClick={() => voice.focusScreen?.(share.peerId)} />
+      onClick={() => { onFocus?.(); voice.focusScreen?.(share.peerId); }} />
     {share.mine
       ? <button type="button" className={styles.thumbEye} aria-pressed={share.paused}
         aria-label={t(share.paused ? "watchOwnScreen" : "hideOwnScreen")} title={t(share.paused ? "watchOwnScreen" : "hideOwnScreen")}
@@ -413,12 +503,22 @@ export function signalLevel(ms: number | null | undefined): { Icon: LucideIcon; 
   return { Icon: SignalLow, tone: "poor" };
 }
 
-/** Connection quality to a participant (to the server, for us); hover for the ping. */
-function SignalBadge({ ms, self }: { ms: number | null | undefined; self: boolean }) {
+/** "direct connection (IPv6)", "via TURN (IPv4)"… */
+export function routeLabel(route: ConnectionRoute) {
+  const how = messages.t(route.relay ? "routeRelay" : "routeDirect");
+  return route.family ? `${how} (${route.family === "ipv6" ? "IPv6" : "IPv4"})` : how;
+}
+
+/** Connection quality to a participant (to the server, for us); hover for the ping and the route. */
+function SignalBadge({ voice, peerId, self }: { voice: Voice; peerId: string; self: boolean }) {
   const t = useT(messages);
+  // Its own subscription: a new round trip redraws this badge, not the call.
+  const latency = useSyncExternalStore(voice.subscribeLatency, voice.getLatency);
+  const ms = self ? latency.server : latency.peers[peerId] ?? null;
   const { Icon, tone } = signalLevel(ms);
   const value = typeof ms === "number" ? `${ms} ms` : t("measuring");
-  const text = self ? t("pingServer", { value }) : t("ping", { value });
+  const route = self ? undefined : latency.routes[peerId];
+  const text = self ? t("pingServer", { value }) : [t("ping", { value }), route && routeLabel(route)].filter(Boolean).join(" · ");
   return <span className={`${styles.tileSignal} ${tone}`} tabIndex={0} aria-label={text}>
     <Icon size={14} aria-hidden />
     <span className={styles.tileTooltip} role="tooltip">{text}</span>
@@ -464,8 +564,17 @@ export function silencedLabel(participant: VoiceParticipant, localMuted: boolean
   return localMuted ? messages.t("mutedForYou") : null;
 }
 
-function Tile({ participant, speaking, self, camera, feed, ping, reorder, localMuted = false, actions = [] }: {
-  participant: VoiceParticipant; speaking: boolean; self: boolean;
+/** A click on these, inside a tile, does what they do instead of the spotlight. */
+const OWN_CLICK = "button, a, input, select, textarea, [role='tooltip'], [tabindex]:not(li)";
+
+function Tile({ participant, speakers, self, camera, feed, latency, reactions, reorder, localMuted = false, actions = [], onSpotlight }: {
+  participant: VoiceParticipant; self: boolean;
+  /** While in the call: the reactions shown over the tiles. */
+  reactions?: CallReactions;
+  /** Who speaks in our call. */
+  speakers: SpeakingSource;
+  /** Puts this person in (or out of) the spotlight; only in the call. */
+  onSpotlight?: () => void;
   /** We silenced this person's voice for us. */
   localMuted?: boolean;
   /** Volume and moderation entries of the right-click menu. */
@@ -473,24 +582,31 @@ function Tile({ participant, speaking, self, camera, feed, ping, reorder, localM
   /** The camera is on (for us: sending). */
   camera: boolean;
   feed: VideoFeed | null | undefined;
-  /** Shown while in the call: round trip in ms, `null` until measured. */
-  ping?: number | null;
+  /** While in the call: where the round trip shown on the tile is read. */
+  latency?: Voice;
   reorder: Reorder;
 }) {
   const t = useT(messages);
+  const speaking = useSpeaking(speakers, participant.peerId);
   const name = participant.user.name;
   const video = camera && feed;
   const menu = useUserMenu();
   // Speaking while we silenced them: the ring blinks red instead of green.
   const classes = [styles.callTile, speaking && "is-speaking", speaking && localMuted && "is-muted-speaking", video && styles.hasVideo];
+  const spotlight = onSpotlight && ((event: MouseEvent<HTMLLIElement>) => {
+    // The second click of a double click: the first one already chose.
+    if (event.detail > 1 || (event.target as HTMLElement).closest(OWN_CLICK)) return;
+    onSpotlight();
+  });
   return <li className={classes.filter(Boolean).join(" ")} tabIndex={0} onContextMenu={event => menu.open(event, participant.user, { actions })}
+    onClick={spotlight}
     aria-label={t(self ? "tileSelf" : "tile", { name })}
     {...reorderProps(reorder, event => event.target === event.currentTarget)}>
     {video
       // Our own camera is mirrored, as in any video call; others see it as is.
       ? <CameraVideo feed={feed} label={self ? t("yourCamera") : t("cameraOf", { name })} mirrored={self} />
       : <Avatar name={name} src={participant.user.avatar} still={participant.user.avatarStill} size="xl" />}
-    {ping !== undefined && <SignalBadge ms={ping} self={self} />}
+    {latency && <SignalBadge voice={latency} peerId={participant.peerId} self={self} />}
     {camera && !feed && <span className={styles.tileLoading} role="status"><Video size={14} />{t("loadingCamera")}</span>}
     {participant.screen && <span className={styles.tileBadge}><MonitorUp size={14} aria-label={t("sharingScreen")} /></span>}
     <span className="tile-name">
@@ -502,6 +618,7 @@ function Tile({ participant, speaking, self, camera, feed, ping, reorder, localM
       <span><ProfileButton user={participant.user} />{self ? ` ${t("youSuffix")}` : ""}</span>
     </span>
     {speaking && <span className="sr-only">{localMuted ? t("speakingMutedForYou") : t("speaking")}</span>}
+    {reactions && <TileReaction reactions={reactions} peerId={participant.peerId} name={name} />}
     {menu.element}
   </li>;
 }
@@ -595,7 +712,7 @@ function MoveDialog({ channel, person, rooms, onClose }: { channel: Channel; per
 /** `realtime`, `revision`, `self` and `members` feed the room chat, as in a text channel. */
 const CHAT_MIN = 300;
 const CHAT_MAX = 640;
-export function VoiceChannel({ channel, voice, state, participants, online, realtime, revision, self, members, rooms = [], pip = false, onBack, onPanel }: {
+export function VoiceChannel({ channel, voice, state, participants, online, realtime, revision, self, members, rooms = [], pip = false, onBack, onPanel, back }: {
   channel: Channel; voice: Voice; state: VoiceState; participants: VoiceParticipant[]; online: boolean;
   realtime: Realtime; revision: number; self?: User; members?: User[];
   /** The server's voice rooms, to move someone to. */
@@ -606,15 +723,21 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
   onBack?: () => void;
   /** Width of the open chat panel, or null when closed, so the screen around leaves room for it. */
   onPanel?: (width: number | null) => void;
+  /** On a phone, the way back to the channel list, at the start of the header. */
+  back?: ReactNode;
 }) {
   const t = useT(messages);
+  const compact = useCompact();
   const active = state.channel?.id === channel.id && state.status !== "error";
   // Remembered, so leaving for a text channel and coming back keeps the chat as it was.
+  // On a phone the chat covers the whole room, so it starts closed and isn't remembered.
   const [chatOpen, setChatOpenState] = useState(() => {
+    if (isCompact()) return false;
     try { return localStorage.getItem("noxxie.roomChatOpen") !== "0"; } catch { return true; }
   });
   const setChatOpen = (next: boolean) => {
     setChatOpenState(next);
+    if (isCompact()) return;
     try { localStorage.setItem("noxxie.roomChatOpen", next ? "1" : "0"); } catch { /* Kept for this session only. */ }
   };
   const [chatWidth, setChatWidth] = usePanelWidth("noxxie.roomChatWidth", 360, CHAT_MIN, CHAT_MAX);
@@ -644,13 +767,21 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
   const [order, setOrder] = useState(() => tileOrders.get(channel.id) ?? []);
   useEffect(() => { setOrder(tileOrders.get(channel.id) ?? []); }, [channel.id]);
   const sharing = active && (!!state.localScreen || state.screen === "picking" || participants.some(p => p.screen && p.peerId !== state.peerId));
-  // While sharing, the strip holds the screens out of focus too, ordered with the people.
+  // Who we put in the spotlight (by peer), with the camera on or off: only ours to see.
+  const [spotlight, setSpotlight] = useState<string | null>(null);
+  useEffect(() => { setSpotlight(null); }, [channel.id]);
+  const spotlit = spotlight && active ? participants.find(p => p.peerId === spotlight) : undefined;
+  // Someone who left (or our leaving the call) ends the spotlight for good, even if they come back.
+  useEffect(() => { if (spotlight && !spotlit) setSpotlight(null); }, [spotlight, spotlit]);
+  const toggleSpotlight = (peerId: string) => setSpotlight(current => current === peerId ? null : peerId);
+  // While sharing, the strip holds the screens out of focus too, ordered with the people;
+  // with someone in the spotlight, every screen (and not that person).
   const shares = sharing ? callShares(state, participants) : [];
   const main = mainShare(shares, state.focusedScreen);
   type Item = { key: string; share: Share } | { key: string; participant: VoiceParticipant };
   const items = arrange<Item>([
-    ...shares.filter(share => share !== main).map(share => ({ key: `screen:${share.participant?.user.id ?? share.peerId}`, share })),
-    ...participants.map(participant => ({ key: participant.user.id, participant })),
+    ...shares.filter(share => spotlit || share !== main).map(share => ({ key: `screen:${share.participant?.user.id ?? share.peerId}`, share })),
+    ...participants.filter(participant => participant !== spotlit).map(participant => ({ key: participant.user.id, participant })),
   ], order, item => item.key);
   const keys = items.map(item => item.key);
   // While a card is held the order follows it; it is kept once dropped.
@@ -665,31 +796,42 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
 
   const selfUser = self;
   const voiceActions = useVoiceActions(voice, state, rooms);
-  const actionsFor = (p: VoiceParticipant, isSelf: boolean) => voiceActions.actionsFor(p, channel, isSelf);
+  const actionsFor = (p: VoiceParticipant, isSelf: boolean): MenuEntry[] => [
+    active && (spotlight === p.peerId
+      ? { label: t("unspotlight"), icon: PinOff, onSelect: () => setSpotlight(null) }
+      : { label: t("spotlight"), icon: Pin, onSelect: () => setSpotlight(p.peerId) }),
+    SEPARATOR,
+    ...voiceActions.actionsFor(p, channel, isSelf),
+  ];
 
   const openChat = poppedOut
     ? <button className={`button small ${styles.openChat}`} aria-label={t("showChatWindowLabel")} onClick={popOut}><MessageSquareText size={16} />{t("showChatWindow")}</button>
     : !chatOpen && <button className={`button small ${styles.openChat}`} aria-label={t("openRoomChat")} onClick={() => setChatOpen(true)}><MessageSquareText size={16} />{t("openChat")}</button>;
   const stripElements = items.map((item, index) => {
-    if ("share" in item) return <ShareThumb key={item.key} share={item.share} voice={voice} paused={pip} reorder={reorderFor(item.key, index)} />;
+    if ("share" in item) return <ShareThumb key={item.key} share={item.share} voice={voice} paused={pip} reorder={reorderFor(item.key, index)} onFocus={() => setSpotlight(null)} />;
     const p = item.participant;
     const self = !!state.peerId && p.peerId === state.peerId;
-    const camera = active && (self ? state.camera === "live" : !!p.camera);
+    const camera = cameraOn(p, state, active);
     const feed = self ? state.localCamera : state.remoteCameras[p.peerId];
-    const ping = !active ? undefined : self ? state.serverLatency : state.latency[p.peerId] ?? null;
     // Our account on another device counts as us too.
     const isSelf = self || (!!selfUser && p.user.id === selfUser.id);
-    return <Tile key={p.peerId} participant={p} speaking={state.speaking.includes(p.peerId)} self={self} camera={camera} feed={feed} ping={ping}
-      localMuted={!isSelf && !!state.voiceVolumes[p.user.id]?.muted} actions={actionsFor(p, isSelf)} reorder={reorderFor(item.key, index)} />;
+    return <Tile key={p.peerId} participant={p} speakers={voice} self={self} camera={camera} feed={feed} latency={active ? voice : undefined}
+      reactions={active ? voice.reactions : undefined}
+      localMuted={!isSelf && !!state.voiceVolumes[p.user.id]?.muted} actions={actionsFor(p, isSelf)} reorder={reorderFor(item.key, index)}
+      onSpotlight={active ? () => toggleSpotlight(p.peerId) : undefined} />;
   });
 
   return <div className={styles.callLayout}>
-    <section className={`${styles.callStage} ${sharing ? styles.sharing : ""}`} aria-label={t("callIn", { name: channel.name })}>
-      {sharing
-        ? <ScreenStage voice={voice} state={state} participants={participants} paused={pip} strip={stripElements} end={openChat} />
+    <section className={`${styles.callStage} ${sharing || spotlit ? styles.sharing : ""}`} aria-label={t("callIn", { name: channel.name })}>
+      {spotlit
+        ? <SpotlightStage participant={spotlit} self={spotlit.peerId === state.peerId} camera={cameraOn(spotlit, state, active)}
+          feed={spotlit.peerId === state.peerId ? state.localCamera : state.remoteCameras[spotlit.peerId]}
+          speakers={voice} reactions={voice.reactions} sharing={sharing} strip={stripElements} onExit={() => setSpotlight(null)} end={openChat} start={back} />
+        : sharing
+        ? <ScreenStage voice={voice} state={state} participants={participants} paused={pip} strip={stripElements} end={openChat} start={back} />
         : <>
           <header className={styles.callHeader}>
-            <Volume2 size={20} />
+            {back ?? <Volume2 size={20} />}
             <h1>{channel.name}</h1>
             <span>{t("people", { count: participants.length })}</span>
             <span className={styles.callHeaderEnd}>
@@ -723,7 +865,8 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
     {/* Only the panel closes: the call goes on. */}
     {showPanel && <FloatingPanel title={t("roomChat")} label={t("callChat")} closeLabel={t("closeRoomChat")} width={chatWidth} min={CHAT_MIN} max={CHAT_MAX}
       onResize={setChatWidth} onClose={() => setChatOpen(false)}
-      actions={channel.serverId && <button type="button" className="icon-button small" onClick={popOut} aria-label={t("undockChat")} title={t("undockChat")}>
+      // A phone has no windows to pop the chat out into.
+      actions={channel.serverId && !compact && <button type="button" className="icon-button small" onClick={popOut} aria-label={t("undockChat")} title={t("undockChat")}>
         <ExternalLink size={18} /></button>}>
       {popOutError && <p className={styles.popOutError} role="alert">{t("popOutFailed")}</p>}
       <div className={styles.roomChat}>

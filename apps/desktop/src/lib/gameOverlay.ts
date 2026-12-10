@@ -83,8 +83,8 @@ const MAIN = "main";
 /** Whether this page is the game overlay window itself. */
 export const isGameOverlayWindow = () => typeof location !== "undefined" && location.hash === "#game-overlay";
 
-/** Who to show from the voice state, in the room's order. */
-export function overlayPeople(state: VoiceState): OverlayPerson[] {
+/** Who to show from the voice state, in the room's order, with who is `speaking` (peer ids). */
+export function overlayPeople(state: VoiceState, speaking: string[]): OverlayPerson[] {
   return state.participants.map(participant => {
     const me = participant.peerId === state.peerId;
     return {
@@ -93,7 +93,7 @@ export function overlayPeople(state: VoiceState): OverlayPerson[] {
       name: participant.user.name,
       avatar: participant.user.avatar ?? null,
       avatarStill: participant.user.avatarStill ?? null,
-      speaking: state.speaking.includes(participant.peerId),
+      speaking: speaking.includes(participant.peerId),
       // Our own switches answer at once; the others come from the server.
       muted: me ? state.muted || state.serverMuted : participant.muted,
       deafened: me ? state.deafened : participant.deafened,
@@ -109,9 +109,78 @@ export function firstName(name: string) {
   return name.trim().split(/\s+/)[0] || name;
 }
 
+const platform = (pattern: RegExp) => isTauri() && typeof navigator !== "undefined" && pattern.test(navigator.userAgent);
+
+/**
+ * Where the GNOME Shell extension stands, in GNOME on Wayland, where the
+ * overlay needs it (src-tauri/src/gnome_shell.rs): `ready` when it runs.
+ */
+export type GnomeSetup = "ready" | "missing" | "relogin" | "disabled" | "error";
+
+/**
+ * How the overlay works in GNOME on Wayland: through XWayland (the default,
+ * nothing to install, for the games GNOME runs on XWayland, nearly all of
+ * them), or through the app's GNOME Shell extension (also for games that are
+ * Wayland windows).
+ */
+export type GnomeMode = "xwayland" | "extension";
+
+/** What the Linux app says about the overlay; `gnome` only in GNOME on Wayland. */
+interface Support {
+  supported: boolean;
+  gnome: { mode: GnomeMode; setup: GnomeSetup | null } | null;
+}
+
+/**
+ * Whether the Linux app can show the overlay: in KDE Plasma on Wayland, in
+ * GNOME on Wayland with the app's extension, and in X11 sessions with a
+ * compositor. The app is asked once (`null` until it answers), and again
+ * after the extension is installed or turned on.
+ */
+let linuxSupport: Support | null = null;
+let linuxAsked = false;
+const supportListeners = new Set<() => void>();
+
+function setLinuxSupport(support: Support) {
+  linuxSupport = support;
+  supportListeners.forEach(listener => listener());
+}
+
+function askLinux(force = false) {
+  if ((linuxAsked && !force) || !platform(/Linux/)) return Promise.resolve();
+  linuxAsked = true;
+  return invoke<Support>("game_overlay_supported")
+    .catch((): Support => ({ supported: false, gnome: null }))
+    .then(setLinuxSupport);
+}
+
 export const gameOverlay = {
-  /** Only the Windows app shows an overlay over games. */
-  supported: () => isTauri() && typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent),
+  /** The Windows app shows an overlay over games; the Linux one, where its session allows (see `askLinux`). */
+  supported: () => platform(/Windows/) || linuxSupport?.supported === true,
+  /** In GNOME on Wayland, how the overlay works; `null` elsewhere. */
+  gnomeMode: (): GnomeMode | null => linuxSupport?.gnome?.mode ?? null,
+  /** In GNOME on Wayland with the extension, where it stands; `null` elsewhere. */
+  gnomeSetup: (): GnomeSetup | null => linuxSupport?.gnome?.setup ?? null,
+  /** Picks how the overlay works in GNOME on Wayland; the support follows. */
+  setGnomeMode: async (mode: GnomeMode) => {
+    setLinuxSupport(await invoke<Support>("game_overlay_gnome_mode", { mode }));
+  },
+  /** Follows `supported` (the Linux answer arrives later). */
+  onSupport: (listener: () => void) => {
+    supportListeners.add(listener);
+    askLinux();
+    return () => { supportListeners.delete(listener); };
+  },
+  /** Asks the Linux app again (the person may have logged in again with the extension). */
+  refreshSupport: () => askLinux(true),
+  /** Installs the GNOME Shell extension, or turns it on; the support follows. */
+  setupGnome: async (action: "install" | "enable") => {
+    try {
+      await invoke<GnomeSetup>("game_overlay_setup", { action });
+    } finally {
+      await askLinux(true);
+    }
+  },
   show: (monitor: ScreenRect) => invoke<void>("game_overlay_show", { monitor }),
   hide: () => invoke<void>("game_overlay_hide"),
   interactive: (on: boolean) => invoke<void>("game_overlay_interactive", { interactive: on }),

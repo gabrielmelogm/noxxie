@@ -13,6 +13,12 @@ mod discord_rpc;
 #[cfg(any(windows, target_os = "linux"))]
 mod game_overlay;
 #[cfg(target_os = "linux")]
+mod gnome_shell;
+#[cfg(target_os = "linux")]
+mod kwin;
+#[cfg(target_os = "linux")]
+mod layer_shell;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, target_os = "linux"))]
 mod migrate;
@@ -24,6 +30,8 @@ mod overlay;
 mod pip;
 #[cfg(any(windows, target_os = "linux"))]
 mod ptt;
+#[cfg(target_os = "linux")]
+mod pushed_frames;
 #[cfg(any(windows, target_os = "linux"))]
 mod room_chat;
 #[cfg(any(windows, target_os = "linux"))]
@@ -34,11 +42,21 @@ mod sounds;
 mod tray;
 #[cfg(windows)]
 mod webview2;
+#[cfg(target_os = "linux")]
+mod x11_windows;
+#[cfg(target_os = "linux")]
+mod xwayland_overlay;
 
 #[cfg(any(windows, target_os = "linux"))]
 fn main() {
     #[cfg(target_os = "linux")]
     linux::use_bundled_fonts();
+    // The overlay over games in GNOME through XWayland: a helper of the app (xwayland_overlay.rs).
+    #[cfg(target_os = "linux")]
+    if std::env::args().any(|arg| arg == xwayland_overlay::ARG) {
+        xwayland_overlay::run_helper();
+        return;
+    }
     migrate::legacy_data();
     app::run();
 }

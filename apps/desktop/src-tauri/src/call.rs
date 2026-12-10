@@ -11,13 +11,15 @@ pub fn call_native() -> bool {
 
 #[cfg(target_os = "linux")]
 pub mod native {
+    use crate::pushed_frames::PushedFrames;
     use disc_call::{
-        CallConfig, CallDevices, CallEngine, CallEvent, InputSettings, VideoSource, SCREEN_BITRATE,
+        CallConfig, CallDevices, CallEngine, CallEvent, FrameSource, InputSettings,
+        ProcessingSettings, VideoSource, SCREEN_BITRATE,
     };
     use disc_video::{CameraEngine, ScreenEngine};
     use std::{sync::Arc, time::Duration};
     use tauri::{
-        ipc::{Channel, Response},
+        ipc::{Channel, InvokeBody, Request, Response},
         State,
     };
 
@@ -164,13 +166,22 @@ pub mod native {
     /// Our local volume (0 to 1) for the audio of a peer's screen.
     #[tauri::command]
     pub fn call_screen_volume(engine: State<'_, CallEngine>, peer_id: String, volume: f32) {
-        engine.set_screen_volume(&peer_id, volume);
+        if peer_id.len() <= MAX_PEER_ID {
+            engine.set_screen_volume(&peer_id, volume);
+        }
     }
 
     /// Microphone volume, voice activity threshold and push-to-talk mode.
     #[tauri::command]
     pub fn call_input_settings(engine: State<'_, CallEngine>, settings: InputSettings) {
         engine.set_input_settings(settings);
+    }
+
+    /// Echo cancellation, noise suppression and automatic gain, changed
+    /// during the call. Only the three switches: nothing else is accepted.
+    #[tauri::command]
+    pub fn call_processing(engine: State<'_, CallEngine>, settings: ProcessingSettings) {
+        engine.set_processing(settings);
     }
 
     /// Whether the push-to-talk shortcut is held.
@@ -203,27 +214,66 @@ pub mod native {
     /// Sends what the camera engine captures (after `camera_start_call`) to
     /// the call, at most `frame_rate` per second and `bitrate` bits per second
     /// for each peer. Our own tile is drawn from its JPEGs (`camera_frame`).
+    /// With `pushed`, sends the frames the page pushes (`call_camera_push`)
+    /// instead: the camera with a background effect the page drew.
     #[tauri::command]
     pub async fn call_camera_start(
         engine: State<'_, CallEngine>,
         camera: State<'_, CameraEngine>,
+        pushed_frames: State<'_, PushedFrames>,
         frame_rate: u32,
         bitrate: u32,
+        pushed: Option<bool>,
     ) -> Result<(), String> {
         let camera = camera.inner().clone();
+        let pushed_frames = pushed_frames.inner().clone();
+        let pushed = pushed.unwrap_or(false);
         blocking(&engine, move |engine| {
-            engine.start_video(
-                VideoSource::Camera,
-                Box::new(move |timeout| camera.next_raw_frame(timeout)),
-                frame_rate,
-                bitrate,
-            )
+            let frames: FrameSource = if pushed {
+                pushed_frames.open();
+                Box::new(move |timeout| Ok(pushed_frames.next(timeout)))
+            } else {
+                pushed_frames.close();
+                Box::new(move |timeout| camera.next_raw_frame(timeout))
+            };
+            engine.start_video(VideoSource::Camera, frames, frame_rate, bitrate)
         })
         .await
     }
 
+    /// One camera frame drawn by the page, as tightly packed I420 bytes in
+    /// the body; its size comes in the `x-width` and `x-height` headers.
+    /// Ignored unless the call reads pushed frames.
     #[tauri::command]
-    pub async fn call_camera_stop(engine: State<'_, CallEngine>) -> Result<(), String> {
+    pub fn call_camera_push(
+        pushed_frames: State<'_, PushedFrames>,
+        request: Request<'_>,
+    ) -> Result<(), String> {
+        let InvokeBody::Raw(bytes) = request.body() else {
+            return Err("Quadro da câmera inválido.".into());
+        };
+        let size = |name: &str| {
+            request
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u32>().ok())
+                .ok_or_else(|| "Quadro da câmera inválido.".to_string())
+        };
+        let (width, height) = (size("x-width")?, size("x-height")?);
+        // Checked before copying the body.
+        crate::pushed_frames::validate(width, height, bytes.len())?;
+        pushed_frames
+            .push(width, height, bytes.clone())
+            .map_err(String::from)
+    }
+
+    #[tauri::command]
+    pub async fn call_camera_stop(
+        engine: State<'_, CallEngine>,
+        pushed_frames: State<'_, PushedFrames>,
+    ) -> Result<(), String> {
+        pushed_frames.close();
         blocking(&engine, |engine| {
             engine.stop_video(VideoSource::Camera);
             Ok(())
@@ -311,6 +361,9 @@ pub mod native {
     pub fn call_input_settings() {}
 
     #[tauri::command]
+    pub fn call_processing() {}
+
+    #[tauri::command]
     pub fn call_push_to_talk() {}
 
     #[tauri::command]
@@ -331,6 +384,11 @@ pub mod native {
     pub fn call_camera_stop() {}
 
     #[tauri::command]
+    pub fn call_camera_push() -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    #[tauri::command]
     pub fn call_video_frame() -> Result<Vec<u8>, String> {
         Err(UNSUPPORTED.into())
     }
@@ -342,6 +400,7 @@ pub fn manage(app: &tauri::App) -> Result<(), String> {
     {
         use tauri::Manager;
         app.manage(disc_call::CallEngine::new()?);
+        app.manage(crate::pushed_frames::PushedFrames::default());
     }
     #[cfg(not(target_os = "linux"))]
     let _ = app;

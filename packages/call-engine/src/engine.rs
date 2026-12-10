@@ -6,6 +6,7 @@ use crate::{
     hub::{EncodedFrame, Kind, MediaHub},
     input::{decibels, InputControl, InputSettings},
     peer::{self, PeerCommand, PeerHandle},
+    processing::{ProcessingControl, ProcessingSettings},
     video::VideoSender,
 };
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,9 @@ pub struct CallConfig {
     /// Microphone volume, voice activity threshold and push-to-talk.
     #[serde(default)]
     pub input: InputSettings,
+    /// Echo cancellation, noise suppression and automatic gain.
+    #[serde(default)]
+    pub processing: ProcessingSettings,
     /// Volume of everything the call plays, from 0 to 1.
     #[serde(default = "full_volume")]
     pub output_volume: f32,
@@ -114,6 +118,22 @@ impl VideoSource {
     }
 }
 
+/// The path of a peer's selected ICE candidate pair, shown on its tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct CallRoute {
+    /// `None` when neither candidate carries an IP (an mDNS name).
+    pub family: Option<IpFamily>,
+    /// Either side relays through TURN.
+    pub relay: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IpFamily {
+    Ipv4,
+    Ipv6,
+}
+
 /// What the engine tells the UI. Peer IDs are the API's call peer IDs.
 #[derive(Clone, Debug, Serialize)]
 #[serde(
@@ -133,6 +153,12 @@ pub enum CallEvent {
     /// Round trip to a peer in milliseconds, when it changes; `None` until
     /// measured.
     Latency { peer_id: String, ms: Option<u32> },
+    /// How the media reaches a peer, when it changes; `None` until ICE
+    /// selects a candidate pair.
+    Route {
+        peer_id: String,
+        route: Option<CallRoute>,
+    },
     /// Who is speaking now; includes our own peer ID while unmuted.
     Speaking { peer_ids: Vec<String> },
     /// A peer's screen or camera started (first picture decoded) or ended.
@@ -195,6 +221,9 @@ pub(crate) struct Shared {
     pub deafened: AtomicBool,
     /// Microphone volume, gate and push-to-talk.
     pub input: InputControl,
+    /// Echo, noise and gain switches, and what the speakers play for the
+    /// echo canceller.
+    pub processing: ProcessingControl,
     /// Volume of everything played (f32 bits), from 0 to 1.
     output_volume: AtomicU32,
     /// The settings meter is open: report the microphone level.
@@ -239,6 +268,7 @@ impl Shared {
             muted: AtomicBool::new(false),
             deafened: AtomicBool::new(false),
             input: InputControl::new(InputSettings::default()),
+            processing: ProcessingControl::new(ProcessingSettings::default()),
             output_volume: AtomicU32::new(1.0_f32.to_bits()),
             metering: AtomicBool::new(false),
         })
@@ -282,6 +312,7 @@ impl Session {
         for task in self.tasks.drain(..) {
             task.abort();
         }
+        self.shared.hub.clear();
         self.shared.frames.clear();
     }
 }
@@ -339,6 +370,7 @@ impl CallEngine {
             muted: AtomicBool::new(config.muted || config.deafened),
             deafened: AtomicBool::new(config.deafened),
             input: InputControl::new(config.input),
+            processing: ProcessingControl::new(config.processing),
             output_volume: AtomicU32::new(volume(config.output_volume).to_bits()),
             metering: AtomicBool::new(false),
         });
@@ -347,7 +379,20 @@ impl CallEngine {
         let playback = Playback::start(&config.output_id, shared.clone())?;
         let _guard = self.inner.runtime.enter();
         let tasks = vec![
-            tokio::spawn(shared.hub.clone().run(frames)),
+            tokio::spawn(shared.hub.clone().run(frames, {
+                // Weak: the hub lives in `shared`.
+                let shared = Arc::downgrade(&shared);
+                move |kind| {
+                    let source = match kind {
+                        Kind::Screen => VideoSource::Screen,
+                        Kind::Camera => VideoSource::Camera,
+                        Kind::Audio | Kind::ScreenAudio => return,
+                    };
+                    if let Some(shared) = shared.upgrade() {
+                        shared.keyframe(source).store(true, Ordering::Relaxed);
+                    }
+                }
+            })),
             tokio::spawn(speaking(shared.clone())),
             tokio::spawn(meter(shared.clone())),
         ];
@@ -459,6 +504,14 @@ impl CallEngine {
         }
     }
 
+    /// Echo cancellation, noise suppression and automatic gain; the
+    /// microphone uses them from its next 10 ms block.
+    pub fn set_processing(&self, settings: ProcessingSettings) {
+        if let Some(session) = &*self.session() {
+            session.shared.processing.set(settings);
+        }
+    }
+
     /// Whether the push-to-talk shortcut is held.
     pub fn set_push_to_talk(&self, held: bool) {
         if let Some(session) = &*self.session() {
@@ -483,25 +536,43 @@ impl CallEngine {
         }
     }
 
+    /// The current call's ID and what opening a device for it needs, so
+    /// devices open without holding the session lock: opening one can take a
+    /// while, and every other call command (signaling, volumes) waits on it.
+    fn current(&self) -> Option<(u64, Arc<Shared>, mpsc::UnboundedSender<EncodedFrame>)> {
+        let current = self.session();
+        let session = current.as_ref()?;
+        Some((session.id, session.shared.clone(), session.encoded.clone()))
+    }
+
+    /// Puts `device` in call `id` with `place`, unless that call ended while
+    /// it opened. Whatever it replaces (or `device` itself, too late) closes
+    /// after the lock is released.
+    fn install<T>(&self, id: u64, device: T, place: impl FnOnce(&mut Session) -> &mut Option<T>) {
+        let replaced = match self.session().as_mut() {
+            Some(session) if session.id == id => place(session).replace(device),
+            _ => Some(device),
+        };
+        drop(replaced);
+    }
+
     /// Switches the microphone; the previous one keeps working on failure.
     pub fn set_input(&self, input_id: &str) -> Result<(), String> {
-        let mut current = self.session();
-        let Some(session) = current.as_mut() else {
+        let Some((id, shared, encoded)) = self.current() else {
             return Ok(());
         };
-        let capture = Capture::start(input_id, session.shared.clone(), session.encoded.clone())?;
-        session.capture = Some(capture);
+        let capture = Capture::start(input_id, shared, encoded)?;
+        self.install(id, capture, |session| &mut session.capture);
         Ok(())
     }
 
     /// Switches the speakers; the previous ones keep working on failure.
     pub fn set_output(&self, output_id: &str) -> Result<(), String> {
-        let mut current = self.session();
-        let Some(session) = current.as_mut() else {
+        let Some((id, shared, _)) = self.current() else {
             return Ok(());
         };
-        let playback = Playback::start(output_id, session.shared.clone())?;
-        session.playback = Some(playback);
+        let playback = Playback::start(output_id, shared)?;
+        self.install(id, playback, |session| &mut session.playback);
         Ok(())
     }
 
@@ -549,12 +620,17 @@ impl CallEngine {
     /// Sends the computer's audio with our screen, leaving out what this
     /// app plays (so nobody hears the call back).
     pub fn start_screen_audio(&self) -> Result<(), String> {
-        let mut current = self.session();
-        let session = current
-            .as_mut()
+        let (id, _, encoded) = self
+            .current()
             .ok_or("Entre em um canal de voz para compartilhar a tela.")?;
-        session.screen_audio = None;
-        session.screen_audio = Some(ScreenCapture::start(session.encoded.clone())?);
+        // The previous capture stops first, so it is never captured twice.
+        let previous = self
+            .session()
+            .as_mut()
+            .and_then(|session| session.screen_audio.take());
+        drop(previous);
+        let capture = ScreenCapture::start(encoded)?;
+        self.install(id, capture, |session| &mut session.screen_audio);
         Ok(())
     }
 
@@ -760,5 +836,40 @@ mod tests {
             VideoSource::Camera
         );
         assert_eq!(VideoSource::of_stream("{a1b2}", None), VideoSource::Screen);
+    }
+
+    /// Switching devices over and over, with the system's PulseAudio: the
+    /// other commands never wait for a device to open.
+    #[test]
+    #[ignore = "needs PulseAudio with a default microphone and speakers"]
+    fn commands_do_not_wait_for_devices_to_open() {
+        let engine = CallEngine::new().unwrap();
+        let config: CallConfig =
+            serde_json::from_value(serde_json::json!({ "iceServers": [] })).unwrap();
+        engine.join(config, Arc::new(|_| {})).unwrap();
+        let switching = Arc::new(AtomicBool::new(true));
+        let (switcher, running) = (engine.clone(), switching.clone());
+        let opens = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let mut count = 0;
+            while started.elapsed() < Duration::from_secs(3) {
+                switcher.set_input("").unwrap();
+                switcher.set_output("").unwrap();
+                count += 2;
+            }
+            running.store(false, Ordering::SeqCst);
+            (count, started.elapsed() / count)
+        });
+        let mut slowest = Duration::ZERO;
+        while switching.load(Ordering::SeqCst) {
+            let started = std::time::Instant::now();
+            engine.set_voice_volume("peer", 0.5);
+            slowest = slowest.max(started.elapsed());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (count, each) = opens.join().unwrap();
+        engine.leave(None);
+        println!("{count} devices opened, {each:?} each; slowest volume change {slowest:?}");
+        assert!(slowest < each / 2, "{slowest:?} vs {each:?} per open");
     }
 }

@@ -30,6 +30,7 @@ impl MigratorTrait for Migrator {
             Box::new(VoiceModeration),
             Box::new(UserLanguage),
             Box::new(AccountDeletion),
+            Box::new(ServerSecrets),
             Box::new(Plugins),
         ]
     }
@@ -39,7 +40,7 @@ struct Plugins;
 
 impl MigrationName for Plugins {
     fn name(&self) -> &str {
-        "m20261212_000025_plugins"
+        "m20261213_000026_plugins"
     }
 }
 
@@ -77,11 +78,13 @@ impl MigrationTrait for Plugins {
                 UNIQUE (plugin_id, server_id)
             );
             CREATE INDEX plugin_installations_server ON plugin_installations(server_id);
-            -- A message is a person's or a plugin's, never both; the plugin's
-            -- messages go with it.
+            -- A message is from a person (or a Discord author) or from a
+            -- plugin, never both; the plugin's messages go with it. Without
+            -- either it was from an account since deleted (AccountDeletion).
             ALTER TABLE messages
                 ADD COLUMN plugin_id uuid REFERENCES plugins(id) ON DELETE CASCADE,
-                ADD CONSTRAINT messages_plugin_check CHECK (plugin_id IS NULL OR author_id IS NULL);
+                ADD CONSTRAINT messages_plugin_author_check CHECK (
+                    plugin_id IS NULL OR author_id IS NULL);
             CREATE UNIQUE INDEX messages_plugin_client ON messages(plugin_id, client_id)
                 WHERE plugin_id IS NOT NULL;
             "#,
@@ -97,10 +100,54 @@ impl MigrationTrait for Plugins {
                 r#"
             DELETE FROM messages WHERE plugin_id IS NOT NULL;
             DROP INDEX messages_plugin_client;
-            ALTER TABLE messages DROP CONSTRAINT messages_plugin_check, DROP COLUMN plugin_id;
+            ALTER TABLE messages
+                DROP CONSTRAINT messages_plugin_author_check,
+                DROP COLUMN plugin_id;
             DROP TABLE plugin_installations, plugins;
             "#,
             )
+            .await?;
+        Ok(())
+    }
+}
+
+struct ServerSecrets;
+
+impl MigrationName for ServerSecrets {
+    fn name(&self) -> &str {
+        "m20261212_000025_server_secrets"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ServerSecrets {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // Secrets the API makes for itself, the same in every process and
+        // instance (the deploy runs two side by side) and never sent to the
+        // apps. `realtime_resume` signs the connection ids an app may resume
+        // after a restart (realtime.rs, `resume_mac`): 256 random bits.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            CREATE TABLE server_secrets (
+                name text PRIMARY KEY,
+                value bytea NOT NULL
+            );
+            INSERT INTO server_secrets (name, value)
+            VALUES ('realtime_resume', sha256(
+                convert_to(gen_random_uuid()::text || gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')
+            ));
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("DROP TABLE server_secrets;")
             .await?;
         Ok(())
     }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { VoiceState } from "@/lib/voice";
+import type { SpeakingSource, VoiceState } from "@/lib/voice";
 import { gameOverlay, overlayPeople, type ForegroundApp, type GameOverlayInput, type GameOverlayState, type OverlayAction } from "@/lib/gameOverlay";
 import {
   chooseLayout, rememberGame, resetOverlayPosition, setGameOverlayPrefs, useGameOverlayPrefs, type GameOverlayPrefs,
@@ -21,6 +21,21 @@ export function useOverlayShortcutProblems() {
     problemListeners.add(listener);
     return () => { problemListeners.delete(listener); };
   }, () => shortcutProblems);
+}
+
+/** Whether this app shows the overlay over games; on Linux the answer comes after the first render. */
+export function useGameOverlaySupported() {
+  return useSyncExternalStore(gameOverlay.onSupport, gameOverlay.supported);
+}
+
+/** In GNOME on Wayland with the extension, where it stands; `null` elsewhere. */
+export function useGnomeOverlaySetup() {
+  return useSyncExternalStore(gameOverlay.onSupport, gameOverlay.gnomeSetup);
+}
+
+/** In GNOME on Wayland, how the overlay works; `null` elsewhere. */
+export function useGnomeOverlayMode() {
+  return useSyncExternalStore(gameOverlay.onSupport, gameOverlay.gnomeMode);
 }
 
 /** What a press of an overlay shortcut does: the interactive mode only over a game, the switch always. */
@@ -61,9 +76,22 @@ export function applyOverlayInput(input: GameOverlayInput, stopInteractive: () =
  * person didn't turn off, keeps it fed with who is in the room and who
  * speaks, and binds the shortcut of the interactive mode.
  */
-export function useGameOverlay(state: VoiceState) {
+const idle = () => () => {};
+const NOBODY: string[] = [];
+const nobody = () => NOBODY;
+
+/**
+ * [`useGameOverlay`] in a component of its own, which draws nothing: who
+ * speaks changes often, and re-renders only this one.
+ */
+export function GameOverlayHost({ state, voice }: { state: VoiceState; voice: SpeakingSource }) {
+  useGameOverlay(state, voice);
+  return null;
+}
+
+export function useGameOverlay(state: VoiceState, voice: SpeakingSource) {
   const [prefs] = useGameOverlayPrefs();
-  const supported = gameOverlay.supported();
+  const supported = useGameOverlaySupported();
   const inRoom = state.channel !== null && state.status !== "idle";
   const active = supported && prefs.enabled && inRoom;
   const [foreground, setForeground] = useState<ForegroundApp | null>(null);
@@ -140,9 +168,11 @@ export function useGameOverlay(state: VoiceState) {
 
   // What the overlay draws: sent when it changes. Not once a frame: the main
   // window is in the background while the game runs, and there frames stop.
+  // Who speaks, only while the overlay is open to show it.
+  const speaking = useSyncExternalStore(open ? voice.subscribeSpeaking : idle, open ? voice.getSpeaking : nobody);
   const overlayState: GameOverlayState = {
     room: state.channel?.name ?? "",
-    people: overlayPeople(state),
+    people: overlayPeople(state, speaking),
     prefs: {
       layout: prefs.layout,
       showUsers: prefs.showUsers,

@@ -178,7 +178,11 @@ async fn accounts_invites_channels_and_authorization() {
             db.clone(),
             "https://noxxie.example".into(),
             fake_google().await,
-        ),
+        )
+        // The key the migrations stored for the realtime resume proofs.
+        .with_stored_secrets()
+        .await
+        .unwrap(),
         vec![],
     );
     let suffix = Uuid::new_v4().simple().to_string();
@@ -3190,6 +3194,8 @@ async fn direct_messages_read_state_and_typing() {
     let listed = call(&app, "GET", "/dms", Some(&guest), None).await.1;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["user"]["id"], owner_id);
+    // An empty conversation is ordered by when it was opened.
+    assert!(listed[0]["startedAt"].is_string(), "{listed}");
 
     // Only the two people can read or write it.
     let dm_messages = format!("/channels/{dm_id}/messages");
@@ -4522,6 +4528,57 @@ async fn file_uploads_quota_gallery_and_deletion() {
     let (status, big) = upload(&app, &token, "limite.zip", vec![1; 15 * 1024 * 1024]).await;
     assert_eq!(status, StatusCode::CREATED, "{big}");
     let big_id = big["id"].as_str().unwrap().to_owned();
+
+    // /raw hands over an image's bytes from the API itself ("Copiar imagem"),
+    // with the same safe headers, and only images.
+    let (status, headers, body) = raw(&app, &format!("{image_url}/raw"), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, png);
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(headers["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("sandbox"));
+    let big_url = big["url"].as_str().unwrap().to_owned();
+    let (status, _, body) = raw(&app, &format!("{big_url}/raw"), &[]).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert!(String::from_utf8_lossy(&body).contains("não é uma imagem"));
+    assert_eq!(
+        raw(
+            &app,
+            &format!("/api/files/{}/x.png/raw", Uuid::new_v4()),
+            &[]
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    // An image over the upload limit (only older files could be) is refused.
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE files SET size = $1 WHERE id = $2",
+        [
+            (16_i64 * 1024 * 1024).into(),
+            Uuid::parse_str(&image_id).unwrap().into(),
+        ],
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        raw(&app, &format!("{image_url}/raw"), &[]).await.0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE files SET size = $1 WHERE id = $2",
+        [
+            (png.len() as i64).into(),
+            Uuid::parse_str(&image_id).unwrap().into(),
+        ],
+    ))
+    .await
+    .unwrap();
 
     // The gallery lists the user's files and the space they take.
     let (status, gallery) = call(&app, "GET", "/files", Some(&token), None).await;

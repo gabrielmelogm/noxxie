@@ -5,7 +5,7 @@ import type { BannerColor, DiscordStatus, GifChoice, ProfileUpdate, User } from 
 import { DeviceSettings } from "@/features/settings/DeviceSettings";
 import { RestoreAllShortcuts, Shortcuts } from "@/features/settings/Shortcuts";
 import { GameOverlaySettings } from "@/features/settings/GameOverlaySettings";
-import { gameOverlay } from "@/lib/gameOverlay";
+import { useGameOverlaySupported, useGnomeOverlayMode } from "@/hooks/useGameOverlay";
 import { MyPlugins } from "@/features/plugins/MyPlugins";
 import { version as bundledVersion } from "../../../../package.json";
 import { api, message } from "@/lib/api";
@@ -17,7 +17,7 @@ import type { Voice, VoiceState } from "@/lib/voice";
 import { requestDesktopPermission, useNotificationPrefs } from "@/lib/notifications";
 import { useTraySupported, useWindowPrefs } from "@/lib/tray";
 import { useShowCallOnDiscord } from "@/lib/discordPresence";
-import { useAnimations } from "@/lib/motion";
+import { setAnimations, setGifsAlways, setMotionPreset, useMotionPrefs, type MotionPreset } from "@/lib/motion";
 import { lookForUpdates, UPDATE_CHANNELS, useAppVersion, useUpdateChannel, useUpdaterSupported, useUpdateState } from "@/lib/updater";
 import {
   addTheme, fetchTheme, MAX_THEME_BYTES, parseTheme, removeTheme, resolveTheme, THEME_EXAMPLE, THEME_TOKENS, ThemeError,
@@ -85,8 +85,12 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
   const [filter, setFilter] = useState("");
   const title = t(pages.find(item => item.id === page)!.label);
   const terms = normalize(filter).split(/\s+/).filter(Boolean);
-  // The overlay over games exists only in the Windows app.
-  const visible = pages.filter(item => item.id !== "overlay" || gameOverlay.supported()).filter(item => terms.every(term => normalize(`${t(item.label)} ${t(item.keywords)}`).includes(term)));
+  // The overlay over games exists in the Windows app and in the Linux sessions
+  // that allow it; in GNOME on Wayland the page also picks how it works.
+  const overlaySupported = useGameOverlaySupported();
+  const gnomeMode = useGnomeOverlayMode();
+  const overlay = overlaySupported || gnomeMode !== null;
+  const visible = pages.filter(item => item.id !== "overlay" || overlay).filter(item => terms.every(term => normalize(`${t(item.label)} ${t(item.keywords)}`).includes(term)));
 
   useEffect(() => {
     const dialog = ref.current;
@@ -95,6 +99,11 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
   }, []);
   // Each page starts at the top.
   useEffect(() => { main.current?.scrollTo?.(0, 0); }, [page]);
+  // On a phone the pages are tabs in a row that scrolls: the open one comes into view.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    nav.current?.querySelector("[aria-current='page']")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [page]);
 
   return <dialog ref={ref} className={styles.settingsDialog} aria-labelledby="settings-title"
     onCancel={event => { event.preventDefault(); onClose(); }}
@@ -105,7 +114,7 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
       <button className="icon-button" aria-label={t("closeSettings")} title={t("closeHint")} onClick={onClose}><X size={20} /></button>
     </header>
     <div className={styles.settingsShell}>
-      <nav className={styles.settingsNav} aria-label={t("title")}>
+      <nav ref={nav} className={styles.settingsNav} aria-label={t("title")}>
         <div className={`search-field ${styles.settingsSearch}`}>
           <Search size={16} />
           <input className="search-input" type="search" aria-label={t("searchLabel")} placeholder={t("searchPlaceholder")} value={filter}
@@ -161,7 +170,7 @@ function Overview({ user, onUserChange, onEditProfile, onThemes, onDeleteAccount
   const [showEmail, setShowEmail] = useState(false);
   const [notifications, setNotifications] = useNotificationPrefs();
   const [windowPrefs, setWindowPrefs] = useWindowPrefs();
-  const [animations, setAnimations] = useAnimations();
+  const motion = useMotionPrefs();
   const traySupported = useTraySupported();
   return <>
     <section className={styles.accountCard}>
@@ -183,8 +192,17 @@ function Overview({ user, onUserChange, onEditProfile, onThemes, onDeleteAccount
       <RadioCards name="appearance" value={appearance} options={appearanceOptions.map(option => ({ value: option.value, label: t(option.label) }))} onChange={setAppearance} />
       {custom && <p className="field-help">{t.rich("importedThemeInUse", { name: custom.name, link: <button className="link-button" onClick={onThemes}>{t("seeThemes")}</button> })}</p>}
       <LanguageField onUserChange={onUserChange} />
+    </section>
+
+    <section aria-labelledby="light-mode-title">
+      <h2 id="light-mode-title" className="settings-section-title">{t("lightMode")}</h2>
+      <RadioCards<MotionPreset | "custom"> name="motion-preset" value={motion.preset}
+        options={[{ value: "full", label: t("presetFull") }, { value: "light", label: t("presetLight") }]}
+        onChange={preset => { if (preset !== "custom") setMotionPreset(preset); }} />
+      <p className="field-help">{t(motion.preset === "full" ? "presetFullHelp" : motion.preset === "light" ? "presetLightHelp" : "presetCustom")}</p>
       <div className="switch-list">
-        <Switch id="animations" checked={animations} onChange={setAnimations} label={t("animations")} description={t("animationsHelp")} />
+        <Switch id="gifs-always" checked={motion.gifs} onChange={setGifsAlways} label={t("gifsAlways")} description={t("gifsAlwaysHelp")} />
+        <Switch id="reduce-animations" checked={!motion.animations} onChange={reduce => setAnimations(!reduce)} label={t("reduceAnimations")} description={t("reduceAnimationsHelp")} />
       </div>
     </section>
 

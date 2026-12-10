@@ -2,7 +2,7 @@
 export default {
   // App bar: screen sharing
   screenUnavailableLabel: "Compartilhar tela (indisponível)",
-  screenUnavailableHint: "O compartilhamento de tela está disponível somente no aplicativo para Windows e Linux.",
+  screenUnavailableHint: "Este navegador não compartilha a tela. Use o Chrome, o Edge ou o Firefox no computador, ou o aplicativo para Windows e Linux.",
   screenWithAudio: "{screen}, com áudio",
   stopScreenSharing: "Parar compartilhamento de tela",
   stopScreenSharingDetails: "Parar compartilhamento de tela ({details})",
@@ -41,6 +41,7 @@ export default {
   chosenOutputMissing: "A saída escolhida não está conectada.",
   outputUnsupported: "Este ambiente usa a saída padrão do sistema.",
   voiceDevices: "Dispositivos de voz",
+  cameraDevices: "Dispositivos de câmera",
   undeafen: "Ativar áudio recebido",
   deafen: "Desativar áudio recebido",
   // App bar: servers and shortcuts
@@ -79,6 +80,10 @@ export default {
   textChannelImported: "Canal de texto · importado do Discord",
   textChannel: "Canal de texto",
   hideDetails: "Esconder detalhes",
+  backToChannels: "Voltar para os canais",
+  backToConversations: "Voltar para as conversas",
+  searchMenu: "Buscar",
+  moreCallControls: "Mais controles da chamada",
   showDetails: "Mostrar detalhes",
   channelOptionsSoon: "Opções do canal (em breve)",
   channelOptionsSoonTitle: "Opções do canal em breve",

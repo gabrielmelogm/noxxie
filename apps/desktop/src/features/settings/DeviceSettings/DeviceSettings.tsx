@@ -14,7 +14,11 @@ import { usePipEnabled } from "@/lib/pip";
 import { audioProcessing, saveAudioProcessing, type AudioProcessing, type Voice, type VoiceState } from "@/lib/voice";
 import { formatNumber, useT } from "@/i18n";
 import { devices as messages } from "@/locales/devices";
+import { hasEffect, useCameraBackground } from "@/lib/cameraEffect/settings";
+import { VIDEO_SECTION_ID } from "@/lib/settingsSections";
 import { InputModeSettings } from "./InputModeSettings";
+import { CameraBackgroundSettings, useEffectName } from "./CameraBackgroundSettings";
+import { useEffectPull, useEffectStream } from "./useEffectPreview";
 import styles from "./DeviceSettings.module.css";
 
 const SEGMENTS = 30;
@@ -73,6 +77,11 @@ export function DeviceSettings({ inCall = false, callDevices, userName: name, vo
   const [mirrored, setMirrored] = useState(true);
   const [processing, setProcessing] = useState(audioProcessing);
   const [pipOn, setPipOn] = usePipEnabled();
+  const background = useCameraBackground();
+  const effectOn = hasEffect(background);
+  const effectName = useEffectName(background);
+  const effectStream = useEffectStream(camera.native ? null : camera.stream, effectOn);
+  const effectPull = useEffectPull(camera.native && camera.live, effectOn, camera.previewFailed);
   const inputActive = audio.status.inputActive;
   const outputActive = audio.status.outputActive;
   const screenActive = screen.status === "live" || screen.status === "picking";
@@ -90,7 +99,8 @@ export function DeviceSettings({ inCall = false, callDevices, userName: name, vo
   const toggle = (key: keyof AudioProcessing) => (checked: boolean) => {
     const next = { ...processing, [key]: checked };
     setProcessing(next);
-    saveAudioProcessing(next);
+    if (voice) void voice.setProcessing(next);
+    else saveAudioProcessing(next);
   };
 
   return <div className={styles.deviceSettings}>
@@ -132,18 +142,19 @@ export function DeviceSettings({ inCall = false, callDevices, userName: name, vo
 
     <InputModeSettings voice={voice} state={voiceState} testPeak={inputActive ? audio.status.peak : null} />
 
-    <section aria-labelledby="video-title">
-      <h2 id="video-title" className="settings-section-title">{t("video")}</h2>
-      <div className="video-settings">
-        <div className={`video-stage ${camera.live ? "is-live" : ""}`}>
-          {camera.native
-            ? <NativeCameraPreview active={camera.live} onError={camera.previewFailed} mirrored={mirrored} />
-            : <CameraPreview stream={camera.stream} onError={camera.previewFailed} mirrored={mirrored} />}
-          {!camera.live && <div className="camera-placeholder"><Avatar name={userName} size="xl" /><p>{camera.busy ? t("acceptCamera") : t("cameraHere")}</p>{camera.busy && <span role="status">{t("waitingCamera")}</span>}</div>}
-          <span className="tile-name">{userName}</span>
-          {camera.live && <span className={styles.videoResolution}>{camera.settings.width} × {camera.settings.height}{camera.settings.frameRate ? ` · ${Math.round(camera.settings.frameRate)} fps` : ""}</span>}
-        </div>
+    <section aria-labelledby={VIDEO_SECTION_ID}>
+      <h2 id={VIDEO_SECTION_ID} className="settings-section-title">{t("video")}</h2>
+      <div className={styles.videoLayout}>
         <div className="video-controls">
+          <div className={`video-stage ${camera.live ? "is-live" : ""}`}>
+            {camera.native
+              ? <NativeCameraPreview active={camera.live} onError={camera.previewFailed} mirrored={mirrored} pull={effectPull.pull} />
+              : <CameraPreview stream={effectStream.stream} onError={camera.previewFailed} mirrored={mirrored} />}
+            {!camera.live && <div className="camera-placeholder"><Avatar name={userName} size="xl" /><p>{camera.busy ? t("acceptCamera") : t("cameraHere")}</p>{camera.busy && <span role="status">{t("waitingCamera")}</span>}</div>}
+            <span className="tile-name">{userName}</span>
+            {camera.live && effectName && <span className={styles.effectBadge}>{effectName}</span>}
+            {camera.live && <span className={styles.videoResolution}>{camera.settings.width} × {camera.settings.height}{camera.settings.frameRate ? ` · ${Math.round(camera.settings.frameRate)} fps` : ""}</span>}
+          </div>
           <div className="field"><label htmlFor="camera">{t("camera")}</label><GlideSelect id="camera" value={camera.deviceId} disabled={camera.busy || camera.live} onChange={camera.setDeviceId}
             options={[
               ...(!camera.devices.length || !camera.devices.some((d) => d.deviceId === camera.deviceId) ? [{ value: "", label: t("defaultCamera") }] : []),
@@ -157,6 +168,7 @@ export function DeviceSettings({ inCall = false, callDevices, userName: name, vo
           {camera.error && <p className="inline-error" role="alert">{camera.error}</p>}
           <p className="field-help">{t("cameraOnlyOnTest")}</p>
         </div>
+        <CameraBackgroundSettings status={camera.live ? (camera.native ? effectPull.status : effectStream.status) : undefined} />
       </div>
     </section>
 
@@ -174,10 +186,13 @@ export function DeviceSettings({ inCall = false, callDevices, userName: name, vo
       <h2 id="processing-title" className="settings-section-title">{t("processing")}</h2>
       <div className="switch-list">
         <Switch id="noise" label={t("noiseSuppression")} description={t("noiseSuppressionHint")} checked={processing.noiseSuppression} onChange={toggle("noiseSuppression")} />
+        <Switch id="noise-advanced" label={t("advancedNoiseSuppression")} description={t("advancedNoiseSuppressionHint")}
+          checked={processing.noiseSuppression && processing.advancedNoiseSuppression} disabled={!processing.noiseSuppression}
+          onChange={toggle("advancedNoiseSuppression")} />
         <Switch id="echo" label={t("echoCancellation")} description={t("echoCancellationHint")} checked={processing.echoCancellation} onChange={toggle("echoCancellation")} />
         <Switch id="gain" label={t("autoGain")} description={t("autoGainHint")} checked={processing.autoGainControl} onChange={toggle("autoGainControl")} />
       </div>
-      <p className="field-help">{inCall ? t("processingNextTime") : t("processingOnJoin")}</p>
+      <p className="field-help">{t("processingLive")}</p>
     </section>
 
     <div className={styles.settingsFooter}>

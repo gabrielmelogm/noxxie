@@ -183,6 +183,54 @@ fn save_media<R: tauri::Runtime>(
     Ok(path.display().to_string())
 }
 
+/// Largest image "Copiar imagem" decodes (the chat checks the same before sending it).
+const MAX_COPY_PIXELS: u64 = 40_000_000;
+
+/// The width and height a PNG declares in its header, read before decoding it
+/// so a small file can't claim a huge image.
+fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 24 || &bytes[..8] != SIGNATURE || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some((width, height))
+}
+
+/// "Copiar imagem" in the chat: the body is a PNG, which goes to the system
+/// clipboard. The webviews differ in what `ClipboardItem` takes, so the app
+/// writes it itself.
+#[tauri::command]
+fn copy_image<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    const MAX_BYTES: usize = 64 * 1024 * 1024;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("file_invalid".into());
+    };
+    if bytes.is_empty() || bytes.len() > MAX_BYTES {
+        return Err("file_invalid".into());
+    }
+    match png_size(bytes) {
+        Some((width, height))
+            if width > 0
+                && height > 0
+                && u64::from(width) * u64::from(height) <= MAX_COPY_PIXELS => {}
+        _ => return Err("file_invalid".into()),
+    }
+    let image = tauri::image::Image::from_bytes(bytes).map_err(|error| {
+        eprintln!("Imagem inválida para copiar: {error}");
+        "file_invalid".to_string()
+    })?;
+    app.clipboard().write_image(&image).map_err(|error| {
+        eprintln!("Não foi possível copiar a imagem: {error}");
+        "copy_failed".to_string()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +254,16 @@ mod tests {
             Some("Gato dançando.gif")
         );
         assert_eq!(percent_decode("%zz"), None);
+    }
+
+    #[test]
+    fn png_size_reads_the_header() {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend_from_slice(&640u32.to_be_bytes());
+        png.extend_from_slice(&480u32.to_be_bytes());
+        assert_eq!(png_size(&png), Some((640, 480)));
+        assert_eq!(png_size(&png[..20]), None);
+        assert_eq!(png_size(b"GIF89a not a png at all...."), None);
     }
 }
 
@@ -238,6 +296,12 @@ fn updater_platform<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Option<Strin
     Some(format!("{os}-{}", std::env::consts::ARCH))
 }
 
+/// The app's configuration and assets, once in the binary for the app and
+/// for the helper of the overlay over games (xwayland_overlay.rs).
+pub fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 pub fn run() {
     tauri::Builder::default()
         // Opening the app again while it sits in the tray brings back the running one.
@@ -250,6 +314,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let engine = AudioEngine::new().map_err(std::io::Error::other)?;
             app.manage(engine);
@@ -258,6 +323,8 @@ pub fn run() {
             call::manage(app).map_err(std::io::Error::other)?;
             ptt::manage(app);
             game_overlay::manage(app);
+            #[cfg(target_os = "linux")]
+            crate::xwayland_overlay::manage(app);
             notify::manage(app);
             discord_rpc::manage(app);
             tray::manage(app);
@@ -334,6 +401,7 @@ pub fn run() {
             call::native::call_screen_audio_stop,
             call::native::call_screen_volume,
             call::native::call_input_settings,
+            call::native::call_processing,
             call::native::call_push_to_talk,
             call::native::call_output_volume,
             call::native::call_voice_volume,
@@ -342,6 +410,7 @@ pub fn run() {
             ptt::ptt_unbind,
             call::native::call_camera_start,
             call::native::call_camera_stop,
+            call::native::call_camera_push,
             call::native::call_video_frame,
             notify::show_notification,
             sounds::sound_native,
@@ -351,6 +420,7 @@ pub fn run() {
             save_theme_template,
             save_data_export,
             save_media,
+            copy_image,
             updater_platform,
             overlay::native::overlay_show,
             overlay::native::overlay_hide,
@@ -360,6 +430,9 @@ pub fn run() {
             game_overlay::native::game_overlay_hide,
             game_overlay::native::game_overlay_interactive,
             game_overlay::native::game_list_apps,
+            game_overlay::native::game_overlay_supported,
+            game_overlay::native::game_overlay_setup,
+            game_overlay::native::game_overlay_gnome_mode,
             game_overlay::game_watch_start,
             game_overlay::game_watch_stop,
             game_overlay::game_overlay_bind,
@@ -370,7 +443,8 @@ pub fn run() {
             tray::set_close_to_tray,
             tray::set_tray_status,
             tray::set_tray_labels,
+            tray::set_tray_asleep,
         ])
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("Não foi possível iniciar o noxxie");
 }

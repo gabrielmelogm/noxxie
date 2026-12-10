@@ -24,6 +24,141 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.1.0-beta.7",
+    date: "2026-12-10",
+    added: [
+      {
+        "pt-BR": "Agora você pode reagir durante a chamada com emojis animados, que aparecem para todos na sala.",
+        en: "You can now react during a call with animated emojis that everyone in the room can see.",
+        es: "Ahora puedes reaccionar durante la llamada con emojis animados que todos en la sala pueden ver.",
+      },
+      {
+        "pt-BR": "Agora você pode desfocar o fundo da câmera ou trocá-lo por uma imagem, em Configurações → Voz e vídeo.",
+        en: "You can now blur your camera background or replace it with an image, in Settings → Voice & video.",
+        es: "Ahora puedes desenfocar el fondo de la cámara o cambiarlo por una imagen, en Configuración → Voz y video.",
+      },
+      {
+        "pt-BR": "Nova opção de supressão de ruído avançada, que também tira o som do teclado, de cliques e de outros barulhos que vão e vêm.",
+        en: "New advanced noise suppression option, which also removes keyboard sounds, clicks and other noises that come and go.",
+        es: "Nueva opción de supresión de ruido avanzada, que también quita el sonido del teclado, los clics y otros ruidos que van y vienen.",
+      },
+      {
+        "pt-BR": "No Linux, o overlay agora aparece sobre os jogos também no GNOME (sem instalar nada) e em sessões X11.",
+        en: "On Linux, the overlay now appears over your games on GNOME too (no install needed) and in X11 sessions.",
+        es: "En Linux, el overlay ahora aparece sobre los juegos también en GNOME (sin instalar nada) y en sesiones X11.",
+      },
+      {
+        "pt-BR": "Agora você pode copiar uma imagem do chat clicando nela com o botão direito.",
+        en: "You can now copy an image from the chat by right-clicking it.",
+        es: "Ahora puedes copiar una imagen del chat haciendo clic derecho sobre ella.",
+      },
+    ],
+    improved: [
+      {
+        "pt-BR": "Os servidores ficam numa fileira acima da barra, e os controles da chamada e o botão da câmera ficam sempre à mão, mesmo fora da sala da chamada.",
+        en: "Servers now sit in a row above the bar, and the call controls and camera button are always at hand, even outside the call room.",
+        es: "Los servidores ahora están en una fila sobre la barra, y los controles de la llamada y el botón de la cámara están siempre a mano, incluso fuera de la sala de la llamada.",
+      },
+      {
+        "pt-BR": "Quando o noxxie é atualizado, sua chamada continua e o app se reconecta sozinho em instantes.",
+        en: "When noxxie gets updated, your call keeps going and the app reconnects on its own in moments.",
+        es: "Cuando noxxie se actualiza, tu llamada continúa y la app se reconecta sola en un instante.",
+      },
+      {
+        "pt-BR": "A extensão opcional do overlay no GNOME ficou mais segura: só o noxxie consegue ver suas janelas por ela. Se você usa a extensão, o app vai pedir para atualizá-la.",
+        en: "The optional overlay extension for GNOME is now more secure: only noxxie can see your windows through it. If you use the extension, the app will ask you to update it.",
+        es: "La extensión opcional del overlay en GNOME ahora es más segura: solo noxxie puede ver tus ventanas a través de ella. Si usas la extensión, la app te pedirá actualizarla.",
+      },
+    ],
+    fixed: [
+      {
+        "pt-BR": "No Linux, o overlay no GNOME não mostra mais imagens cortadas pela metade.",
+        en: "On Linux, the overlay on GNOME no longer shows images cut in half.",
+        es: "En Linux, el overlay en GNOME ya no muestra imágenes cortadas por la mitad.",
+      },
+    ],
+  },
+  {
+    version: "0.1.0-beta.6",
+    date: "2026-12-04",
+    added: [
+      {
+        "pt-BR": "Agora, ao clicar em uma notificação, o app abre a conversa direto na mensagem.",
+        en: "Clicking a notification now opens the conversation right at the message.",
+        es: "Ahora, al hacer clic en una notificación, la app abre la conversación directamente en el mensaje.",
+      },
+      {
+        "pt-BR": "Agora você pode compartilhar a tela também pela versão no navegador.",
+        en: "You can now share your screen from the browser version too.",
+        es: "Ahora también puedes compartir tu pantalla desde la versión del navegador.",
+      },
+      {
+        "pt-BR": "A versão no navegador agora se adapta ao celular, para você conversar de qualquer lugar.",
+        en: "The browser version now adapts to your phone, so you can chat from anywhere.",
+        es: "La versión del navegador ahora se adapta al celular, para que puedas conversar desde cualquier lugar.",
+      },
+      {
+        "pt-BR": "Agora você pode destacar uma pessoa na chamada com um clique e ouvir só o áudio da tela compartilhada que está em destaque.",
+        en: "You can now spotlight a person in a call with one click and hear only the audio of the shared screen in the spotlight.",
+        es: "Ahora puedes destacar a una persona en la llamada con un clic y escuchar solo el audio de la pantalla compartida que está destacada.",
+      },
+      {
+        "pt-BR": "No Linux, com KDE Plasma no Wayland, o overlay agora mostra sobre o jogo quem está na sala de voz e quem está falando.",
+        en: "On Linux, with KDE Plasma on Wayland, the overlay now shows over your game who is in the voice room and who is speaking.",
+        es: "En Linux, con KDE Plasma en Wayland, el overlay ahora muestra sobre el juego quién está en la sala de voz y quién habla.",
+      },
+      {
+        "pt-BR": "Ao passar o mouse no sinal de cada pessoa na chamada, você vê se a conexão é direta e se usa IPv4 ou IPv6.",
+        en: "Hovering over each person's signal in a call now shows whether the connection is direct and whether it uses IPv4 or IPv6.",
+        es: "Al pasar el mouse sobre la señal de cada persona en la llamada, ves si la conexión es directa y si usa IPv4 o IPv6.",
+      },
+    ],
+    improved: [
+      {
+        "pt-BR": "A supressão de ruído, o cancelamento de eco e o ganho automático do microfone agora funcionam de verdade no Linux, e mudar essas opções vale na hora, mesmo durante a chamada.",
+        en: "Noise suppression, echo cancellation and automatic microphone gain now really work on Linux, and changing these options takes effect right away, even during a call.",
+        es: "La supresión de ruido, la cancelación de eco y la ganancia automática del micrófono ahora funcionan de verdad en Linux, y cambiar estas opciones tiene efecto al instante, incluso durante la llamada.",
+      },
+      {
+        "pt-BR": "No Linux, as chamadas conectam melhor em redes com IPv6 e compartilhar a tela ficou mais confiável.",
+        en: "On Linux, calls connect better on IPv6 networks and screen sharing is more reliable.",
+        es: "En Linux, las llamadas se conectan mejor en redes con IPv6 y compartir la pantalla es más confiable.",
+      },
+      {
+        "pt-BR": "O app ganhou uma tela de abertura animada e usa menos memória quando fica minimizado na bandeja.",
+        en: "The app now has an animated startup screen and uses less memory when minimized to the tray.",
+        es: "La app ahora tiene una pantalla de inicio animada y usa menos memoria cuando está minimizada en la bandeja.",
+      },
+    ],
+    fixed: [
+      {
+        "pt-BR": "No Linux, você pode compartilhar a tela sem precisar abrir \"Ver minha tela\", e as notificações mostram o ícone e a foto de quem enviou.",
+        en: "On Linux, you can share your screen without having to open \"Show my screen\", and notifications show the icon and the sender's picture.",
+        es: "En Linux, puedes compartir la pantalla sin tener que abrir \"Ver mi pantalla\", y las notificaciones muestran el ícono y la foto de quien envió.",
+      },
+      {
+        "pt-BR": "O overlay nos jogos ficou com o fundo transparente, e os nomes e a marca AO VIVO não quebram mais de linha.",
+        en: "The in-game overlay now has a transparent background, and names and the LIVE badge no longer wrap to a new line.",
+        es: "El overlay en los juegos ahora tiene el fondo transparente, y los nombres y la marca EN VIVO ya no saltan de línea.",
+      },
+      {
+        "pt-BR": "Os desenhos e cursores aparecem na tela de quem compartilha mesmo com o app minimizado.",
+        en: "Drawings and cursors now show on the sharer's screen even with the app minimized.",
+        es: "Los dibujos y cursores aparecen en la pantalla de quien comparte incluso con la app minimizada.",
+      },
+      {
+        "pt-BR": "O destaque da chamada não rola mais para os lados, as mensagens diretas aparecem na ordem certa e o status da chamada fica correto.",
+        en: "The call spotlight no longer scrolls sideways, direct messages appear in the right order and the call status is shown correctly.",
+        es: "El destacado de la llamada ya no se desplaza hacia los lados, los mensajes directos aparecen en el orden correcto y el estado de la llamada se muestra bien.",
+      },
+      {
+        "pt-BR": "Fotos de perfil em retrato não ficam mais esticadas.",
+        en: "Portrait profile pictures are no longer stretched.",
+        es: "Las fotos de perfil en vertical ya no se ven estiradas.",
+      },
+    ],
+  },
+  {
     version: "0.1.0-beta.5",
     date: "2026-12-01",
     added: [

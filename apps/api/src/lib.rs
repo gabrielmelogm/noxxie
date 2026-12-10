@@ -106,7 +106,28 @@ impl AppState {
         self
     }
 
+    /// Closes every realtime connection with 1012 (Service Restart), without
+    /// telling anyone that people left the calls or went offline, and waits
+    /// up to `limit` for them to end. The apps reconnect to the next process
+    /// (the deploy already points Caddy at it) and resume their calls there.
+    pub async fn shutdown_realtime(&self, limit: std::time::Duration) {
+        self.realtime.shutdown();
+        let start = std::time::Instant::now();
+        while self.realtime.connections() > 0 && start.elapsed() < limit {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
     /// Limits how often each client may call the costly routes.
+    /// Loads the secrets kept in the database (see `ServerSecrets` in
+    /// [`migration`]), so that what they sign holds across restarts and
+    /// instances. Without it each process uses keys of its own.
+    pub async fn with_stored_secrets(mut self) -> Result<Self, DbErr> {
+        let key = realtime::stored_resume_key(&self.db).await?;
+        self.realtime = Arc::new(realtime::Hub::with_resume_key(key));
+        Ok(self)
+    }
+
     pub fn with_rate_limits(mut self) -> Self {
         self.limits = Some(Arc::new(rate_limit::Limiter::new()));
         self
@@ -358,6 +379,8 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
                 get(discord::routes::callback).post(discord::routes::confirm),
             )
             .route("/releases/notify", post(releases::notify))
+            // The bytes of an image instead of the redirect to the bucket, which has no CORS.
+            .route("/files/{id}/{name}/raw", get(files::serve_raw))
             .route(
                 "/realtime",
                 get(move |state, headers, ws| {

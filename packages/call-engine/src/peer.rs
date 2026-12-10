@@ -12,7 +12,9 @@
 //! so starting and stopping never needs a renegotiation from this side.
 //! Peers learn what is on from the API's participant list, not from tracks.
 //! A peer that stops receiving our screen says so (`screenPaused`), and its
-//! screen tracks are left unwritten until it resumes.
+//! screen tracks are left unwritten until it resumes. One that only stops
+//! playing our screen's audio (another screen is in focus there) says
+//! `screenAudioPaused`, and the audio alone is left unwritten.
 //!
 //! Browser clients cannot name their streams, so their `voice.signal`
 //! descriptions carry `streams: { [streamId]: "screen" | "camera" }`; ours
@@ -20,7 +22,7 @@
 
 use crate::{
     audio::Decoder,
-    engine::{CallEvent, Shared, VideoSource},
+    engine::{CallEvent, CallRoute, IpFamily, Shared, VideoSource},
     frames,
     hub::{PeerSinks, Sink},
     keyframes::{asks_keyframe, KeyframeRequests, UNKNOWN_RTT},
@@ -29,7 +31,7 @@ use crate::{
 use rtc::{
     interceptor::Slot,
     media_stream::MediaStreamTrack,
-    peer_connection::transport::RTCDtlsRole,
+    peer_connection::transport::{RTCDtlsRole, RTCIceCandidate, RTCIceCandidateType},
     rtp_transceiver::rtp_sender::{
         RTCPFeedback, RTCRtpCodec, RTCRtpCodecParameters, RTCRtpCodingParameters,
         RTCRtpEncodingParameters, RtpCodecKind,
@@ -63,7 +65,7 @@ use webrtc::{
         RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSdpType, RTCSessionDescription,
         Registry, SettingEngineBuilder,
     },
-    rtp_transceiver::RtpSender,
+    rtp_transceiver::{RTCRtpTransceiverDirection, RtpSender},
 };
 
 const MIME_OPUS: &str = "audio/opus";
@@ -285,7 +287,7 @@ async fn connect(
         .with_media_engine(media)
         .with_interceptor_registry(registry)
         .with_handler(Arc::new(Handler { commands }))
-        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
+        .with_udp_addrs(udp_addrs(has_ipv6_route()))
         .build()
         .await?;
     let pc: Arc<dyn PeerConnection> = Arc::new(pc);
@@ -301,6 +303,64 @@ async fn connect(
         screen_audio,
         rtt,
     })
+}
+
+/// Local UDP addresses for ICE. webrtc-rs expands each wildcard into one
+/// socket per usable interface of that family (skipping loopback and
+/// link-local), and again on every ICE restart.
+///
+/// IPv6 matters on home fiber: IPv4 there is often behind carrier-grade NAT,
+/// where two homes cannot reach each other without TURN, while each device
+/// has a public IPv6 address that only needs the routers' outbound state.
+/// It is left out without an IPv6 route, since webrtc-rs would then bind
+/// `[::]` itself and announce `::`, which no peer can reach.
+fn udp_addrs(ipv6: bool) -> Vec<String> {
+    let mut addrs = vec!["0.0.0.0:0".to_owned()];
+    if ipv6 {
+        addrs.push("[::]:0".to_owned());
+    }
+    addrs
+}
+
+/// Whether the machine can route to the IPv6 internet. Connecting a UDP
+/// socket only consults the routing table: nothing is sent.
+fn has_ipv6_route() -> bool {
+    let Ok(socket) = std::net::UdpSocket::bind("[::]:0") else {
+        return false;
+    };
+    // Any global address works; this one is Google's public DNS.
+    socket.connect("[2001:4860:4860::8888]:53").is_ok()
+        && socket
+            .local_addr()
+            .is_ok_and(|addr| !addr.ip().is_unspecified() && !addr.ip().is_loopback())
+}
+
+/// The route of the selected ICE pair; `None` until ICE selects one.
+async fn selected_route(sender: &Arc<dyn RtpSender>) -> Option<CallRoute> {
+    let transport = sender.transport().await.ok()??;
+    let pair = transport
+        .ice_transport()
+        .get_selected_candidate_pair()
+        .await
+        .ok()??;
+    Some(route_of(pair.local(), pair.remote()))
+}
+
+fn route_of(local: &RTCIceCandidate, remote: &RTCIceCandidate) -> CallRoute {
+    let family = |candidate: &RTCIceCandidate| {
+        candidate
+            .address
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .map(|ip| match ip {
+                std::net::IpAddr::V4(_) => IpFamily::Ipv4,
+                std::net::IpAddr::V6(_) => IpFamily::Ipv6,
+            })
+    };
+    CallRoute {
+        family: family(local).or_else(|| family(remote)),
+        relay: local.typ == RTCIceCandidateType::Relay || remote.typ == RTCIceCandidateType::Relay,
+    }
 }
 
 fn state_name(state: RTCPeerConnectionState) -> &'static str {
@@ -357,13 +417,29 @@ struct Peer {
     /// The peer stopped receiving our screen (to save its connection):
     /// neither the picture nor its audio is written for it.
     screen_paused: bool,
+    /// The peer does not play our screen's audio: it is not written for it.
+    screen_audio_paused: bool,
     receivers: Vec<JoinHandle<()>>,
+    /// What plays each of the peer's tracks.
+    tracks: Vec<(Arc<dyn TrackRemote>, JoinHandle<()>)>,
 }
 
 /// `screenPaused` in a peer's signal: it stops (`true`) or resumes
 /// (`false`) receiving our screen.
 fn screen_paused(data: &Value) -> Option<bool> {
     data.get("screenPaused").and_then(Value::as_bool)
+}
+
+/// `screenAudioPaused` in a peer's signal: it stops (`true`) or resumes
+/// (`false`) playing our screen's audio, so we stop or resume sending it.
+fn screen_audio_paused(data: &Value) -> Option<bool> {
+    data.get("screenAudioPaused").and_then(Value::as_bool)
+}
+
+/// Whether two handles are the same remote track (the connection hands out
+/// one `Arc` per track, to `on_track` and to its receiver alike).
+fn same_track(a: &Arc<dyn TrackRemote>, b: &Arc<dyn TrackRemote>) -> bool {
+    std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
 }
 
 /// The `streams` a browser client sends with its descriptions.
@@ -428,14 +504,24 @@ impl Peer {
             }
             return Ok(());
         }
+        if let Some(paused) = screen_audio_paused(&data) {
+            if paused != self.screen_audio_paused {
+                self.screen_audio_paused = paused;
+                self.refresh_sinks().await;
+            }
+            return Ok(());
+        }
         if let Some(description) = data.get("description") {
             // Before the description, whose tracks open afterwards.
-            self.streams.extend(named_streams(&data));
+            let named = named_streams(&data);
+            self.streams.extend(named.clone());
             let description: RTCSessionDescription =
                 serde_json::from_value(description.clone()).map_err(|error| error.to_string())?;
             self.description(description)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            self.prune_tracks(&named).await;
+            Ok(())
         } else if let Some(candidate) = data.get("candidate") {
             let Ok(candidate) = serde_json::from_value::<RTCIceCandidateInit>(candidate.clone())
             else {
@@ -519,7 +605,7 @@ impl Peer {
                 false => self.conn.screen.sink().await,
             },
             camera: self.conn.camera.sink().await,
-            screen_audio: match self.screen_paused {
+            screen_audio: match self.screen_paused || self.screen_audio_paused {
                 true => None,
                 false => self.conn.screen_audio.sink().await,
             },
@@ -565,32 +651,79 @@ impl Peer {
     async fn track(&mut self, track: Arc<dyn TrackRemote>) {
         let shared = self.shared.clone();
         let id = self.id.clone();
+        let played = track.clone();
         let task = match track.kind().await {
             RtpCodecKind::Audio => {
                 let stream = track.stream_id().await;
                 if is_screen_audio(&stream, self.streams.get(&stream).copied()) {
-                    tokio::spawn(receive_screen_audio(id, track, shared))
+                    tokio::spawn(receive_screen_audio(id, played, shared))
                 } else {
-                    tokio::spawn(receive_audio(id, track, shared))
+                    tokio::spawn(receive_audio(id, played, shared))
                 }
             }
             RtpCodecKind::Video => {
                 let stream = track.stream_id().await;
                 let source = VideoSource::of_stream(&stream, self.streams.get(&stream).copied());
-                tokio::spawn(video::receive(id, source, track, shared))
+                tokio::spawn(video::receive(id, source, played, shared))
             }
             _ => return,
         };
-        self.receivers.retain(|task| !task.is_finished());
-        self.receivers.push(task);
+        self.tracks.retain(|(_, task)| !task.is_finished());
+        self.tracks.push((track, task));
+    }
+
+    /// Stops playing the tracks the peer no longer sends. A browser that
+    /// stops and starts its screen or camera removes the track and adds a
+    /// new one, on a new transceiver; the old one goes inactive, and its
+    /// track may never end by itself. Also forgets the names of streams
+    /// that left with them.
+    async fn prune_tracks(&mut self, named: &HashMap<String, VideoSource>) {
+        let mut receiving: Vec<Arc<dyn TrackRemote>> = Vec::new();
+        for transceiver in self.conn.pc.get_transceivers().await {
+            let Ok(Some(receiver)) = transceiver.receiver().await else {
+                continue;
+            };
+            let direction = transceiver
+                .current_direction()
+                .await
+                .unwrap_or(RTCRtpTransceiverDirection::Unspecified);
+            if !matches!(
+                direction,
+                RTCRtpTransceiverDirection::Inactive | RTCRtpTransceiverDirection::Sendonly
+            ) {
+                receiving.push(receiver.track().clone());
+            }
+        }
+        let mut kept = Vec::with_capacity(self.tracks.len());
+        for (track, task) in std::mem::take(&mut self.tracks) {
+            if task.is_finished() {
+                continue;
+            }
+            if !receiving.iter().any(|live| same_track(live, &track)) {
+                // Its video ends for the UI as the task drops.
+                task.abort();
+                continue;
+            }
+            kept.push((track, task));
+        }
+        self.tracks = kept;
+        let mut streams = Vec::with_capacity(self.tracks.len());
+        for (track, _) in &self.tracks {
+            streams.push(track.stream_id().await);
+        }
+        self.streams
+            .retain(|id, _| named.contains_key(id) || streams.contains(id));
     }
 
     async fn close(self) {
         for task in &self.receivers {
             task.abort();
         }
+        for (_, task) in &self.tracks {
+            task.abort();
+        }
         self.shared.hub.remove(&self.id);
-        self.shared.mixer.remove(&self.id);
+        self.shared.mixer.forget(&self.id);
         self.shared.screen_mixer.forget(&self.id);
         self.shared.levels.remove(&self.id);
         for source in [VideoSource::Screen, VideoSource::Camera] {
@@ -636,21 +769,33 @@ async fn receive_audio(peer: String, track: Arc<dyn TrackRemote>, shared: Arc<Sh
 }
 
 /// The audio of a peer's shared screen: played at its own local volume, and
-/// never counted as the peer speaking.
+/// never counted as the peer speaking. While it would not be heard (another
+/// screen in focus, silenced, or deafened) it is not even decoded: newer peers
+/// stop sending it then, older ones keep sending it for nothing.
 async fn receive_screen_audio(peer: String, track: Arc<dyn TrackRemote>, shared: Arc<Shared>) {
     let Ok(mut decoder) = Decoder::new() else {
         return;
     };
+    let mut skipped = false;
     while let Some(event) = track.poll().await {
         match event {
             TrackRemoteEvent::OnRtpPacket(packet) => {
                 if packet.payload.is_empty() {
                     continue;
                 }
+                if shared.deafened.load(Ordering::Relaxed) || shared.screen_mixer.silent(&peer) {
+                    skipped = true;
+                    continue;
+                }
+                if std::mem::take(&mut skipped) {
+                    // Back after a gap: a fresh decoder, not one expecting the packets skipped.
+                    let Ok(fresh) = Decoder::new() else {
+                        break;
+                    };
+                    decoder = fresh;
+                }
                 if let Some(pcm) = decoder.decode(&packet.payload) {
-                    if !shared.deafened.load(Ordering::Relaxed) {
-                        shared.screen_mixer.push(&peer, pcm);
-                    }
+                    shared.screen_mixer.push(&peer, pcm);
                 }
             }
             TrackRemoteEvent::OnEnded => break,
@@ -691,7 +836,9 @@ async fn run(
         candidates: Vec::new(),
         streams: HashMap::new(),
         screen_paused: false,
+        screen_audio_paused: false,
         receivers: Vec::new(),
+        tracks: Vec::new(),
     };
     // The negotiation-needed event of the tracks just added waits in the
     // core until its driver wakes up, which (before ICE starts) is never:
@@ -713,12 +860,14 @@ async fn run(
             }
         }));
     }
-    // The UI shows the round trip on the peer's tile.
+    // The UI shows the round trip and the route on the peer's tile.
     {
         let (rtt, shared, id) = (peer.conn.rtt.clone(), peer.shared.clone(), peer.id.clone());
+        let sender = peer.conn.audio.sender.clone();
         peer.receivers.push(tokio::spawn(async move {
             let mut interval = tokio::time::interval(LATENCY_EVERY);
             let mut previous = UNKNOWN_RTT;
+            let mut previous_route = None;
             loop {
                 interval.tick().await;
                 let now = rtt.load(Ordering::Relaxed);
@@ -727,6 +876,14 @@ async fn run(
                     shared.emit(CallEvent::Latency {
                         peer_id: id.clone(),
                         ms: (now != UNKNOWN_RTT).then_some(now),
+                    });
+                }
+                let route = selected_route(&sender).await;
+                if route != previous_route {
+                    previous_route = route;
+                    shared.emit(CallEvent::Route {
+                        peer_id: id.clone(),
+                        route,
                     });
                 }
             }
@@ -775,6 +932,11 @@ mod tests {
         );
         assert_eq!(screen_paused(&json!({ "screenPaused": "yes" })), None);
         assert_eq!(screen_paused(&json!({ "candidate": {} })), None);
+        assert_eq!(
+            screen_audio_paused(&json!({ "screenAudioPaused": true })),
+            Some(true)
+        );
+        assert_eq!(screen_audio_paused(&json!({ "screenPaused": true })), None);
     }
 
     #[test]
@@ -843,6 +1005,38 @@ mod tests {
     }
 
     #[test]
+    fn describes_the_route_of_a_candidate_pair() {
+        let candidate = |address: &str, typ| RTCIceCandidate {
+            address: address.to_owned(),
+            typ,
+            ..Default::default()
+        };
+        let host6 = candidate("2804:14c::1", RTCIceCandidateType::Host);
+        let srflx4 = candidate("203.0.113.7", RTCIceCandidateType::Srflx);
+        let relay4 = candidate("198.51.100.2", RTCIceCandidateType::Relay);
+        let mdns = candidate("f1c2.local", RTCIceCandidateType::Host);
+        let route = |family, relay| CallRoute { family, relay };
+        assert_eq!(route_of(&host6, &host6), route(Some(IpFamily::Ipv6), false));
+        assert_eq!(
+            route_of(&srflx4, &relay4),
+            route(Some(IpFamily::Ipv4), true)
+        );
+        assert_eq!(
+            route_of(&relay4, &srflx4),
+            route(Some(IpFamily::Ipv4), true)
+        );
+        // A peer behind an mDNS name: the family comes from our side.
+        assert_eq!(route_of(&mdns, &srflx4), route(Some(IpFamily::Ipv4), false));
+        assert_eq!(route_of(&mdns, &mdns), route(None, false));
+    }
+
+    #[test]
+    fn binds_ipv6_only_with_a_route() {
+        assert_eq!(udp_addrs(false), vec!["0.0.0.0:0"]);
+        assert_eq!(udp_addrs(true), vec!["0.0.0.0:0", "[::]:0"]);
+    }
+
+    #[test]
     fn reads_the_ice_username_fragment() {
         assert_eq!(
             ufrag("v=0\r\na=ice-ufrag:Xy12\r\na=ice-pwd:p\r\n"),
@@ -857,6 +1051,21 @@ mod tests {
 
     /// Two native peers in one process, signaling through each other's
     /// events exactly as the UI relays them over the socket.
+    /// Keeps a's round trip to b from any event that goes by.
+    fn note_round_trip(round_trip: &mut Option<u32>, from: &str, event: &CallEvent) {
+        if let (
+            "a",
+            CallEvent::Latency {
+                peer_id,
+                ms: Some(ms),
+            },
+        ) = (from, event)
+        {
+            assert_eq!(peer_id, "b");
+            *round_trip = Some(*ms);
+        }
+    }
+
     #[test]
     fn two_native_peers_connect_and_exchange_voice_screen_and_camera() {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -878,7 +1087,7 @@ mod tests {
             let peer_b = spawn("a".into(), "b".into(), vec![], b.clone(), false);
 
             let (frames_a, from_a) = unbounded_channel::<EncodedFrame>();
-            tokio::spawn(a.hub.clone().run(from_a));
+            tokio::spawn(a.hub.clone().run(from_a, |_| {}));
             let mut encoder =
                 opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
             let tone: Vec<f32> = (0..960)
@@ -888,22 +1097,28 @@ mod tests {
 
             let mut connected = (false, false);
             let mut descriptions = 0;
+            // The engine reports the round trip only when it changes, and on
+            // loopback it settles at once: it may arrive during any step.
+            let mut round_trip = None;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
             let mut ticker = tokio::time::interval(Duration::from_millis(20));
             loop {
                 tokio::select! {
-                    Some((from, event)) = events.recv() => match (from, event) {
-                        (_, CallEvent::Signal { ref data, .. }) if data.get("description").is_some() => {
-                            descriptions += 1;
-                            let data = data.clone();
-                            if from == "a" { peer_b.send(PeerCommand::Remote(data)) } else { peer_a.send(PeerCommand::Remote(data)) }
+                    Some((from, event)) = events.recv() => {
+                        note_round_trip(&mut round_trip, from, &event);
+                        match (from, event) {
+                            (_, CallEvent::Signal { ref data, .. }) if data.get("description").is_some() => {
+                                descriptions += 1;
+                                let data = data.clone();
+                                if from == "a" { peer_b.send(PeerCommand::Remote(data)) } else { peer_a.send(PeerCommand::Remote(data)) }
+                            }
+                            ("a", CallEvent::Signal { data, .. }) => peer_b.send(PeerCommand::Remote(data)),
+                            ("b", CallEvent::Signal { data, .. }) => peer_a.send(PeerCommand::Remote(data)),
+                            ("a", CallEvent::PeerState { state, .. }) => connected.0 |= state == "connected",
+                            ("b", CallEvent::PeerState { state, .. }) => connected.1 |= state == "connected",
+                            (_, CallEvent::Error { message }) => panic!("call error: {message}"),
+                            _ => {}
                         }
-                        ("a", CallEvent::Signal { data, .. }) => peer_b.send(PeerCommand::Remote(data)),
-                        ("b", CallEvent::Signal { data, .. }) => peer_a.send(PeerCommand::Remote(data)),
-                        ("a", CallEvent::PeerState { state, .. }) => connected.0 |= state == "connected",
-                        ("b", CallEvent::PeerState { state, .. }) => connected.1 |= state == "connected",
-                        (_, CallEvent::Error { message }) => panic!("call error: {message}"),
-                        _ => {}
                     },
                     _ = ticker.tick() => {
                         let size = encoder.encode_float(&tone, &mut packet).unwrap();
@@ -945,6 +1160,7 @@ mod tests {
                 loop {
                     tokio::select! {
                         Some((from, event)) = events.recv() => {
+                            note_round_trip(&mut round_trip, from, &event);
                             if let ("b", CallEvent::Video { peer_id, source: got, active: true }) = (from, event) {
                                 assert_eq!(peer_id, "a");
                                 assert_eq!(got, source, "video arrived as the wrong source");
@@ -998,6 +1214,7 @@ mod tests {
             loop {
                 tokio::select! {
                     Some((from, event)) = events.recv() => {
+                        note_round_trip(&mut round_trip, from, &event);
                         if let ("b", CallEvent::Video { active: false, .. }) = (from, event) {
                             panic!("b turned a's paused screen off");
                         }
@@ -1027,27 +1244,37 @@ mod tests {
             let mut stereo =
                 opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Audio).unwrap();
             let music: Vec<f32> = tone.iter().flat_map(|&value| [value, value]).collect();
+            let mut send_music = || {
+                let size = stereo.encode_float(&music, &mut packet).unwrap();
+                let _ = frames_a.send(EncodedFrame {
+                    kind: Kind::ScreenAudio,
+                    data: Bytes::copy_from_slice(&packet[..size]),
+                    duration: Duration::from_millis(20),
+                });
+            };
+            // Muted (or out of focus) on b, it is not even decoded: nothing
+            // is buffered for when the volume comes back.
             b.screen_mixer.set_gain("a", 0.0, 1.0);
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
             let mut ticker = tokio::time::interval(Duration::from_millis(20));
+            for _ in 0..50 {
+                ticker.tick().await;
+                send_music();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            b.screen_mixer.set_gain("a", 1.0, 1.0);
+            let mut out = [0.0_f32; 480];
+            b.screen_mixer.mix(&mut out);
+            assert!(
+                out.iter().all(|&sample| sample == 0.0),
+                "b decoded a's screen audio while it was muted"
+            );
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
             loop {
                 tokio::select! {
                     _ = ticker.tick() => {
-                        let size = stereo.encode_float(&music, &mut packet).unwrap();
-                        let _ = frames_a.send(EncodedFrame {
-                            kind: Kind::ScreenAudio,
-                            data: Bytes::copy_from_slice(&packet[..size]),
-                            duration: Duration::from_millis(20),
-                        });
-                        let mut muted = [0.0_f32; 480];
-                        b.screen_mixer.mix(&mut muted);
-                        if muted.iter().any(|&sample| sample != 0.0) {
-                            panic!("a's screen played although b muted it");
-                        }
-                        b.screen_mixer.set_gain("a", 1.0, 1.0);
+                        send_music();
                         let mut out = [0.0_f32; 480];
                         b.screen_mixer.mix(&mut out);
-                        b.screen_mixer.set_gain("a", 0.0, 1.0);
                         if out.iter().any(|&sample| sample.abs() > 0.01) {
                             break;
                         }
@@ -1060,15 +1287,9 @@ mod tests {
             // the round trip, which is tiny on loopback.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
             let mut ticker = tokio::time::interval(Duration::from_millis(20));
-            loop {
+            while round_trip.is_none() {
                 tokio::select! {
-                    Some((from, event)) = events.recv() => {
-                        if let ("a", CallEvent::Latency { peer_id, ms: Some(ms) }) = (from, event) {
-                            assert_eq!(peer_id, "b");
-                            assert!(ms < 200, "{ms} ms on loopback");
-                            break;
-                        }
-                    },
+                    Some((from, event)) = events.recv() => note_round_trip(&mut round_trip, from, &event),
                     _ = ticker.tick() => {
                         let size = encoder.encode_float(&tone, &mut packet).unwrap();
                         let _ = frames_a.send(EncodedFrame {
@@ -1080,6 +1301,8 @@ mod tests {
                     _ = tokio::time::sleep_until(deadline) => panic!("a never measured the round trip to b"),
                 }
             }
+            let ms = round_trip.unwrap();
+            assert!(ms < 200, "{ms} ms on loopback");
 
             peer_a.send(PeerCommand::Close);
             peer_b.send(PeerCommand::Close);
