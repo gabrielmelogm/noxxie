@@ -64,6 +64,11 @@ export const CHANGELOG: ChangelogEntry[] = [
         en: "When noxxie gets updated, your call keeps going and the app reconnects on its own in moments.",
         es: "Cuando noxxie se actualiza, tu llamada continúa y la app se reconecta sola en un instante.",
       },
+      {
+        "pt-BR": "A extensão opcional do overlay no GNOME ficou mais segura: só o noxxie consegue ver suas janelas por ela. Se você usa a extensão, o app vai pedir para atualizá-la.",
+        en: "The optional overlay extension for GNOME is now more secure: only noxxie can see your windows through it. If you use the extension, the app will ask you to update it.",
+        es: "La extensión opcional del overlay en GNOME ahora es más segura: solo noxxie puede ver tus ventanas a través de ella. Si usas la extensión, la app te pedirá actualizarla.",
+      },
     ],
     fixed: [
       {
