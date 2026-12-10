@@ -1332,9 +1332,9 @@ mod tests {
             let to_person = spawn("person".into(), "plugin".into(), vec![], plugin.clone(), false);
 
             let (frames_person, from_person) = unbounded_channel::<EncodedFrame>();
-            tokio::spawn(person.hub.clone().run(from_person));
+            tokio::spawn(person.hub.clone().run(from_person, |_| {}));
             let (frames_plugin, from_plugin) = unbounded_channel::<EncodedFrame>();
-            tokio::spawn(plugin.hub.clone().run(from_plugin));
+            tokio::spawn(plugin.hub.clone().run(from_plugin, |_| {}));
             let mut encoder =
                 opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
             let tone: Vec<f32> = (0..960)
