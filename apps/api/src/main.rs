@@ -64,6 +64,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let mut state = AppState::new(db, web_url, google)
+        .with_stored_secrets()
+        .await
+        .map_err(|error| format!("Não foi possível ler os segredos da API no banco: {error}"))?
         .with_rate_limits()
         .with_uploads(env::var("UPLOADS_DIR").unwrap_or_else(|_| "data/uploads".into()));
     match DiscordConfig::from_env() {

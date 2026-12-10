@@ -105,6 +105,15 @@ impl AppState {
     }
 
     /// Limits how often each client may call the costly routes.
+    /// Loads the secrets kept in the database (see `ServerSecrets` in
+    /// [`migration`]), so that what they sign holds across restarts and
+    /// instances. Without it each process uses keys of its own.
+    pub async fn with_stored_secrets(mut self) -> Result<Self, DbErr> {
+        let key = realtime::stored_resume_key(&self.db).await?;
+        self.realtime = Arc::new(realtime::Hub::with_resume_key(key));
+        Ok(self)
+    }
+
     pub fn with_rate_limits(mut self) -> Self {
         self.limits = Some(Arc::new(rate_limit::Limiter::new()));
         self

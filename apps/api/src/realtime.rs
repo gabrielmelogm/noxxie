@@ -7,9 +7,10 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use hmac::{Hmac, Mac};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
@@ -153,6 +154,12 @@ pub(crate) struct Hub {
     /// Connections that ended in this process, and when. Their ids cannot be
     /// resumed here: the others were already told they left (see [`Hub::connect`]).
     departed: Mutex<HashMap<Uuid, Instant>>,
+    /// Connections that resumed their id (with a valid proof) and haven't
+    /// joined a call yet: only these may rejoin it quietly (`voice.join` with
+    /// `resume`).
+    resumed: Mutex<HashSet<Uuid>>,
+    /// Key of the resume proofs (see [`resume_mac`]).
+    resume_key: Vec<u8>,
     /// The process is shutting down (see [`Hub::shutdown`]): connections end
     /// without telling anyone that people left the calls or went offline.
     draining: AtomicBool,
@@ -167,31 +174,67 @@ const DEPARTED_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 /// reconnects right away, without the backoff, and resumes its call.
 const SERVICE_RESTART: u16 = 1012;
 
-/// Proof that a connection id was given to this session, so the app can ask
-/// for the same id after the API restarts. Keyed by the session's stored hash,
-/// which only the API knows and survives restarts and new instances.
-fn resume_mac(session: &str, id: Uuid) -> Hmac<sha2::Sha256> {
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(session.as_bytes()).expect("HMAC key");
+/// Proof that a connection id was given to this account and session, so the
+/// app can ask for the same id after the API restarts. Keyed by a secret kept
+/// in the database ([`stored_resume_key`]): the same in every process and
+/// instance, and unknown to the apps, which only ever see the proofs.
+fn resume_mac(key: &[u8], user: Uuid, session: &str, id: Uuid) -> Hmac<sha2::Sha256> {
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).expect("HMAC key");
     mac.update(b"noxxie-realtime-resume:");
+    mac.update(user.as_bytes());
     mac.update(id.as_bytes());
+    mac.update(session.as_bytes());
     mac
 }
 
-fn resume_proof(session: &str, id: Uuid) -> String {
-    STANDARD.encode(resume_mac(session, id).finalize().into_bytes())
+fn resume_proof(key: &[u8], user: Uuid, session: &str, id: Uuid) -> String {
+    STANDARD.encode(resume_mac(key, user, session, id).finalize().into_bytes())
 }
 
 /// Compared in constant time.
-fn valid_resume(session: &str, id: Uuid, proof: &str) -> bool {
-    STANDARD
-        .decode(proof)
-        .is_ok_and(|proof| resume_mac(session, id).verify_slice(&proof).is_ok())
+fn valid_resume(key: &[u8], user: Uuid, session: &str, id: Uuid, proof: &str) -> bool {
+    STANDARD.decode(proof).is_ok_and(|proof| {
+        resume_mac(key, user, session, id)
+            .verify_slice(&proof)
+            .is_ok()
+    })
+}
+
+/// The key of the resume proofs, created by the `ServerSecrets` migration.
+pub(crate) async fn stored_resume_key(db: &DatabaseConnection) -> Result<Vec<u8>, DbErr> {
+    let row = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT value FROM server_secrets WHERE name = $1",
+            ["realtime_resume".into()],
+        ))
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("server_secrets.realtime_resume".into()))?;
+    let key: Vec<u8> = row.try_get("", "value")?;
+    if key.len() < 32 {
+        return Err(DbErr::Custom(
+            "server_secrets.realtime_resume is too short".into(),
+        ));
+    }
+    Ok(key)
 }
 
 impl Hub {
     pub(crate) fn new() -> Self {
+        // A key of this process alone, replaced by the stored one in the API
+        // (`AppState::with_stored_secrets`): proofs don't survive a restart.
+        let resume_key = [Uuid::new_v4(), Uuid::new_v4()]
+            .iter()
+            .flat_map(|id| *id.as_bytes())
+            .collect();
+        Self::with_resume_key(resume_key)
+    }
+
+    pub(crate) fn with_resume_key(resume_key: Vec<u8>) -> Self {
         Self {
             departed: Mutex::new(HashMap::new()),
+            resumed: Mutex::new(HashSet::new()),
+            resume_key,
             draining: AtomicBool::new(false),
             closing: watch::channel(false).0,
             clients: Mutex::new(HashMap::new()),
@@ -551,9 +594,10 @@ impl Hub {
     /// [`MAX_CONNECTIONS_PER_USER`] open.
     ///
     /// `resume` is the id the app had before the API restarted, already
-    /// checked against its session. It is kept only when this process never
-    /// saw it: on the process that knew it, the others were already told that
-    /// connection left the call, so the app must join it again from scratch.
+    /// checked against its account and session. It is kept only when this
+    /// process never saw it: on the process that knew it, the others were
+    /// already told that connection left the call, so the app must join it
+    /// again from scratch.
     fn connect(&self, resume: Option<Uuid>, client: Client) -> Option<(Uuid, bool)> {
         let mut clients = self.clients.lock().unwrap();
         let user = client.user.id;
@@ -563,11 +607,20 @@ impl Hub {
         }
         let mut departed = self.departed.lock().unwrap();
         departed.retain(|_, when| when.elapsed() < DEPARTED_TTL);
-        let id = resume
-            .filter(|id| !clients.contains_key(id) && !departed.contains_key(id))
-            .unwrap_or_else(Uuid::new_v4);
+        let resumed = resume.filter(|id| !clients.contains_key(id) && !departed.contains_key(id));
+        let id = resumed.unwrap_or_else(Uuid::new_v4);
+        if resumed.is_some() {
+            self.resumed.lock().unwrap().insert(id);
+        }
         clients.insert(id, client);
         Some((id, open == 0))
+    }
+
+    /// Whether this connection resumed its id and is joining its first call
+    /// since then: the others already saw it there, so nobody is told it
+    /// arrived. Answers `true` only once.
+    fn take_resumed(&self, id: Uuid) -> bool {
+        self.resumed.lock().unwrap().remove(&id)
     }
 
     /// Starts the shutdown: every connection closes with
@@ -712,6 +765,7 @@ impl Hub {
 
     fn disconnect(&self, id: Uuid) {
         self.budgets.lock().unwrap().remove(&id);
+        self.resumed.lock().unwrap().remove(&id);
         let mut clients = self.clients.lock().unwrap();
         if let Some(client) = clients.remove(&id) {
             self.departed.lock().unwrap().insert(id, Instant::now());
@@ -983,7 +1037,8 @@ enum Command {
         muted: bool,
         deafened: bool,
         /// The app is coming back to the call it was in before the API
-        /// restarted: nobody is told it arrived.
+        /// restarted: nobody is told it arrived. Honored only when the
+        /// connection resumed its id (see [`Hub::take_resumed`]).
         #[serde(default)]
         resume: bool,
     },
@@ -1156,10 +1211,13 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
                 .one(&state.db)
                 .await?
                 .is_some_and(|m| m.voice_muted);
+            // Only a connection that really resumed its id may rejoin quietly,
+            // and only in its first call: the app says which call it was in.
+            let quiet = state.realtime.take_resumed(id) && resume;
             if state
                 .realtime
                 .join(id, channel.clone(), muted, deafened, server_muted)?
-                && !resume
+                && !quiet
             {
                 // The arrival is only a notification: a failure here must not undo the join.
                 if let Err(error) = announce_arrival(state, user, &channel).await {
@@ -1282,15 +1340,18 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             let input = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
             match (input["type"].as_str(), input["token"].as_str()) {
                 (Some("authenticate"), Some(token)) if token.len() == 64 => {
-                    let hash = token_hash(token);
-                    // The connection id the app had before the API restarted.
+                    // The connection id the app had before the API restarted,
+                    // checked once the account is known.
                     let resume = input["resume"]["peerId"]
                         .as_str()
                         .and_then(|id| Uuid::parse_str(id).ok())
-                        .zip(input["resume"]["proof"].as_str().filter(|p| p.len() <= 64))
-                        .filter(|(id, proof)| valid_resume(&hash, *id, proof))
-                        .map(|(id, _)| id);
-                    (hash, resume)
+                        .zip(
+                            input["resume"]["proof"]
+                                .as_str()
+                                .filter(|p| p.len() <= 64)
+                                .map(str::to_owned),
+                        );
+                    (token_hash(token), resume)
                 }
                 _ => return,
             }
@@ -1308,6 +1369,10 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             return;
         }
     };
+    let key = &state.realtime.resume_key;
+    let resume = resume
+        .filter(|(id, proof)| valid_resume(key, user.id, &hash, *id, proof))
+        .map(|(id, _)| id);
     let mut events = state.realtime.events.subscribe();
     let mut closing = state.realtime.closing.subscribe();
     let Some((id, first)) = state.realtime.connect(
@@ -1338,7 +1403,8 @@ async fn connected(state: AppState, mut socket: WebSocket) {
         announce(&state, user.id).await;
     }
     let (mut sender, mut receiver) = socket.split();
-    let ready = json!({ "type": "ready", "peerId": id, "resume": resume_proof(&hash, id) });
+    let ready =
+        json!({ "type": "ready", "peerId": id, "resume": resume_proof(key, user.id, &hash, id) });
     let ready = Message::Text(ready.to_string().into());
     if sender.send(ready).await.is_err() {
         state.realtime.disconnect(id);
@@ -1554,14 +1620,43 @@ mod tests {
     }
 
     #[test]
-    fn resume_proof_is_bound_to_the_session_and_the_id() {
-        let id = Uuid::new_v4();
-        let proof = resume_proof("session-a", id);
-        assert!(valid_resume("session-a", id, &proof));
-        assert!(!valid_resume("session-b", id, &proof));
-        assert!(!valid_resume("session-a", Uuid::new_v4(), &proof));
-        assert!(!valid_resume("session-a", id, "não é base64"));
-        assert!(!valid_resume("session-a", id, ""));
+    fn resume_proof_is_bound_to_the_key_the_account_the_session_and_the_id() {
+        let (key, user, id) = (
+            b"0123456789abcdef0123456789abcdef",
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let proof = resume_proof(key, user, "session-a", id);
+        assert!(valid_resume(key, user, "session-a", id, &proof));
+        assert!(!valid_resume(key, user, "session-b", id, &proof));
+        assert!(!valid_resume(key, Uuid::new_v4(), "session-a", id, &proof));
+        assert!(!valid_resume(
+            key,
+            user,
+            "session-a",
+            Uuid::new_v4(),
+            &proof
+        ));
+        assert!(!valid_resume(
+            b"another key, which the apps lack",
+            user,
+            "session-a",
+            id,
+            &proof
+        ));
+        assert!(!valid_resume(key, user, "session-a", id, "não é base64"));
+        assert!(!valid_resume(key, user, "session-a", id, ""));
+    }
+
+    #[test]
+    fn only_a_resumed_connection_joins_quietly_and_only_once() {
+        let user = Uuid::new_v4();
+        let hub = Hub::new();
+        let (resumed, _) = hub.connect(Some(Uuid::new_v4()), session(user)).unwrap();
+        let (fresh, _) = hub.connect(None, session(user)).unwrap();
+        assert!(!hub.take_resumed(fresh));
+        assert!(hub.take_resumed(resumed));
+        assert!(!hub.take_resumed(resumed));
     }
 
     #[test]
