@@ -27,6 +27,10 @@ impl MigratorTrait for Migrator {
             Box::new(EveryoneWithoutManageChannels),
             Box::new(InviteManagement),
             Box::new(MessageKind),
+            Box::new(VoiceModeration),
+            Box::new(UserLanguage),
+            Box::new(AccountDeletion),
+            Box::new(ServerSecrets),
             Box::new(Plugins),
         ]
     }
@@ -36,7 +40,7 @@ struct Plugins;
 
 impl MigrationName for Plugins {
     fn name(&self) -> &str {
-        "m20261210_000022_plugins"
+        "m20261213_000026_plugins"
     }
 }
 
@@ -74,14 +78,13 @@ impl MigrationTrait for Plugins {
                 UNIQUE (plugin_id, server_id)
             );
             CREATE INDEX plugin_installations_server ON plugin_installations(server_id);
-            -- A message has a person (or a Discord author) or a plugin, never
-            -- both; the plugin's messages go with it.
+            -- A message is from a person (or a Discord author) or from a
+            -- plugin, never both; the plugin's messages go with it. Without
+            -- either it was from an account since deleted (AccountDeletion).
             ALTER TABLE messages
                 ADD COLUMN plugin_id uuid REFERENCES plugins(id) ON DELETE CASCADE,
-                DROP CONSTRAINT messages_author_check,
-                ADD CONSTRAINT messages_author_check CHECK (
-                    (author_id IS NOT NULL OR discord_author IS NOT NULL OR plugin_id IS NOT NULL)
-                    AND (plugin_id IS NULL OR author_id IS NULL));
+                ADD CONSTRAINT messages_plugin_author_check CHECK (
+                    plugin_id IS NULL OR author_id IS NULL);
             CREATE UNIQUE INDEX messages_plugin_client ON messages(plugin_id, client_id)
                 WHERE plugin_id IS NOT NULL;
             "#,
@@ -98,13 +101,208 @@ impl MigrationTrait for Plugins {
             DELETE FROM messages WHERE plugin_id IS NOT NULL;
             DROP INDEX messages_plugin_client;
             ALTER TABLE messages
-                DROP CONSTRAINT messages_author_check,
-                DROP COLUMN plugin_id,
-                ADD CONSTRAINT messages_author_check CHECK (
-                    author_id IS NOT NULL OR discord_author IS NOT NULL);
+                DROP CONSTRAINT messages_plugin_author_check,
+                DROP COLUMN plugin_id;
             DROP TABLE plugin_installations, plugins;
             "#,
             )
+            .await?;
+        Ok(())
+    }
+}
+
+struct ServerSecrets;
+
+impl MigrationName for ServerSecrets {
+    fn name(&self) -> &str {
+        "m20261212_000025_server_secrets"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ServerSecrets {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // Secrets the API makes for itself, the same in every process and
+        // instance (the deploy runs two side by side) and never sent to the
+        // apps. `realtime_resume` signs the connection ids an app may resume
+        // after a restart (realtime.rs, `resume_mac`): 256 random bits.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            CREATE TABLE server_secrets (
+                name text PRIMARY KEY,
+                value bytea NOT NULL
+            );
+            INSERT INTO server_secrets (name, value)
+            VALUES ('realtime_resume', sha256(
+                convert_to(gen_random_uuid()::text || gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')
+            ));
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("DROP TABLE server_secrets;")
+            .await?;
+        Ok(())
+    }
+}
+
+struct AccountDeletion;
+
+impl MigrationName for AccountDeletion {
+    fn name(&self) -> &str {
+        "m20261211_000024_account_deletion"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for AccountDeletion {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // Deleting an account (`DELETE /me`) keeps what belongs to other
+        // people: messages sent in servers stay, shown as "Usuário removido",
+        // and channels, Discord links and imports the person made stay with
+        // their servers. Servers keep a plain reference to their owner, so an
+        // account that still owns a server with other people can't go by
+        // accident; the route hands those over first or refuses.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            ALTER TABLE messages
+                DROP CONSTRAINT IF EXISTS messages_author_check,
+                DROP CONSTRAINT messages_author_id_fkey,
+                ADD CONSTRAINT messages_author_id_fkey FOREIGN KEY (author_id)
+                    REFERENCES users(id) ON DELETE SET NULL;
+            ALTER TABLE channels
+                ALTER COLUMN created_by DROP NOT NULL,
+                DROP CONSTRAINT channels_created_by_fkey,
+                ADD CONSTRAINT channels_created_by_fkey FOREIGN KEY (created_by)
+                    REFERENCES users(id) ON DELETE SET NULL;
+            ALTER TABLE discord_guilds
+                ALTER COLUMN linked_by DROP NOT NULL,
+                DROP CONSTRAINT discord_guilds_linked_by_fkey,
+                ADD CONSTRAINT discord_guilds_linked_by_fkey FOREIGN KEY (linked_by)
+                    REFERENCES users(id) ON DELETE SET NULL;
+            ALTER TABLE discord_imports
+                ALTER COLUMN created_by DROP NOT NULL,
+                DROP CONSTRAINT discord_imports_created_by_fkey,
+                ADD CONSTRAINT discord_imports_created_by_fkey FOREIGN KEY (created_by)
+                    REFERENCES users(id) ON DELETE SET NULL;
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // What removed accounts left behind goes to the server's owner (or
+        // the other person of a conversation), or is deleted.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            UPDATE discord_imports i SET created_by = s.owner_id
+                FROM servers s WHERE i.created_by IS NULL AND s.id = i.server_id;
+            UPDATE discord_guilds g SET linked_by = s.owner_id
+                FROM servers s WHERE g.linked_by IS NULL AND s.id = g.server_id;
+            UPDATE channels c SET created_by = s.owner_id
+                FROM servers s WHERE c.created_by IS NULL AND s.id = c.server_id;
+            UPDATE channels c SET created_by = d.user_a
+                FROM dm_channels d WHERE c.created_by IS NULL AND d.channel_id = c.id;
+            DELETE FROM channels WHERE created_by IS NULL;
+            DELETE FROM messages WHERE author_id IS NULL AND discord_author IS NULL;
+            ALTER TABLE discord_imports
+                DROP CONSTRAINT discord_imports_created_by_fkey,
+                ADD CONSTRAINT discord_imports_created_by_fkey FOREIGN KEY (created_by)
+                    REFERENCES users(id) ON DELETE CASCADE,
+                ALTER COLUMN created_by SET NOT NULL;
+            ALTER TABLE discord_guilds
+                DROP CONSTRAINT discord_guilds_linked_by_fkey,
+                ADD CONSTRAINT discord_guilds_linked_by_fkey FOREIGN KEY (linked_by)
+                    REFERENCES users(id) ON DELETE CASCADE,
+                ALTER COLUMN linked_by SET NOT NULL;
+            ALTER TABLE channels
+                DROP CONSTRAINT channels_created_by_fkey,
+                ADD CONSTRAINT channels_created_by_fkey FOREIGN KEY (created_by)
+                    REFERENCES users(id),
+                ALTER COLUMN created_by SET NOT NULL;
+            ALTER TABLE messages
+                DROP CONSTRAINT messages_author_id_fkey,
+                ADD CONSTRAINT messages_author_id_fkey FOREIGN KEY (author_id)
+                    REFERENCES users(id),
+                ADD CONSTRAINT messages_author_check CHECK (
+                    author_id IS NOT NULL OR discord_author IS NOT NULL);
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+struct UserLanguage;
+
+impl MigrationName for UserLanguage {
+    fn name(&self) -> &str {
+        "m20261210_000023_user_language"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for UserLanguage {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // Null follows the language of the operating system.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "ALTER TABLE users ADD COLUMN language varchar(8) \
+                 CHECK (language IN ('pt-BR', 'en', 'es'));",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("ALTER TABLE users DROP COLUMN language;")
+            .await?;
+        Ok(())
+    }
+}
+
+struct VoiceModeration;
+
+impl MigrationName for VoiceModeration {
+    fn name(&self) -> &str {
+        "m20261209_000022_voice_moderation"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for VoiceModeration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // Silenced in the server's voice rooms by someone who may "Silenciar
+        // membros": it lasts while the person stays in the server, in a call
+        // or not, until someone with the permission lifts it.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "ALTER TABLE members ADD COLUMN voice_muted boolean NOT NULL DEFAULT false;",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("ALTER TABLE members DROP COLUMN voice_muted;")
             .await?;
         Ok(())
     }

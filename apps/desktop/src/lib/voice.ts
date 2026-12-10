@@ -1,14 +1,26 @@
-import type { Channel, RealtimeEvent, ScreenInfo, ScreenRequest, SignalPayload, VoiceParticipant } from "@noxxie/shared";
+import type { Channel, DrawMode, DrawPolicy, RealtimeEvent, ScreenInfo, ScreenRequest, SignalPayload, VoiceParticipant } from "@noxxie/shared";
+import { voice } from "@/locales/voice";
+import { DEFAULT_POLICY, ScreenAnnotations } from "./annotations";
+import { CallReactions } from "./reactions";
 import { api, message } from "./api";
 import { nativeAudio } from "./audio";
 import { cameraError, stopStream } from "./camera";
+import { effectInCalls, cameraBackground } from "./cameraEffect/settings";
+import { effectTrack, NativeEffectLoop, type EffectTrack } from "./cameraEffect/pipelines";
+import type { FramePull } from "./frames";
+import { micChain, type MicChain } from "./micChain";
+import { DENOISER_RATE, loadDenoiser } from "./denoiser";
 import { nativeCamera, type CameraClaim } from "./nativeCamera";
 import { deviceInfos, nativeCall, type CallEvent, type VideoSource } from "./nativeCall";
 import { nativeScreen, type ScreenClaim } from "./nativeScreen";
+import { browserScreen } from "./browserScreen";
 import { playLeaveSound, playMicSound, playScreenSound, playVoiceConnectSound } from "./notifications";
+import { nativeErrorMessage } from "./nativeError";
+import { nativePtt } from "./ptt";
 import type { Realtime } from "./realtime";
 import { opusStereo, screenAudio, type ScreenAudio } from "./screenAudio";
 import { screenTrack, type ScreenTrack } from "./screenTrack";
+import { acceleratorFrom, acceleratorKey, decibels, gateSettings, inputSettings, sanitizeInput, saveInputSettings, type InputSettings } from "./voiceInput";
 
 export type ScreenQuality = "360p" | "720p" | "1080p";
 export type ScreenFrameRate = 30 | 60;
@@ -18,9 +30,9 @@ export type ScreenFrameRate = 30 | 60;
  * gets its own copy (P2P mesh), so the upload is that times the others.
  */
 export const SCREEN_QUALITIES: Record<ScreenQuality, { width: number; height: number; bitrate: Record<ScreenFrameRate, number>; label: string }> = {
-  "360p": { width: 640, height: 360, bitrate: { 30: 800_000, 60: 1_200_000 }, label: "econômica" },
-  "720p": { width: 1280, height: 720, bitrate: { 30: 1_500_000, 60: 2_500_000 }, label: "equilibrada" },
-  "1080p": { width: 1920, height: 1080, bitrate: { 30: 2_500_000, 60: 4_000_000 }, label: "mais nítida" },
+  "360p": { width: 640, height: 360, bitrate: { 30: 800_000, 60: 1_200_000 }, get label() { return voice.t("screenQuality360"); } },
+  "720p": { width: 1280, height: 720, bitrate: { 30: 1_500_000, 60: 2_500_000 }, get label() { return voice.t("screenQuality720"); } },
+  "1080p": { width: 1920, height: 1080, bitrate: { 30: 2_500_000, 60: 4_000_000 }, get label() { return voice.t("screenQuality1080"); } },
 };
 export const SCREEN_FRAME_RATES: ScreenFrameRate[] = [30, 60];
 
@@ -30,7 +42,13 @@ export interface ScreenOptions {
   frameRate: ScreenFrameRate;
   /** Send the computer's audio with it. */
   audio: boolean;
+  /** Who may draw on it, from the start. */
+  draw: DrawPolicy;
+  /** Show the call's pointers and drawings over the shared monitor (the Linux and Windows apps). */
+  overlay: boolean;
 }
+
+const DRAW_MODES: DrawMode[] = ["everyone", "chosen", "onlyMe"];
 
 export function screenBitrate(quality: ScreenQuality, frameRate: ScreenFrameRate) {
   return SCREEN_QUALITIES[quality].bitrate[frameRate];
@@ -43,14 +61,22 @@ export function screenLabel(share: { quality: ScreenQuality; frameRate: number }
 
 /** The screen's audio: music and movies, in stereo. */
 const SCREEN_AUDIO_BITRATE = 128_000;
-const SCREEN_TAKEN = "O teste de compartilhamento de tela assumiu a captura.";
-const CAMERA_TAKEN = "O teste de câmera nas configurações assumiu a webcam.";
-const CAMERA_LOST = "A webcam foi desconectada ou o acesso à câmera foi interrompido.";
 const CAMERA_FRAME_RATE = 30;
 /** How often to look for a webcam again while the button is dimmed (Linux has no devicechange for it). */
 const CAMERA_WATCH_MS = 3_000;
 /** How often the webview reads each peer connection's round trip. */
 const LATENCY_EVERY_MS = 2_000;
+/**
+ * The call's audio and video go peer to peer, so losing the API's connection
+ * doesn't stop them. Back within this long (a deploy takes about a second),
+ * the call resumes with the same connection id instead of starting over.
+ */
+export const RESUME_WINDOW_MS = 10_000;
+/**
+ * After resuming, a peer still connected to us but not yet back in the API's
+ * list (its app is still reconnecting) is kept this long before it counts as gone.
+ */
+export const RESUME_GRACE_MS = 20_000;
 
 export type CameraQuality = "360p" | "720p";
 
@@ -59,15 +85,15 @@ export type CameraQuality = "360p" | "720p";
  * the upload is the bitrate times the others in the call.
  */
 export const CAMERA_QUALITIES: Record<CameraQuality, { width: number; height: number; bitrate: number; label: string }> = {
-  "360p": { width: 640, height: 360, bitrate: 600_000, label: "360p · usa menos internet" },
-  "720p": { width: 1280, height: 720, bitrate: 1_500_000, label: "720p · mais nítida" },
+  "360p": { width: 640, height: 360, bitrate: 600_000, get label() { return voice.t("cameraQuality360"); } },
+  "720p": { width: 1280, height: 720, bitrate: 1_500_000, get label() { return voice.t("cameraQuality720"); } },
 };
 
 /**
  * A video to draw: a media stream (the webview's WebRTC) or JPEG frames
  * pulled from a native engine.
  */
-export type VideoFeed = MediaStream | { pull: () => Promise<ArrayBuffer> };
+export type VideoFeed = MediaStream | { pull: FramePull };
 /** A shared screen. */
 export type ScreenFeed = VideoFeed;
 
@@ -85,6 +111,15 @@ export interface ScreenVolume {
 
 export const DEFAULT_SCREEN_VOLUME: ScreenVolume = { volume: 1, muted: false };
 
+/**
+ * Our local volume for someone's voice: from 0 to `MAX_VOICE_VOLUME` (2 is
+ * twice as loud), and `muted` silences them for us only. Apart from the
+ * volume of their screen.
+ */
+export type VoiceVolume = ScreenVolume;
+export const MAX_VOICE_VOLUME = 2;
+export const DEFAULT_VOICE_VOLUME: VoiceVolume = { volume: 1, muted: false };
+
 export type CameraPresence = "unknown" | "ready" | "none" | "missing";
 
 export interface VoiceState {
@@ -96,7 +131,6 @@ export interface VoiceState {
   muted: boolean;
   deafened: boolean;
   error: string;
-  speaking: string[];
   devices: MediaDeviceInfo[];
   inputId: string;
   outputId: string;
@@ -113,21 +147,48 @@ export interface VoiceState {
   screenInfo: ScreenInfo | null;
   /** What we send, for the local preview. */
   localScreen: ScreenFeed | null;
+  /**
+   * We watch our own screen in the call view. It starts off with each share:
+   * drawing it costs as much memory as any other screen.
+   */
+  watchingOwnScreen: boolean;
   /** Screens received, by peer ID, in the order they arrived. */
   remoteScreens: Record<string, ScreenFeed>;
   /** The peer whose screen is expanded in the call view, if any. */
   focusedScreen: string | null;
+  /** Peers whose screen we stopped receiving (they stop sending it to us). */
+  pausedScreens: Record<string, true>;
+  /** Peers that stopped receiving our screen. */
+  screenPausedBy: Record<string, true>;
   /** Include the computer's audio when we share the screen (saved). */
   shareAudio: boolean;
   /** Quality and frame rate for the next share (saved). */
   screenQuality: ScreenQuality;
   screenFrameRate: ScreenFrameRate;
+  /** Who may draw on the next screen we share (the mode is saved; the people, only for the session). */
+  drawPolicy: DrawPolicy;
+  /** Show the pointers and drawings over the monitor we share (saved). */
+  screenOverlay: boolean;
   /** What our screen is being sent at, while we share it. */
   screenShare: { quality: ScreenQuality; frameRate: ScreenFrameRate } | null;
   /** The screen we share carries the computer's audio right now. */
   screenAudio: boolean;
   /** Our volume for each person's screen audio, by user ID (saved). */
   screenVolumes: Record<string, ScreenVolume>;
+  /** Our volume for each person's voice, and whom we silenced for us, by user ID (saved). */
+  voiceVolumes: Record<string, VoiceVolume>;
+  /** The moderation silenced us in this server: the microphone stays off. */
+  serverMuted: boolean;
+  /** Something that happened to our call, like being moved; clears itself. */
+  notice: string;
+  /** Input mode, sensitivity and volumes (saved). */
+  input: InputSettings;
+  /** The push-to-talk shortcut is held. */
+  talking: boolean;
+  /** On Wayland, what the system says to press for push-to-talk. */
+  pttTrigger: string | null;
+  /** Why the push-to-talk shortcut could not be bound globally. */
+  pttError: string;
   /** Whether this app can send a webcam in calls. */
   cameraSupported: boolean;
   camera: "idle" | "starting" | "live";
@@ -148,19 +209,56 @@ export interface VoiceState {
   cameraPresence: CameraPresence;
   /** Name of the chosen webcam (saved), to name it once it's unplugged. */
   cameraLabel: string;
-  /** Round trip to each peer in ms, once measured. */
-  latency: Record<string, number>;
-  /** Round trip to the server in ms; shown on our own tile. */
-  serverLatency: number | null;
+}
+
+/**
+ * Round trips of the call, kept out of `VoiceState`: the server one changes on every
+ * heartbeat (5 s) and a peer's every 2 s, and only the call's tiles show them, so they
+ * must not re-render the whole app (`Voice.subscribeLatency`).
+ */
+/**
+ * Who speaks in the call (peer ids), also kept out of `VoiceState`: it changes
+ * up to every 150 ms, and only the speaking rings show it. Each ring listens on
+ * its own (`useSpeaking`), so a change re-renders the rings that changed.
+ */
+export interface SpeakingSource {
+  getSpeaking: () => string[];
+  subscribeSpeaking: (listener: () => void) => () => void;
+}
+
+/** How the media reaches a peer: the selected ICE candidate pair. */
+export interface ConnectionRoute {
+  /** `null` when neither candidate carries an IP (an mDNS name). */
+  family: "ipv4" | "ipv6" | null;
+  /** Either side relays through TURN. */
+  relay: boolean;
+}
+
+export interface CallLatency {
+  /** To each peer in ms, once measured. */
+  peers: Record<string, number>;
+  /** To the server in ms; shown on our own tile. */
+  server: number | null;
+  /** To each peer, once ICE selects a pair. */
+  routes: Record<string, ConnectionRoute>;
 }
 
 interface Peer {
   pc: RTCPeerConnection;
+  /** Plays the peer's voice (through `boost` while it is above 100%). */
   audio: HTMLAudioElement;
+  /** The peer's voice as received. */
+  voice?: MediaStream;
+  /** Amplifies the voice above 100%, which a media element can't do. */
+  boost?: { source: MediaStreamAudioSourceNode; gain: GainNode; keepalive: HTMLAudioElement };
   /** The audio of the peer's shared screen, played apart from its voice. */
   screenAudio?: HTMLAudioElement;
   screenSender?: RTCRtpSender;
   screenAudioSender?: RTCRtpSender;
+  /** The peer stopped receiving our screen: its senders carry nothing. */
+  screenPaused?: boolean;
+  /** The peer does not play our screen's audio (another screen is in focus there): it gets none. */
+  screenAudioPaused?: boolean;
   cameraSender?: RTCRtpSender;
   /** What the peer's video streams are, as its signaling named them. */
   streams: Record<string, VideoSource>;
@@ -203,22 +301,47 @@ function savedScreenFrameRate(): ScreenFrameRate {
   return preference("screenFrameRate") === "60" ? 60 : 30;
 }
 
-function savedScreenVolumes(): Record<string, ScreenVolume> {
+function savedDrawPolicy(): DrawPolicy {
+  const saved = preference("screenDrawMode") as DrawMode;
+  return DRAW_MODES.includes(saved) ? { mode: saved, allowed: [] } : DEFAULT_POLICY;
+}
+
+/** Volumes saved under `key`, each from 0 to `max`. */
+function savedVolumes(key: "screenVolumes" | "voiceVolumes", max: number): Record<string, ScreenVolume> {
   try {
-    const saved = JSON.parse(preference("screenVolumes") || "{}") as Record<string, Partial<ScreenVolume>>;
+    const saved = JSON.parse(preference(key) || "{}") as Record<string, Partial<ScreenVolume>>;
     const volumes: Record<string, ScreenVolume> = {};
     for (const [userId, value] of Object.entries(saved)) {
       if (!value || typeof value !== "object") continue;
-      const volume = typeof value.volume === "number" && Number.isFinite(value.volume) ? Math.min(1, Math.max(0, value.volume)) : 1;
+      const volume = typeof value.volume === "number" && Number.isFinite(value.volume) ? Math.min(max, Math.max(0, value.volume)) : 1;
       volumes[userId] = { volume, muted: value.muted === true };
     }
     return volumes;
   } catch { return {}; }
 }
 
+const savedScreenVolumes = () => savedVolumes("screenVolumes", 1);
+const savedVoiceVolumes = () => savedVolumes("voiceVolumes", MAX_VOICE_VOLUME);
+
 /** What actually plays: 0 while muted. */
 export function effectiveVolume(setting: ScreenVolume = DEFAULT_SCREEN_VOLUME) {
   return setting.muted ? 0 : setting.volume;
+}
+
+/**
+ * The peer whose screen audio we hear: the screen in focus in the call view
+ * (the same rule as `mainShare` there), so that with several screens shared
+ * only the one being watched plays. The others, and every screen while ours
+ * is in focus, stay silent; a person's voice is never affected. The audio of
+ * our own share never plays, not even from another device of our account.
+ */
+export function audibleScreen(state: Pick<VoiceState, "participants" | "peerId" | "focusedScreen" | "pausedScreens" | "localScreen">): string | null {
+  const self = state.participants.find(p => p.peerId === state.peerId)?.user.id;
+  const remote = state.participants.filter(p => p.screen && p.peerId !== state.peerId && p.user.id !== self).map(p => p.peerId);
+  const chosen = state.focusedScreen;
+  if (chosen && remote.includes(chosen)) return chosen;
+  if (chosen && chosen === state.peerId && state.localScreen) return null;
+  return remote.find(peerId => !state.pausedScreens[peerId]) ?? null;
 }
 
 /**
@@ -239,15 +362,45 @@ export function isScreenAudio(streamId: string, named: Record<string, VideoSourc
  * (STUN consent checks), else the RTCP-based one; `null` before either.
  */
 export function roundTripMs(report: RTCStatsReport): number | null {
-  const all: Record<string, unknown>[] = [];
-  report.forEach(stats => all.push(stats as Record<string, unknown>));
-  const selected = all.find(stats => stats.type === "transport" && stats.selectedCandidatePairId)?.selectedCandidatePairId;
-  const pair = all.find(stats => stats.type === "candidate-pair" && typeof stats.currentRoundTripTime === "number"
-    && (selected ? stats.id === selected : stats.nominated && stats.state === "succeeded"));
-  if (pair) return Math.round((pair.currentRoundTripTime as number) * 1000);
+  const all = statsList(report);
+  const pair = selectedPair(all);
+  if (typeof pair?.currentRoundTripTime === "number") return Math.round(pair.currentRoundTripTime * 1000);
   const rtcp = all.filter(stats => stats.type === "remote-inbound-rtp" && typeof stats.roundTripTime === "number")
     .map(stats => stats.roundTripTime as number);
   return rtcp.length ? Math.round(Math.min(...rtcp) * 1000) : null;
+}
+
+function statsList(report: RTCStatsReport): Record<string, unknown>[] {
+  const all: Record<string, unknown>[] = [];
+  report.forEach(stats => all.push(stats as Record<string, unknown>));
+  return all;
+}
+
+/** The transport's selected ICE pair, else a nominated one that succeeded. */
+function selectedPair(all: Record<string, unknown>[]) {
+  const selected = all.find(stats => stats.type === "transport" && stats.selectedCandidatePairId)?.selectedCandidatePairId;
+  return all.find(stats => stats.type === "candidate-pair"
+    && (selected ? stats.id === selected : stats.nominated && stats.state === "succeeded"));
+}
+
+function ipFamily(candidate?: Record<string, unknown>): ConnectionRoute["family"] {
+  const address = candidate?.address ?? candidate?.ip;
+  if (typeof address !== "string") return null;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return "ipv4";
+  return address.includes(":") ? "ipv6" : null;
+}
+
+/** The route of a peer connection's selected ICE pair; `null` before ICE selects one. */
+export function connectionRoute(report: RTCStatsReport): ConnectionRoute | null {
+  const all = statsList(report);
+  const pair = selectedPair(all);
+  if (!pair) return null;
+  const local = all.find(stats => stats.id === pair.localCandidateId);
+  const remote = all.find(stats => stats.id === pair.remoteCandidateId);
+  return {
+    family: ipFamily(local) ?? ipFamily(remote),
+    relay: local?.candidateType === "relay" || remote?.candidateType === "relay",
+  };
 }
 
 export function videoSource(streamId: string, named: Record<string, VideoSource>): VideoSource {
@@ -258,11 +411,19 @@ export interface AudioProcessing {
   noiseSuppression: boolean;
   echoCancellation: boolean;
   autoGainControl: boolean;
+  /** With `noiseSuppression`, RNNoise instead of WebRTC's NS (`denoiser.ts`, or the native engine's). */
+  advancedNoiseSuppression: boolean;
 }
 
-const PROCESSING_DEFAULTS: AudioProcessing = { noiseSuppression: true, echoCancellation: true, autoGainControl: true };
+const PROCESSING_DEFAULTS: AudioProcessing = {
+  noiseSuppression: true, echoCancellation: true, autoGainControl: true, advancedNoiseSuppression: false,
+};
 
-/** Capture processing switches from the settings screen; applied on the next call join. */
+/**
+ * Capture processing switches from the settings screen. The native engine
+ * (Linux) runs WebRTC's processing itself; WebView2 gets them as
+ * `getUserMedia` constraints, and RNNoise runs in an AudioWorklet. Both apply them during a call (`Voice.setProcessing`).
+ */
 export function audioProcessing(): AudioProcessing {
   try {
     const saved = JSON.parse(localStorage.getItem("noxxie.voice.processing") || "{}") as Partial<AudioProcessing>;
@@ -270,8 +431,22 @@ export function audioProcessing(): AudioProcessing {
       noiseSuppression: saved.noiseSuppression ?? PROCESSING_DEFAULTS.noiseSuppression,
       echoCancellation: saved.echoCancellation ?? PROCESSING_DEFAULTS.echoCancellation,
       autoGainControl: saved.autoGainControl ?? PROCESSING_DEFAULTS.autoGainControl,
+      advancedNoiseSuppression: saved.advancedNoiseSuppression ?? PROCESSING_DEFAULTS.advancedNoiseSuppression,
     };
   } catch { return { ...PROCESSING_DEFAULTS }; }
+}
+
+/** The switches WebView2 knows as `getUserMedia` constraints. */
+function captureConstraints({ noiseSuppression, echoCancellation, autoGainControl }: AudioProcessing) {
+  return { noiseSuppression, echoCancellation, autoGainControl };
+}
+
+/**
+ * The call's AudioContext at 48 kHz, like Opus, which RNNoise (the advanced
+ * noise suppression) needs; at the device's rate where that is refused.
+ */
+function callContext() {
+  try { return new AudioContext({ sampleRate: DENOISER_RATE }); } catch { return new AudioContext(); }
 }
 
 export function saveAudioProcessing(value: AudioProcessing) {
@@ -282,10 +457,10 @@ export function voiceError(error: unknown): string {
   // Native commands reject with the engine's message.
   if (typeof error === "string") return error;
   if (error instanceof DOMException) {
-    if (error.name === "NotAllowedError") return "Permita o acesso ao microfone para entrar no canal de voz.";
-    if (error.name === "NotFoundError") return "Nenhum microfone foi encontrado. Conecte um dispositivo e tente novamente.";
-    if (error.name === "NotReadableError") return "Não foi possível abrir o microfone. Verifique se outro aplicativo está usando o dispositivo.";
-    if (error.name === "OverconstrainedError") return "O microfone selecionado está indisponível. Escolha outro dispositivo.";
+    if (error.name === "NotAllowedError") return voice.t("micDenied");
+    if (error.name === "NotFoundError") return voice.t("micNotFound");
+    if (error.name === "NotReadableError") return voice.t("micUnreadable");
+    if (error.name === "OverconstrainedError") return voice.t("micUnavailable");
   }
   return message(error);
 }
@@ -293,28 +468,52 @@ export function voiceError(error: unknown): string {
 export class Voice {
   private state: VoiceState = {
     status: "idle", channel: null, since: null, participants: [], muted: savedFlag("muted"), deafened: savedFlag("deafened"), error: "",
-    speaking: [], devices: [], inputId: preference("input"), outputId: preference("output"), playbackBlocked: false, deviceBusy: false,
-    peerId: "", screenSupported: false, native: false, screen: "idle", screenInfo: null, localScreen: null, remoteScreens: {}, focusedScreen: null,
+    devices: [], inputId: preference("input"), outputId: preference("output"), playbackBlocked: false, deviceBusy: false,
+    peerId: "", screenSupported: false, native: false, screen: "idle", screenInfo: null, localScreen: null, watchingOwnScreen: false, remoteScreens: {}, focusedScreen: null, pausedScreens: {}, screenPausedBy: {},
     shareAudio: preference("screenAudio") !== "off", screenAudio: false, screenVolumes: savedScreenVolumes(),
+    voiceVolumes: savedVoiceVolumes(), serverMuted: false, notice: "", input: inputSettings(), talking: false, pttTrigger: null, pttError: "",
     screenQuality: savedScreenQuality(), screenFrameRate: savedScreenFrameRate(), screenShare: null,
+    drawPolicy: savedDrawPolicy(), screenOverlay: preference("screenOverlay") !== "off",
     cameraSupported: typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia,
     camera: "idle", cameraId: preference("camera"), cameraQuality: savedQuality(), cameras: [], localCamera: null, remoteCameras: {},
     cameraError: "", cameraPresence: "unknown", cameraLabel: preference("cameraLabel"),
-    latency: {}, serverLatency: null,
   };
   private changes = new Set<() => void>();
+  private latency: CallLatency = { peers: {}, server: null, routes: {} };
+  private latencyChanges = new Set<() => void>();
+  private speaking: string[] = [];
+  private speakingChanges = new Set<() => void>();
+  /** What we send: the microphone through its volume and gate (`mic`). */
   private stream?: MediaStream;
+  private mic?: MicChain;
+  /** Processing switched during a device change: reopen the microphone after it. */
+  private processingPending = false;
+  /** Who listens to the microphone level (the settings meter), in dBFS. */
+  private levelListeners = new Set<(db: number) => void>();
+  /** The shortcut bound for push-to-talk (empty: none). */
+  private pttShortcut = "";
+  /** Increments on every bind, so a late answer or press is ignored. */
+  private pttAttempt = 0;
+  /** Held through the global shortcut, and through the window's own keys. */
+  private pttHeld = { global: false, window: false };
   private peers = new Map<string, Peer>();
   private generation = 0;
   private peerId = "";
   private joined = false;
   /** The user asked to join (not an automatic reconnect): the connect cue plays once confirmed. */
   private announceJoin = false;
+  /** When the API's connection dropped during the call, kept alive to resume it; 0 otherwise. */
+  private droppedAt = 0;
+  /** Until when peers missing from the API's list are kept, after resuming (see `RESUME_GRACE_MS`). */
+  private graceUntil = 0;
+  private graceTimer?: ReturnType<typeof setTimeout>;
+  /** The participants as the API last listed them, without the peers kept by the grace. */
+  private listed: VoiceParticipant[] = [];
   private iceServers: RTCIceServer[] = [];
   private deadline?: ReturnType<typeof setTimeout>;
   private meter?: ReturnType<typeof setInterval>;
   private context?: AudioContext;
-  private analysers = new Map<string, { source: MediaStreamAudioSourceNode; analyser: AnalyserNode }>();
+  private analysers = new Map<string, { source: MediaStreamAudioSourceNode; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer> }>();
   private offEvent?: () => void;
   private offStatus?: () => void;
   private wasConnected = false;
@@ -323,6 +522,8 @@ export class Voice {
   private shareBitrate = screenBitrate("1080p", 30);
   /** The computer's audio, sent with `share` in the webview's connections. */
   private shareAudio?: ScreenAudio;
+  /** Peers we asked to stop sending us their screen's audio, since it would not play. */
+  private screenAudioOff = new Set<string>();
   private screenClaim?: ScreenClaim;
   /** Increments on every screen start/stop, so a late picker answer is ignored. */
   private screenAttempt = 0;
@@ -334,8 +535,17 @@ export class Voice {
   private nativeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** The native engine is sending our screen. */
   private nativeShare = false;
-  /** Our webcam in the webview's peer connections. */
-  private cameraShare?: { stream: MediaStream; track: MediaStreamTrack };
+  /**
+   * Our webcam in the webview's peer connections: what is sent (`stream`,
+   * `track`), the camera itself (`source`) and, with a background effect,
+   * what draws it.
+   */
+  private cameraShare?: { stream: MediaStream; track: MediaStreamTrack; source: MediaStream; effect?: EffectTrack };
+  /** The native engine sends frames this loop draws with the background effect. */
+  private cameraEffect?: NativeEffectLoop;
+  /** Whether the running camera was started with the background effect. */
+  private cameraEffectOn = false;
+  private offBackground?: () => void;
   private cameraClaim?: CameraClaim;
   /** Increments on every camera start/stop, so a late answer is ignored. */
   private cameraAttempt = 0;
@@ -346,7 +556,23 @@ export class Voice {
   private latencyTimer?: ReturnType<typeof setInterval>;
   private offLatency?: () => void;
 
-  constructor(private realtime: Realtime) {}
+  /** Pointers and drawings on the call's shared screens, kept apart so they don't re-render the call. */
+  readonly annotations: ScreenAnnotations;
+  /** Reactions over the call's tiles, kept apart for the same reason. */
+  readonly reactions: CallReactions;
+
+  constructor(private realtime: Realtime) {
+    this.annotations = new ScreenAnnotations(
+      realtime,
+      () => ({ channelId: this.state.channel?.id ?? null, peerId: this.state.peerId, participants: this.state.participants }),
+      () => this.state.participants.find(p => p.peerId === this.state.peerId)?.user.id,
+    );
+    this.reactions = new CallReactions(realtime, () => this.joined ? this.state.channel?.id ?? null : null);
+    // Turning the effect on or off restarts the camera; other changes apply to the next frame.
+    this.offBackground = cameraBackground.subscribe(() => {
+      if (this.state.camera === "live" && effectInCalls() !== this.cameraEffectOn) this.restartCamera();
+    });
+  }
 
   private isNative() {
     this.nativeSupport ??= nativeCall.supported().catch(() => false);
@@ -363,28 +589,63 @@ export class Voice {
     this.changes.add(listener);
     return () => { this.changes.delete(listener); };
   };
+  getLatency = () => this.latency;
+  subscribeLatency = (listener: () => void) => {
+    this.latencyChanges.add(listener);
+    return () => { this.latencyChanges.delete(listener); };
+  };
+  getSpeaking = () => this.speaking;
+  subscribeSpeaking = (listener: () => void) => {
+    this.speakingChanges.add(listener);
+    return () => { this.speakingChanges.delete(listener); };
+  };
+  private setSpeaking(next: string[]) {
+    if (next.join() === this.speaking.join()) return;
+    this.speaking = next;
+    this.speakingChanges.forEach(listener => listener());
+  }
+  private setLatency(next: Partial<CallLatency>) {
+    this.latency = { ...this.latency, ...next };
+    this.latencyChanges.forEach(listener => listener());
+  }
   private update(next: Partial<VoiceState>) {
+    const heard = audibleScreen(this.state);
     this.state = { ...this.state, ...next };
+    // The focus moved to another screen (or it ended): its audio follows at once.
+    const now = audibleScreen(this.state);
+    if (now !== heard) for (const peerId of [heard, now]) if (peerId) this.applyScreenVolume(peerId);
+    this.syncScreenAudio();
     this.changes.forEach(listener => listener());
   }
 
   start() {
-    this.offEvent = this.realtime.onEvent(event => this.event(event));
+    this.offEvent = this.realtime.onEvent(event => { this.event(event); this.annotations.handle(event); this.reactions.handle(event); });
     this.offStatus = this.realtime.subscribe(() => {
       const connected = this.realtime.getSnapshot().status === "connected";
       if (!connected && this.wasConnected && this.state.channel && this.state.status !== "error") {
-        this.cleanup();
-        this.update({ status: "reconnecting", participants: [], speaking: [] });
+        if (this.joined && this.mediaReady) {
+          // The peers keep talking without the API: hold the call and resume it once back.
+          this.droppedAt ||= Date.now();
+          this.update({ status: "reconnecting" });
+        } else {
+          this.cleanup();
+          this.update({ status: "reconnecting", participants: [] });
+          this.setSpeaking([]);
+        }
       }
       this.wasConnected = connected;
     });
     this.wasConnected = this.realtime.getSnapshot().status === "connected";
-    this.update({ serverLatency: this.realtime.latency });
-    this.offLatency = this.realtime.onLatency(serverLatency => this.update({ serverLatency }));
+    this.setLatency({ server: this.realtime.latency });
+    this.offLatency = this.realtime.onLatency(server => this.setLatency({ server }));
     navigator.mediaDevices?.addEventListener("devicechange", this.deviceChange);
     window.addEventListener("pagehide", this.leave);
+    window.addEventListener("keydown", this.pttKeyDown);
+    window.addEventListener("keyup", this.pttKeyUp);
+    window.addEventListener("blur", this.pttBlur);
     void this.refreshDevices();
-    void nativeScreen.supported().then(screenSupported => this.update({ screenSupported }), () => {});
+    if (browserScreen.supported()) this.update({ screenSupported: true });
+    else void nativeScreen.supported().then(screenSupported => this.update({ screenSupported }), () => {});
     void this.isNative().then(native => {
       if (!native) return;
       this.update({ native });
@@ -395,11 +656,17 @@ export class Voice {
   }
 
   dispose() {
+    this.offBackground?.();
     this.offEvent?.();
+    this.annotations.reset();
+    this.reactions.reset();
     this.offStatus?.();
     this.offLatency?.();
     navigator.mediaDevices?.removeEventListener("devicechange", this.deviceChange);
     window.removeEventListener("pagehide", this.leave);
+    window.removeEventListener("keydown", this.pttKeyDown);
+    window.removeEventListener("keyup", this.pttKeyUp);
+    window.removeEventListener("blur", this.pttBlur);
     this.leave();
   }
 
@@ -424,12 +691,15 @@ export class Voice {
     this.realtime.send(command);
   }
 
-  private capture(inputId: string) {
+  /** Opens the microphone; with `denoised`, RNNoise replaces the browser's noise suppression. */
+  private capture(inputId: string, denoised: boolean) {
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") {
-      throw new Error("Áudio WebRTC indisponível. Use um navegador compatível em HTTPS ou localhost.");
+      throw new Error(voice.t("webrtcUnavailable"));
     }
+    const constraints = captureConstraints(audioProcessing());
+    if (denoised) constraints.noiseSuppression = false;
     return navigator.mediaDevices.getUserMedia({
-      audio: { deviceId: inputId ? { exact: inputId } : undefined, ...audioProcessing() },
+      audio: { deviceId: inputId ? { exact: inputId } : undefined, ...constraints },
       video: false,
     });
   }
@@ -442,14 +712,14 @@ export class Voice {
     const generation = this.generation;
     this.update({ channel, since: Date.now(), status: "connecting", error: "" });
     try {
-      if (this.realtime.getSnapshot().status !== "connected") throw new Error("Aguarde a conexão em tempo real antes de entrar.");
+      if (this.realtime.getSnapshot().status !== "connected") throw new Error(voice.t("waitRealtime"));
       const native = await this.isNative();
       if (generation !== this.generation) return;
       if (!native) {
-        this.context = new AudioContext();
+        this.context = callContext();
         void this.context.resume().catch(() => {});
       }
-      this.deadline = setTimeout(() => this.fail("A conexão de voz demorou demais. Verifique a rede e tente novamente."), 30_000);
+      this.deadline = setTimeout(() => this.fail(voice.t("voiceTimeout")), 30_000);
       if (nativeAudio.available()) await nativeAudio.action({ type: "stopAll" });
       if (generation !== this.generation) return;
       const config = await api.voiceConfig();
@@ -458,15 +728,17 @@ export class Voice {
         const id = await nativeCall.join({
           iceServers: config.iceServers, inputId: this.state.inputId, outputId: this.state.outputId,
           muted: this.state.muted || this.state.deafened, deafened: this.state.deafened,
+          input: gateSettings(this.state.input), processing: audioProcessing(), outputVolume: this.state.input.outputVolume,
         }, event => { if (generation === this.generation) this.nativeEvent(event); });
         if (generation !== this.generation) { void nativeCall.leave(id).catch(() => {}); return; }
         this.nativeId = id;
+        if (this.levelListeners.size) void nativeCall.meter(true).catch(() => {});
       } else {
-        const stream = await this.capture(this.state.inputId);
-        if (generation !== this.generation) { stream.getTracks().forEach(track => track.stop()); return; }
-        this.stream = stream;
-        this.prepareTracks(stream);
+        const mic = await this.openMic(this.state.inputId, generation);
+        if (!mic) return;
+        this.useMic(mic);
       }
+      this.syncPtt();
       this.iceServers = config.iceServers;
       void this.refreshDevices();
       this.send({ type: "voice.join", channelId: channel.id, muted: this.state.muted || this.state.deafened, deafened: this.state.deafened });
@@ -480,8 +752,22 @@ export class Voice {
       try { this.send({ type: "voice.leave" }); } catch { /* Socket closed concurrently. */ }
     }
     this.cleanup();
-    this.update({ status: "idle", channel: null, since: null, participants: [], speaking: [], error: "", playbackBlocked: false, deviceBusy: false, peerId: "" });
+    this.update({ status: "idle", channel: null, since: null, participants: [], error: "", playbackBlocked: false, deviceBusy: false, peerId: "", serverMuted: false });
+    this.setSpeaking([]);
   };
+
+  private noticeTimer?: ReturnType<typeof setTimeout>;
+  /** Tells the user what happened to their call, for a few seconds. */
+  private notify(notice: string) {
+    clearTimeout(this.noticeTimer);
+    this.update({ notice });
+    this.noticeTimer = setTimeout(() => this.update({ notice: "" }), 8_000);
+  }
+
+  /** Whether our microphone may send: our switches, and the moderation's silence. */
+  private micOn() {
+    return !this.state.muted && !this.state.deafened && !this.state.serverMuted;
+  }
 
   /** The user hangs up: the cue plays here, not on the leaves the app does on its own. */
   hangUp = () => {
@@ -495,16 +781,42 @@ export class Voice {
     this.update({ status: "error", channel, error });
   }
 
-  private prepareTracks(stream: MediaStream) {
-    stream.getAudioTracks().forEach(track => {
-      track.enabled = !this.state.muted && !this.state.deafened;
+  /** Opens the microphone, RNNoise and its gate; `undefined` when the call was left meanwhile. */
+  private async openMic(inputId: string, generation: number) {
+    const processing = audioProcessing();
+    // Loaded first: where it cannot run, the browser's noise suppression stays on.
+    const denoiser = processing.noiseSuppression && processing.advancedNoiseSuppression
+      ? await loadDenoiser(this.context) : undefined;
+    if (generation !== this.generation) return;
+    const raw = await this.capture(inputId, !!denoiser);
+    if (generation !== this.generation) { raw.getTracks().forEach(track => track.stop()); return; }
+    const gate = gateSettings(this.state.input);
+    // Without the worklet the microphone still works, at its own level.
+    const mic = await micChain(this.context, raw, gate, denoiser).catch(() => micChain(undefined, raw, gate));
+    if (generation !== this.generation) { mic.stop(); return; }
+    return mic;
+  }
+
+  /** Sends `mic` from now on (the caller replaces the peers' tracks). */
+  private useMic(mic: MicChain) {
+    this.mic = mic;
+    this.stream = mic.stream;
+    mic.stream.getAudioTracks().forEach(track => { track.enabled = this.micOn(); });
+    mic.raw.getAudioTracks().forEach(track => {
       track.onended = () => {
-        if (this.stream === stream) this.fail("O microfone foi desconectado. Selecione outro dispositivo e entre novamente.");
+        if (this.mic === mic) this.fail(voice.t("micDisconnected"));
       };
     });
+    mic.hold(this.state.talking);
+    if (this.levelListeners.size) mic.onLevel(peak => this.emitLevel(decibels(peak)));
   }
 
   toggleMute = () => {
+    // Only someone with "Silenciar membros" lifts the moderation's silence.
+    if (this.state.serverMuted && this.state.channel) {
+      this.notify(voice.t("mutedCantUnmute"));
+      return;
+    }
     this.update({ muted: !this.state.muted });
     saveFlag("muted", this.state.muted);
     this.syncControls();
@@ -516,16 +828,18 @@ export class Voice {
     saveFlag("deafened", this.state.deafened);
     this.syncControls();
   };
+  /** Turns the microphone on or off as our switches and the moderation say. */
+  private applyMic() {
+    this.stream?.getAudioTracks().forEach(track => { track.enabled = this.micOn(); });
+    if (this.nativeId !== undefined) void nativeCall.mute(!this.micOn()).catch(() => {});
+  }
   private syncControls() {
-    this.stream?.getAudioTracks().forEach(track => { track.enabled = !this.state.muted && !this.state.deafened; });
-    this.peers.forEach((peer, id) => {
-      peer.audio.muted = this.state.deafened;
+    this.applyMic();
+    this.peers.forEach((_, id) => {
+      this.applyVoiceVolume(id);
       this.applyScreenVolume(id);
     });
-    if (this.nativeId !== undefined) {
-      void nativeCall.mute(this.state.muted || this.state.deafened).catch(() => {});
-      void nativeCall.deafen(this.state.deafened).catch(() => {});
-    }
+    if (this.nativeId !== undefined) void nativeCall.deafen(this.state.deafened).catch(() => {});
     if (this.joined) {
       try {
         this.send({
@@ -533,6 +847,7 @@ export class Voice {
           screen: this.state.screen === "live", camera: this.state.camera === "live",
           screenAudio: this.state.screen === "live" && this.state.screenAudio,
         });
+        if (this.state.screen === "live") this.annotations.restorePolicy();
       } catch { /* Reconnect restores controls. */ }
     }
   }
@@ -548,13 +863,21 @@ export class Voice {
     const quality = options?.quality && options.quality in SCREEN_QUALITIES ? options.quality : this.state.screenQuality;
     const frameRate: ScreenFrameRate = options?.frameRate === 60 || options?.frameRate === 30 ? options.frameRate : this.state.screenFrameRate;
     const audio = options?.audio ?? this.state.shareAudio;
+    const draw = options?.draw && DRAW_MODES.includes(options.draw.mode) ? options.draw : this.state.drawPolicy;
+    const overlay = options?.overlay ?? this.state.screenOverlay;
     savePreference("screenQuality", quality);
     savePreference("screenFrameRate", String(frameRate));
     savePreference("screenAudio", audio ? "on" : "off");
-    this.update({ screenQuality: quality, screenFrameRate: frameRate, shareAudio: audio });
+    savePreference("screenDrawMode", draw.mode);
+    saveFlag("screenOverlay", overlay);
+    this.update({ screenQuality: quality, screenFrameRate: frameRate, shareAudio: audio, drawPolicy: draw, screenOverlay: overlay });
     const size = SCREEN_QUALITIES[quality];
     const request: ScreenRequest = { maxWidth: size.width, maxHeight: size.height, frameRate, cursor: true };
     const bitrate = screenBitrate(quality, frameRate);
+    if (browserScreen.supported()) {
+      await this.startBrowserScreen(request, { quality, frameRate, audio, draw, bitrate });
+      return;
+    }
     const generation = this.generation;
     const attempt = ++this.screenAttempt;
     const claim: ScreenClaim = nativeScreen.claim(() => {
@@ -562,7 +885,7 @@ export class Voice {
       this.screenClaim = undefined;
       if (this.state.screen === "live") playScreenSound();
       this.endScreen();
-      this.update({ error: SCREEN_TAKEN });
+      this.update({ error: voice.t("screenTakenByTest") });
       this.syncControls();
     });
     this.screenClaim = claim;
@@ -582,7 +905,8 @@ export class Voice {
         this.nativeShare = true;
         await nativeCall.startScreen(info.frameRate, bitrate);
         if (!current()) { void nativeCall.stopScreen().catch(() => {}); return; }
-        this.update({ screen: "live", screenInfo: info, localScreen: { pull: nativeScreen.frame }, screenShare: { quality, frameRate } });
+        this.annotations.startSharing(draw);
+        this.update({ screen: "live", screenInfo: info, localScreen: { pull: nativeScreen.frame }, watchingOwnScreen: false, screenShare: { quality, frameRate } });
         this.syncControls();
         playScreenSound();
         if (audio) void this.startNativeScreenAudio(current);
@@ -596,7 +920,8 @@ export class Voice {
       this.share = share;
       this.shareBitrate = bitrate;
       this.peers.forEach(peer => this.sendScreen(peer));
-      this.update({ screen: "live", screenInfo: info, localScreen: share.stream, screenShare: { quality, frameRate } });
+      this.annotations.startSharing(draw);
+      this.update({ screen: "live", screenInfo: info, localScreen: share.stream, watchingOwnScreen: false, screenShare: { quality, frameRate } });
       this.syncControls();
       playScreenSound();
       if (audio) void this.startScreenAudio(share);
@@ -608,6 +933,50 @@ export class Voice {
       this.update({ screen: "idle", error: voiceError(error) });
     }
   };
+
+  /**
+   * The web client: the browser's picker chooses what to share, and its
+   * stream (with the tab's or computer's audio, if shared) goes straight
+   * into the peer connections.
+   */
+  private async startBrowserScreen(request: ScreenRequest, options: {
+    quality: ScreenQuality; frameRate: ScreenFrameRate; audio: boolean; draw: DrawPolicy; bitrate: number;
+  }) {
+    const generation = this.generation;
+    const attempt = ++this.screenAttempt;
+    const current = () => generation === this.generation && attempt === this.screenAttempt;
+    this.update({ screen: "picking", error: "" });
+    let share: ScreenTrack | undefined;
+    try {
+      const captured = await browserScreen.start(request, options.audio, () => {
+        // The browser's own "Stop sharing" bar, or the shared window closed.
+        if (share && this.share === share) this.stopScreen();
+      });
+      if (!current()) { captured?.stop(); return; }
+      if (!captured) {
+        this.update({ screen: "idle" });
+        return;
+      }
+      share = { stream: captured.stream, track: captured.track, stop: captured.stop };
+      this.share = share;
+      this.shareBitrate = options.bitrate;
+      const audio = captured.audio;
+      if (audio) this.shareAudio = { track: audio, stop: () => audio.stop() };
+      this.peers.forEach(peer => this.sendScreen(peer));
+      this.annotations.startSharing(options.draw);
+      this.update({
+        screen: "live", screenInfo: captured.info, localScreen: share.stream, watchingOwnScreen: false,
+        screenShare: { quality: options.quality, frameRate: options.frameRate }, screenAudio: !!audio,
+        // Firefox and Safari share no audio; Chromium only when its picker's box is ticked.
+        ...(options.audio && !audio ? { error: voice.t("screenAudioBrowser") } : {}),
+      });
+      this.syncControls();
+      playScreenSound();
+    } catch (error) {
+      if (!current()) return;
+      this.update({ screen: "idle", error: voiceError(error) });
+    }
+  }
 
   /** Stops sharing, or closes the picker while it is open. */
   stopScreen = () => {
@@ -673,14 +1042,15 @@ export class Voice {
     });
     audio?.stop();
     share?.stop();
-    if (this.state.screen !== "idle" || this.state.localScreen || this.state.screenAudio || this.state.screenShare) {
-      this.update({ screen: "idle", screenInfo: null, localScreen: null, screenAudio: false, screenShare: null });
+    if (this.state.screen !== "idle" || this.state.localScreen || this.state.screenAudio || this.state.screenShare || this.state.watchingOwnScreen) {
+      this.update({ screen: "idle", screenInfo: null, localScreen: null, watchingOwnScreen: false, screenAudio: false, screenShare: null });
     }
   }
 
   private sendScreen(peer: Peer) {
     if (!this.share || peer.screenSender) return;
     peer.screenSender = this.sendVideo(peer, this.share, this.shareBitrate);
+    if (peer.screenPaused) void peer.screenSender.replaceTrack(null).catch(() => {});
     this.sendScreenAudio(peer);
   }
 
@@ -688,6 +1058,55 @@ export class Voice {
   private sendScreenAudio(peer: Peer) {
     if (!this.share || !this.shareAudio || peer.screenAudioSender) return;
     peer.screenAudioSender = this.sendVideo(peer, { stream: this.share.stream, track: this.shareAudio.track }, SCREEN_AUDIO_BITRATE);
+    if (peer.screenPaused || peer.screenAudioPaused) void peer.screenAudioSender.replaceTrack(null).catch(() => {});
+  }
+
+  /**
+   * A peer stopped (or resumed) receiving our screen: its senders go empty,
+   * so nothing is uploaded to it, without a renegotiation.
+   */
+  private pauseScreenFor(peer: Peer, paused: boolean) {
+    if (!!peer.screenPaused === paused) return;
+    peer.screenPaused = paused;
+    void peer.screenSender?.replaceTrack(paused ? null : this.share?.track ?? null).catch(() => {});
+    this.syncScreenAudioSender(peer);
+  }
+
+  /**
+   * A peer stopped (or resumed) playing our screen's audio: we stop sending
+   * it, so it is neither encoded nor decoded for nothing; the picture goes on.
+   */
+  private pauseScreenAudioFor(peer: Peer, paused: boolean) {
+    if (!!peer.screenAudioPaused === paused) return;
+    peer.screenAudioPaused = paused;
+    this.syncScreenAudioSender(peer);
+  }
+
+  private syncScreenAudioSender(peer: Peer) {
+    const off = peer.screenPaused || peer.screenAudioPaused;
+    void peer.screenAudioSender?.replaceTrack(off ? null : this.shareAudio?.track ?? null).catch(() => {});
+  }
+
+  /**
+   * Stops (or resumes) receiving a peer's screen: it stops sending it to us,
+   * which saves our connection; the others go on seeing it.
+   */
+  setScreenPaused = (peerId: string, paused: boolean) => {
+    if (!!this.state.pausedScreens[peerId] === paused) return;
+    const { [peerId]: _, ...rest } = this.state.pausedScreens;
+    this.update({ pausedScreens: paused ? { ...rest, [peerId]: true } : rest });
+    this.sendScreenPause(peerId, paused);
+    this.applyScreenVolume(peerId);
+  };
+
+  /** Shows (or hides) our own screen in the call view; the others go on receiving it. */
+  watchOwnScreen = (watching: boolean) => {
+    if (this.state.watchingOwnScreen !== watching) this.update({ watchingOwnScreen: watching });
+  };
+
+  private sendScreenPause(peerId: string, paused: boolean) {
+    try { this.send({ type: "voice.signal", peerId, data: { screenPaused: paused } }); }
+    catch { /* Sent again once the connection is back. */ }
   }
 
   /** The screen expanded in the call view (picture-in-picture shows it first). */
@@ -723,18 +1142,254 @@ export class Voice {
     }
   }
 
+  /**
+   * Our volume for a peer's screen audio right now: 0 unless its screen is the
+   * one in focus. The others keep their volume for when they return to it.
+   */
+  private screenVolume(peerId: string) {
+    // Older clients keep sending a screen we stopped receiving: keep it silent.
+    if (this.state.pausedScreens[peerId] || audibleScreen(this.state) !== peerId) return 0;
+    const userId = this.state.participants.find(p => p.peerId === peerId)?.user.id;
+    return effectiveVolume(userId ? this.state.screenVolumes[userId] : undefined);
+  }
+
+  /** Whether a peer's screen audio would be heard; if not, it is not even sent to us. */
+  private screenAudible(peerId: string) {
+    return !this.state.deafened && this.screenVolume(peerId) * this.state.input.outputVolume > 0;
+  }
+
+  /**
+   * Asks each person sharing a screen to stop sending us its audio while it
+   * would not play here (out of focus, silenced, or we are deafened), and to
+   * send it again once it would. Older clients ignore it: their audio still
+   * arrives, and stays silent.
+   */
+  private syncScreenAudio() {
+    if (!this.joined || !this.peerId) return;
+    const sharing = new Set(this.state.participants.filter(p => p.screen && p.peerId !== this.peerId).map(p => p.peerId));
+    for (const peerId of this.screenAudioOff) {
+      // Who left forgets what we asked; who just stopped sharing keeps it until it shares again.
+      if (!this.state.participants.some(p => p.peerId === peerId)) this.screenAudioOff.delete(peerId);
+    }
+    for (const peerId of sharing) {
+      const off = !this.screenAudible(peerId);
+      if (off !== this.screenAudioOff.has(peerId)) this.sendScreenAudioPause(peerId, off);
+    }
+  }
+
+  private sendScreenAudioPause(peerId: string, paused: boolean) {
+    try { this.send({ type: "voice.signal", peerId, data: { screenAudioPaused: paused } }); }
+    catch { return; /* Tried again at the next change. */ }
+    if (paused) this.screenAudioOff.add(peerId);
+    else this.screenAudioOff.delete(peerId);
+  }
+
+  /** A new connection on the other side forgets what we asked it. */
+  private resendScreenRequests(peerId: string) {
+    if (this.state.pausedScreens[peerId]) this.sendScreenPause(peerId, true);
+    if (this.screenAudioOff.has(peerId)) this.sendScreenAudioPause(peerId, true);
+  }
+
   /** Applies our volume for a peer's screen audio to what plays it now. */
   private applyScreenVolume(peerId: string) {
-    const userId = this.state.participants.find(p => p.peerId === peerId)?.user.id;
-    const volume = effectiveVolume(userId ? this.state.screenVolumes[userId] : undefined);
+    const volume = this.screenVolume(peerId);
     if (this.nativeId !== undefined) {
       if (this.nativeStates.has(peerId)) void nativeCall.setScreenVolume(peerId, volume).catch(() => {});
       return;
     }
     const element = this.peers.get(peerId)?.screenAudio;
     if (!element) return;
-    element.volume = volume;
-    element.muted = this.state.deafened || volume === 0;
+    // The engine applies the call's volume itself; here it multiplies.
+    const played = volume * this.state.input.outputVolume;
+    element.volume = played;
+    element.muted = this.state.deafened || played === 0;
+    // Silent, it stops playing altogether: the browser stops pulling (and decoding) it.
+    if (element.muted) element.pause();
+    else if (element.paused) this.playScreenAudio(peerId, element);
+  }
+
+  private playScreenAudio(peerId: string, element: HTMLAudioElement) {
+    const peer = this.peers.get(peerId);
+    void element.play()?.catch(() => {
+      if (peer && this.peers.get(peerId) === peer && !element.muted) this.update({ playbackBlocked: true });
+    });
+  }
+
+  /**
+   * Changes the input mode, sensitivity or volumes: saved, and applied to
+   * the ongoing call right away.
+   */
+  setInputSettings = (change: Partial<InputSettings>) => {
+    const input = sanitizeInput({ ...this.state.input, ...change });
+    saveInputSettings(input);
+    this.update({ input });
+    const gate = gateSettings(input);
+    this.mic?.settings(gate);
+    if (this.nativeId !== undefined) {
+      void nativeCall.setInputSettings(gate).catch(() => {});
+      void nativeCall.setOutputVolume(input.outputVolume).catch(() => {});
+    }
+    for (const id of this.nativeId !== undefined ? [] : this.peers.keys()) {
+      this.applyVoiceVolume(id);
+      this.applyScreenVolume(id);
+    }
+    this.syncPtt();
+  };
+
+  /**
+   * The microphone level in dBFS (after its volume, before the gate), about
+   * every 50 ms while in a call, for the settings meter. Returns the
+   * unsubscribe.
+   */
+  onInputLevel = (listener: (db: number) => void) => {
+    this.levelListeners.add(listener);
+    if (this.levelListeners.size === 1) {
+      this.mic?.onLevel(peak => this.emitLevel(decibels(peak)));
+      if (this.nativeId !== undefined) void nativeCall.meter(true).catch(() => {});
+    }
+    return () => {
+      this.levelListeners.delete(listener);
+      if (this.levelListeners.size) return;
+      this.mic?.onLevel(null);
+      if (this.nativeId !== undefined) void nativeCall.meter(false).catch(() => {});
+    };
+  };
+
+  private emitLevel(db: number) {
+    this.levelListeners.forEach(listener => listener(db));
+  }
+
+  /** Binds the push-to-talk shortcut while in a call in that mode, and releases it otherwise. */
+  private syncPtt() {
+    const shortcut = this.state.channel && this.mediaReady && this.state.input.mode === "ptt" ? this.state.input.shortcut : "";
+    if (shortcut === this.pttShortcut) return;
+    const previous = this.pttShortcut;
+    this.pttShortcut = shortcut;
+    const attempt = ++this.pttAttempt;
+    this.pttHeld = { global: false, window: false };
+    this.syncTalking();
+    if (this.state.pttTrigger !== null || this.state.pttError) this.update({ pttTrigger: null, pttError: "" });
+    if (!nativePtt.available()) return;
+    if (!shortcut) {
+      if (previous) void nativePtt.unbind().catch(() => {});
+      return;
+    }
+    void nativePtt.bind(shortcut, pressed => {
+      if (attempt !== this.pttAttempt) return;
+      this.pttHeld.global = pressed;
+      this.syncTalking();
+    }).then(
+      binding => { if (attempt === this.pttAttempt) this.update({ pttTrigger: binding.trigger }); },
+      error => { if (attempt === this.pttAttempt) this.update({ pttError: nativeErrorMessage(error) }); },
+    );
+  }
+
+  /** The window's own keys: push-to-talk while it has the focus, wherever the global one fails. */
+  private pttKeyDown = (event: KeyboardEvent) => {
+    if (!this.pttShortcut || event.repeat || acceleratorFrom(event) !== this.pttShortcut) return;
+    this.pttHeld.window = true;
+    this.syncTalking();
+  };
+  private pttKeyUp = (event: KeyboardEvent) => {
+    if (!this.pttShortcut || event.code !== acceleratorKey(this.pttShortcut)) return;
+    this.pttHeld.window = false;
+    this.syncTalking();
+  };
+  /** The window loses the focus: its keyup would never come. */
+  private pttBlur = () => {
+    if (!this.pttHeld.window) return;
+    this.pttHeld.window = false;
+    this.syncTalking();
+  };
+
+  private syncTalking() {
+    const talking = this.pttHeld.global || this.pttHeld.window;
+    if (talking === this.state.talking) return;
+    this.update({ talking });
+    this.mic?.hold(talking);
+    if (this.nativeId !== undefined) void nativeCall.pushToTalk(talking).catch(() => {});
+  }
+
+  /** Our volume (0 to 2) for someone's voice; their screen audio keeps its own. */
+  setVoiceVolume = (userId: string, volume: number) => {
+    const clamped = Number.isFinite(volume) ? Math.min(MAX_VOICE_VOLUME, Math.max(0, volume)) : 1;
+    const previous = this.state.voiceVolumes[userId] ?? DEFAULT_VOICE_VOLUME;
+    this.saveVoiceVolume(userId, { ...previous, volume: clamped });
+  };
+
+  /** Silences someone's voice for us only; nobody is told. */
+  toggleVoiceMute = (userId: string) => {
+    const previous = this.state.voiceVolumes[userId] ?? DEFAULT_VOICE_VOLUME;
+    this.saveVoiceVolume(userId, { ...previous, muted: !previous.muted });
+  };
+
+  private saveVoiceVolume(userId: string, setting: VoiceVolume) {
+    const voiceVolumes = { ...this.state.voiceVolumes, [userId]: setting };
+    savePreference("voiceVolumes", JSON.stringify(voiceVolumes));
+    this.update({ voiceVolumes });
+    for (const participant of this.state.participants) {
+      if (participant.user.id === userId && participant.peerId !== this.peerId) this.applyVoiceVolume(participant.peerId);
+    }
+  }
+
+  /**
+   * What a peer's voice plays at for us: 0 while we silenced them or the
+   * moderation did (a modified app could keep sending it), else our volume.
+   */
+  private voiceLevel(peerId: string) {
+    const participant = this.state.participants.find(p => p.peerId === peerId);
+    if (!participant) return 1;
+    if (participant.serverMuted) return 0;
+    return effectiveVolume(this.state.voiceVolumes[participant.user.id]);
+  }
+
+  /** Applies our volume for a peer's voice to what plays it now. */
+  private applyVoiceVolume(peerId: string) {
+    const level = this.voiceLevel(peerId);
+    if (this.nativeId !== undefined) {
+      if (this.nativeStates.has(peerId)) void nativeCall.setVoiceVolume(peerId, level).catch(() => {});
+      return;
+    }
+    // The engine applies the call's volume itself; here it multiplies.
+    const volume = level * this.state.input.outputVolume;
+    const peer = this.peers.get(peerId);
+    if (!peer) return;
+    peer.audio.muted = this.state.deafened || volume === 0;
+    if (volume <= 1 || !peer.voice || !this.context) {
+      if (peer.boost) this.endBoost(peer);
+      peer.audio.volume = Math.min(1, volume);
+      return;
+    }
+    // A media element plays at most 100%: above it, the voice goes through a gain.
+    if (!peer.boost) {
+      const source = this.context.createMediaStreamSource(peer.voice);
+      const gain = this.context.createGain();
+      const output = this.context.createMediaStreamDestination();
+      source.connect(gain).connect(output);
+      // Chromium only feeds a received stream to Web Audio while an element plays it.
+      const keepalive = new Audio();
+      keepalive.muted = true;
+      keepalive.srcObject = peer.voice;
+      void keepalive.play().catch(() => {});
+      peer.boost = { source, gain, keepalive };
+      peer.audio.srcObject = output.stream;
+      void peer.audio.play().catch(() => {});
+    }
+    peer.boost.gain.gain.value = volume;
+    peer.audio.volume = 1;
+  }
+
+  private endBoost(peer: Peer) {
+    if (!peer.boost) return;
+    peer.boost.source.disconnect();
+    peer.boost.gain.disconnect();
+    peer.boost.keepalive.pause();
+    peer.boost.keepalive.srcObject = null;
+    peer.boost = undefined;
+    if (peer.voice) {
+      peer.audio.srcObject = peer.voice;
+      void peer.audio.play().catch(() => {});
+    }
   }
 
   private sendCamera(peer: Peer) {
@@ -804,7 +1459,7 @@ export class Voice {
         const inputs = (await navigator.mediaDevices?.enumerateDevices() ?? []).filter(device => device.kind === "videoinput");
         found = inputs.length;
         cameras = inputs.filter(device => device.deviceId)
-          .map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Webcam ${index + 1}` }));
+          .map((device, index) => ({ deviceId: device.deviceId, label: device.label || voice.t("webcamN", { n: index + 1 }) }));
       }
       const chosen = cameras.find(camera => camera.deviceId === this.state.cameraId);
       // Before camera access the browser hides the IDs: a chosen one can't be told missing then.
@@ -871,24 +1526,43 @@ export class Voice {
     const quality = CAMERA_QUALITIES[this.state.cameraQuality];
     const current = () => generation === this.generation && attempt === this.cameraAttempt;
     this.update({ camera: "starting", cameraError: "" });
+    const withEffect = effectInCalls();
+    this.cameraEffectOn = withEffect;
     try {
       if (this.nativeId !== undefined) {
         const claim: CameraClaim = nativeCamera.claim(() => {
           if (this.cameraClaim !== claim) return;
           this.cameraClaim = undefined;
           this.endCamera();
-          this.update({ cameraError: CAMERA_TAKEN });
+          this.update({ cameraError: voice.t("cameraTakenByTest") });
           this.syncControls();
         });
         this.cameraClaim = claim;
-        const info = await nativeCamera.startForCall(this.state.cameraId, quality.height);
+        // With the effect the page draws every frame from the camera's JPEGs, so no raw frames are needed.
+        const info = withEffect
+          ? await nativeCamera.start(this.state.cameraId)
+          : await nativeCamera.startForCall(this.state.cameraId, quality.height);
         if (!current()) { nativeCamera.releaseLate(); return; }
         this.nativeCamera = true;
-        await nativeCall.startCamera(Math.min(CAMERA_FRAME_RATE, Math.round(info.frameRate) || CAMERA_FRAME_RATE), quality.bitrate);
+        await nativeCall.startCamera(Math.min(CAMERA_FRAME_RATE, Math.round(info.frameRate) || CAMERA_FRAME_RATE), quality.bitrate, withEffect);
         if (!current()) { void nativeCall.stopCamera().catch(() => {}); return; }
-        this.update({ camera: "live", localCamera: { pull: nativeCamera.frame } });
+        let pull: FramePull = nativeCamera.frame;
+        if (withEffect) {
+          const loop: NativeEffectLoop = new NativeEffectLoop(nativeCamera.frame, {
+            maxHeight: quality.height,
+            push: nativeCall.pushCameraFrame,
+            onError: message => {
+              if (this.cameraEffect !== loop) return;
+              this.stopCamera();
+              this.cameraFailed(new Error(message));
+            },
+          });
+          this.cameraEffect = loop;
+          pull = loop.pull;
+        }
+        this.update({ camera: "live", localCamera: { pull } });
       } else {
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error("A câmera não está disponível neste ambiente.");
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error(voice.t("cameraUnavailableHere"));
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
           video: {
@@ -899,17 +1573,19 @@ export class Voice {
         });
         if (!current()) { stopStream(stream); return; }
         const track = stream.getVideoTracks()[0];
-        if (!track) { stopStream(stream); throw new Error("A webcam não forneceu uma faixa de vídeo."); }
+        if (!track) { stopStream(stream); throw new Error(voice.t("cameraNoTrack")); }
         // Favors smooth motion over detail when the bandwidth is short.
         track.contentHint = "motion";
         track.onended = () => {
-          if (this.cameraShare?.track !== track) return;
+          if (this.cameraShare?.source !== stream) return;
           this.stopCamera();
-          this.cameraFailed(CAMERA_LOST);
+          this.cameraFailed(voice.t("cameraLost"));
         };
-        this.cameraShare = { stream, track };
+        const effect = withEffect ? effectTrack(track) : undefined;
+        if (effect) effect.track.contentHint = "motion";
+        this.cameraShare = { stream: effect?.stream ?? stream, track: effect?.track ?? track, source: stream, effect };
         this.peers.forEach(peer => this.sendCamera(peer));
-        this.update({ camera: "live", localCamera: stream });
+        this.update({ camera: "live", localCamera: this.cameraShare.stream });
       }
       this.syncControls();
     } catch (error) {
@@ -933,6 +1609,8 @@ export class Voice {
       this.nativeCamera = false;
       void nativeCall.stopCamera().catch(() => {});
     }
+    this.cameraEffect?.stop();
+    this.cameraEffect = undefined;
     const claim = this.cameraClaim;
     this.cameraClaim = undefined;
     claim?.release();
@@ -945,25 +1623,38 @@ export class Voice {
       peer.cameraSender = undefined;
     });
     if (share) {
-      share.track.onended = null;
-      stopStream(share.stream);
+      share.source.getVideoTracks().forEach(track => { track.onended = null; });
+      // The effect stops the camera it draws from.
+      if (share.effect) share.effect.stop();
+      else stopStream(share.stream);
     }
     if (this.state.camera !== "idle" || this.state.localCamera) this.update({ camera: "idle", localCamera: null });
   }
 
   /** Sets (or, without a value, removes) the round trip to a peer. */
   private peerLatency(id: string, ms?: number | null) {
-    const { [id]: previous, ...rest } = this.state.latency;
-    if (typeof ms === "number") { if (ms !== previous) this.update({ latency: { ...rest, [id]: ms } }); }
-    else if (previous !== undefined) this.update({ latency: rest });
+    const { [id]: previous, ...rest } = this.latency.peers;
+    if (typeof ms === "number") { if (ms !== previous) this.setLatency({ peers: { ...rest, [id]: ms } }); }
+    else if (previous !== undefined) this.setLatency({ peers: rest });
   }
 
-  /** Reads every webview peer connection's round trip. */
+  /** Sets (or, without one, removes) how the media reaches a peer. */
+  private peerRoute(id: string, route?: ConnectionRoute | null) {
+    const { [id]: previous, ...rest } = this.latency.routes;
+    if (route) {
+      if (route.family !== previous?.family || route.relay !== previous?.relay) this.setLatency({ routes: { ...rest, [id]: route } });
+    } else if (previous) this.setLatency({ routes: rest });
+  }
+
+  /** Reads every webview peer connection's round trip and route. */
   private async measureLatency() {
     await Promise.all([...this.peers].map(async ([id, peer]) => {
       try {
-        const ms = roundTripMs(await peer.pc.getStats());
-        if (this.peers.get(id) === peer && ms !== null) this.peerLatency(id, ms);
+        const stats = await peer.pc.getStats();
+        if (this.peers.get(id) !== peer) return;
+        const ms = roundTripMs(stats);
+        if (ms !== null) this.peerLatency(id, ms);
+        this.peerRoute(id, connectionRoute(stats));
       } catch { /* The connection is closing. */ }
     }));
   }
@@ -992,10 +1683,14 @@ export class Voice {
         if (event.state === "connected") {
           clearTimeout(timer);
           this.nativeTimers.delete(id);
+          this.resendScreenRequests(id);
+          // The engine forgets a peer's volumes when its connection closes.
+          this.applyVoiceVolume(id);
+          this.applyScreenVolume(id);
         } else if ((event.state === "failed" || event.state === "disconnected") && !timer) {
           // The engine restarts ICE itself; give it the browser's grace period.
           this.nativeTimers.set(id, setTimeout(() => {
-            if (this.nativeStates.has(id)) this.fail("Não foi possível restabelecer o áudio. Verifique a conexão e a configuração TURN do servidor.");
+            if (this.nativeStates.has(id)) this.fail(voice.t("audioRestoreFailed"));
           }, 20_000));
         }
         this.connectionState();
@@ -1004,8 +1699,14 @@ export class Voice {
       case "latency":
         if (this.nativeStates.has(event.peerId)) this.peerLatency(event.peerId, event.ms);
         return;
+      case "route":
+        if (this.nativeStates.has(event.peerId)) this.peerRoute(event.peerId, event.route);
+        return;
       case "speaking":
-        if (event.peerIds.join() !== this.state.speaking.join()) this.update({ speaking: event.peerIds });
+        this.setSpeaking(event.peerIds);
+        return;
+      case "inputLevel":
+        this.emitLevel(event.db);
         return;
       case "video": {
         const { peerId: id, source } = event;
@@ -1036,6 +1737,7 @@ export class Voice {
       clearTimeout(this.nativeTimers.get(id));
       this.nativeTimers.delete(id);
       this.peerLatency(id);
+      this.peerRoute(id);
       this.remoteVideo("screen", id);
       this.remoteVideo("camera", id);
     }
@@ -1060,24 +1762,68 @@ export class Voice {
       if (this.nativeId !== undefined) {
         await nativeCall.setInput(inputId);
         if (generation !== this.generation) return;
-      } else if (this.stream) {
-        const next = await this.capture(inputId);
-        if (generation !== this.generation) { next.getTracks().forEach(t => t.stop()); return; }
-        const previous = this.stream;
-        this.stream = next;
-        this.prepareTracks(next);
-        try {
-          await Promise.all([...this.peers.values()].map(peer =>
-            peer.pc.getSenders().find(sender => sender.track?.kind === "audio")?.replaceTrack(next.getAudioTracks()[0])));
-        } finally { previous.getTracks().forEach(track => track.stop()); }
-        if (generation !== this.generation) return;
-        this.analyse(this.peerId, next);
+      } else if (this.mic) {
+        if (!await this.reopenMic(inputId, generation)) return;
       }
       try { localStorage.setItem("noxxie.voice.input", inputId); } catch { /* Optional preference. */ }
       this.update({ inputId, error: "" });
     } catch (error) {
       if (generation === this.generation) this.update({ error: voiceError(error) });
-    } finally { if (generation === this.generation) this.update({ deviceBusy: false }); }
+    } finally { this.deviceDone(generation); }
+  };
+
+  /**
+   * Opens the microphone again (another device, or other processing) and
+   * sends it to every peer in place of the current one. False when the call
+   * was left meanwhile.
+   */
+  private async reopenMic(inputId: string, generation: number) {
+    const next = await this.openMic(inputId, generation);
+    if (!next) return false;
+    const previous = this.mic;
+    this.useMic(next);
+    try {
+      await Promise.all([...this.peers.values()].map(peer =>
+        peer.pc.getSenders().find(sender => sender.track?.kind === "audio")?.replaceTrack(next.stream.getAudioTracks()[0])));
+    } finally { previous?.stop(); }
+    if (generation !== this.generation) return false;
+    this.analyse(this.peerId, next.stream);
+    return true;
+  }
+
+  /** Ends a device change; processing switched meanwhile applies now. */
+  private deviceDone(generation: number) {
+    if (generation !== this.generation) return;
+    this.update({ deviceBusy: false });
+    if (this.processingPending) {
+      this.processingPending = false;
+      void this.setProcessing({});
+    }
+  }
+
+  /**
+   * Turns echo cancellation, noise suppression or automatic gain on or off:
+   * saved, and applied to the ongoing call right away. The native engine
+   * switches from its next block; WebView2 only applies them when the
+   * microphone opens, so it is reopened (a moment of silence).
+   */
+  setProcessing = async (change: Partial<AudioProcessing>) => {
+    const processing = { ...audioProcessing(), ...change };
+    saveAudioProcessing(processing);
+    if (this.nativeId !== undefined) {
+      await nativeCall.setProcessing(processing).catch(() => {});
+      return;
+    }
+    if (!this.mic) return;
+    // A device change in progress may have opened with the old switches.
+    if (this.state.deviceBusy) { this.processingPending = true; return; }
+    const generation = this.generation;
+    this.update({ deviceBusy: true });
+    try {
+      await this.reopenMic(this.state.inputId, generation);
+    } catch (error) {
+      if (generation === this.generation) this.update({ error: voiceError(error) });
+    } finally { this.deviceDone(generation); }
   };
 
   setOutput = async (outputId: string) => {
@@ -1097,67 +1843,153 @@ export class Voice {
 
   private async sink(audio: HTMLAudioElement, id: string) {
     if ("setSinkId" in audio) await audio.setSinkId(id);
-    else if (id) throw new Error("Este ambiente usa a saída padrão do sistema. Selecione “Padrão do sistema”.");
+    else if (id) throw new Error(voice.t("defaultOutputOnlySelect"));
   }
 
   resumePlayback = async () => {
     try {
       await this.context?.resume();
-      await Promise.all([...this.peers.values()].flatMap(peer => [peer.audio.play(), ...(peer.screenAudio ? [peer.screenAudio.play()] : [])]));
+      await Promise.all([...this.peers.values()].flatMap(peer => [peer.audio.play(), ...(peer.screenAudio && !peer.screenAudio.muted ? [peer.screenAudio.play()] : [])]));
       this.update({ playbackBlocked: false });
-    } catch { this.update({ error: "Não foi possível reproduzir o áudio. Verifique a saída selecionada." }); }
+    } catch { this.update({ error: voice.t("playbackFailed") }); }
   };
 
   private event(event: RealtimeEvent) {
     const channel = this.state.channel;
-    if (event.type === "ready" && this.state.status === "reconnecting" && channel) void this.join(channel);
+    if (event.type === "ready" && (this.state.status === "reconnecting" || this.droppedAt) && channel) {
+      // The API restarted and kept our id: the call goes on. Otherwise (the
+      // same API saw us leave, or we were gone too long) it starts over.
+      if (this.droppedAt && event.peerId === this.peerId && Date.now() - this.droppedAt <= RESUME_WINDOW_MS) this.resume(channel);
+      else void this.join(channel);
+    }
     if (!channel) return;
     if (event.type === "error" && event.operation === "voice.join") this.fail(event.message);
     if (event.type === "voice.left" && event.channelId === channel.id && this.joined) {
       this.leave();
-      if (event.reason === "replaced") this.update({ error: "Sua chamada foi aberta em outra aba ou dispositivo." });
+      if (event.reason === "replaced") this.update({ error: voice.t("callReplaced") });
+      if (event.reason === "moved") {
+        void this.join(event.to);
+        this.notify(voice.t("movedYou", { name: event.by.name, room: event.to.name }));
+      }
+      if (event.reason === "disconnected") {
+        playLeaveSound();
+        this.notify(voice.t("disconnectedYou", { name: event.by.name }));
+      }
     }
     if (event.type === "voice.joined" && event.channelId === channel.id && this.mediaReady) {
+      const resumed = this.droppedAt > 0 && this.joined && event.peerId === this.peerId;
+      this.droppedAt = 0;
       this.peerId = event.peerId;
       this.joined = true;
       // Same cue the others in the call hear; automatic reconnects stay silent.
       if (this.announceJoin && !this.state.deafened) playVoiceConnectSound();
       this.announceJoin = false;
       this.update({ peerId: event.peerId });
-      // The webview lists webcams without asking; Linux's portal would ask, so it waits for the camera button.
-      if (!this.state.native) void this.listCameras().catch(() => {});
-      if (this.stream) this.analyse(this.peerId, this.stream);
+      if (!resumed) {
+        // The webview lists webcams without asking; Linux's portal would ask, so it waits for the camera button.
+        if (!this.state.native) void this.listCameras().catch(() => {});
+        if (this.stream) this.analyse(this.peerId, this.stream);
+      }
       this.participants(event.participants);
+      // The new API process only knows we joined: tell it the microphone, screen and camera.
+      if (resumed) {
+        this.syncControls();
+        this.connectionState();
+      }
       if (this.nativeId === undefined && !this.latencyTimer) {
         this.latencyTimer = setInterval(() => void this.measureLatency(), LATENCY_EVERY_MS);
       }
     }
     if (event.type === "voice.participants" && event.channelId === channel.id && this.joined) this.participants(event.participants);
+    if (event.type === "voice.signal" && event.channelId === channel.id && this.joined && typeof event.data.screenPaused === "boolean") {
+      this.pausedBy(event.peerId, event.data.screenPaused);
+    }
     if (event.type === "voice.signal" && event.channelId === channel.id && this.joined && this.nativeId !== undefined) {
       if (!this.nativeStates.has(event.peerId)) return;
-      void nativeCall.signal(event.peerId, event.data).catch(error => this.fail(`Falha ao negociar o áudio: ${voiceError(error)}`));
+      void nativeCall.signal(event.peerId, event.data).catch(error => this.fail(voice.t("negotiationFailed", { error: voiceError(error) })));
       return;
     }
     if (event.type === "voice.signal" && event.channelId === channel.id && this.joined) {
       const peer = this.peers.get(event.peerId);
       if (!peer) return;
       peer.queue = peer.queue.then(() => this.signal(event.peerId, peer, event.data)).catch(error => {
-        if (this.peers.get(event.peerId) === peer) this.fail(`Falha ao negociar o áudio: ${voiceError(error)}`);
+        if (this.peers.get(event.peerId) === peer) this.fail(voice.t("negotiationFailed", { error: voiceError(error) }));
       });
     }
   }
 
-  private participants(participants: VoiceParticipant[]) {
-    this.update({ participants });
+  /** Follows who stopped receiving our screen, to count who watches it. */
+  private pausedBy(peerId: string, paused: boolean) {
+    if (!!this.state.screenPausedBy[peerId] === paused) return;
+    const { [peerId]: _, ...rest } = this.state.screenPausedBy;
+    this.update({ screenPausedBy: paused ? { ...rest, [peerId]: true } : rest });
+  }
+
+  /** Back in the call after the API restarted, with the peer connections we kept. */
+  private resume(channel: Channel) {
+    try {
+      this.send({ type: "voice.join", channelId: channel.id, muted: this.state.muted || this.state.deafened, deafened: this.state.deafened, resume: true });
+    } catch { return; /* Dropped again: the next connection tries once more. */ }
+    this.graceUntil = Date.now() + RESUME_GRACE_MS;
+  }
+
+  /**
+   * During the grace after resuming, keeps the peers still connected to us
+   * that the API doesn't list yet: their apps are reconnecting too.
+   */
+  private withPending(listed: VoiceParticipant[]) {
+    const wait = this.graceUntil - Date.now();
+    if (wait <= 0) return listed;
+    const pending = this.state.participants.filter(p =>
+      p.peerId !== this.peerId && !listed.some(l => l.peerId === p.peerId) && this.peerAlive(p.peerId));
+    if (!pending.length) return listed;
+    clearTimeout(this.graceTimer);
+    // Whoever is still missing when the grace ends is gone.
+    this.graceTimer = setTimeout(() => { if (this.joined) this.participants(this.listed); }, wait);
+    return [...listed, ...pending].sort((a, b) => (a.peerId < b.peerId ? -1 : a.peerId > b.peerId ? 1 : 0));
+  }
+
+  private peerAlive(id: string) {
+    const state = this.nativeId !== undefined ? this.nativeStates.get(id) : this.peers.get(id)?.pc.connectionState;
+    return !!state && state !== "failed" && state !== "closed";
+  }
+
+  private participants(listed: VoiceParticipant[]) {
+    this.listed = listed;
+    const participants = this.withPending(listed);
+    const serverMuted = !!participants.find(p => p.peerId === this.peerId)?.serverMuted;
+    const silenced = serverMuted && !this.state.serverMuted;
+    const freed = !serverMuted && this.state.serverMuted;
+    this.update({ participants, serverMuted });
+    // Before any new peer: a silenced microphone never reaches it.
+    if (silenced || freed) this.applyMic();
+    if (silenced) this.notify(voice.t("moderationMutedYou"));
+    if (freed) this.notify(voice.t("moderationFreedYou"));
+    for (const id of Object.keys(this.state.screenPausedBy)) {
+      if (!participants.some(p => p.peerId === id)) this.pausedBy(id, false);
+    }
+    // A screen that ended (or a peer that left) comes back unpaused next time.
+    const paused = Object.keys(this.state.pausedScreens);
+    const ended = paused.filter(id => !participants.some(p => p.peerId === id && p.screen));
+    if (ended.length) {
+      const pausedScreens = { ...this.state.pausedScreens };
+      for (const id of ended) {
+        delete pausedScreens[id];
+        if (participants.some(p => p.peerId === id)) this.sendScreenPause(id, false);
+      }
+      this.update({ pausedScreens });
+    }
     const ids = new Set(participants.filter(p => p.peerId !== this.peerId).map(p => p.peerId));
     if (this.nativeId !== undefined) {
       this.nativePeers(ids);
-      ids.forEach(id => this.applyScreenVolume(id));
+      ids.forEach(id => { this.applyVoiceVolume(id); this.applyScreenVolume(id); });
       this.connectionState();
       return;
     }
     for (const id of this.peers.keys()) if (!ids.has(id)) this.removePeer(id);
     for (const id of ids) if (!this.peers.has(id)) this.addPeer(id);
+    // Someone may have been silenced or freed by the moderation.
+    ids.forEach(id => this.applyVoiceVolume(id));
     this.connectionState();
   }
 
@@ -1201,10 +2033,13 @@ export class Voice {
         return;
       }
       const stream = event.streams[0] || new MediaStream([event.track]);
+      this.endBoost(peer);
+      peer.voice = stream;
       audio.srcObject = stream;
+      this.applyVoiceVolume(id);
       this.analyse(id, stream);
       void this.sink(audio, this.state.outputId).catch(() => {
-        this.update({ error: "Saída selecionada indisponível; usando a saída padrão.", outputId: "" });
+        this.update({ error: voice.t("outputFallback"), outputId: "" });
         return this.sink(audio, "").catch(() => {});
       });
       void audio.play().catch(() => {
@@ -1213,11 +2048,16 @@ export class Voice {
     };
     pc.onconnectionstatechange = () => {
       if (this.peers.get(id) !== peer) return;
-      if (pc.connectionState === "connected") { clearTimeout(peer.timer); peer.timer = undefined; }
+      if (pc.connectionState === "connected") {
+        clearTimeout(peer.timer);
+        peer.timer = undefined;
+        // A new connection on the other side forgets what we asked it.
+        this.resendScreenRequests(id);
+      }
       if ((pc.connectionState === "failed" || pc.connectionState === "disconnected") && !peer.timer) {
         pc.restartIce();
         peer.timer = setTimeout(() => {
-          if (this.peers.get(id) === peer) this.fail("Não foi possível restabelecer o áudio. Verifique a conexão e a configuração TURN do servidor.");
+          if (this.peers.get(id) === peer) this.fail(voice.t("audioRestoreFailed"));
         }, 20_000);
       }
       this.connectionState();
@@ -1233,16 +2073,16 @@ export class Voice {
     element.autoplay = true;
     element.srcObject = new MediaStream([track]);
     peer.screenAudio = element;
-    this.applyScreenVolume(id);
     void this.sink(element, this.state.outputId).catch(() => this.sink(element, "").catch(() => {}));
-    void element.play().catch(() => {
-      if (this.peers.get(id) === peer) this.update({ playbackBlocked: true });
-    });
+    // Plays it only while it is heard (the screen in focus).
+    this.applyScreenVolume(id);
   }
 
   private async signal(id: string, peer: Peer, data: SignalPayload) {
     if (this.peers.get(id) !== peer) return;
     const pc = peer.pc;
+    if (typeof data.screenPaused === "boolean") { this.pauseScreenFor(peer, data.screenPaused); return; }
+    if (typeof data.screenAudioPaused === "boolean") { this.pauseScreenAudioFor(peer, data.screenAudioPaused); return; }
     // Before the description: its tracks arrive while it is applied.
     if (data.streams) peer.streams = { ...peer.streams, ...data.streams };
     if (data.description) {
@@ -1277,7 +2117,8 @@ export class Voice {
   }
 
   private connectionState() {
-    if (!this.joined) return;
+    // Resuming: stays "reconnecting" until the API takes us back.
+    if (!this.joined || this.droppedAt) return;
     const connected = this.nativeId !== undefined
       ? [...this.nativeStates.values()].every(state => state === "connected")
       : [...this.peers.values()].every(peer => peer.pc.connectionState === "connected");
@@ -1287,7 +2128,7 @@ export class Voice {
       this.update({ status: "connected" });
     } else {
       this.update({ status: "connecting" });
-      if (!this.deadline) this.deadline = setTimeout(() => this.fail("Não foi possível conectar o áudio entre os participantes. Verifique a rede e o TURN."), 30_000);
+      if (!this.deadline) this.deadline = setTimeout(() => this.fail(voice.t("peersFailed")), 30_000);
     }
   }
 
@@ -1298,17 +2139,19 @@ export class Voice {
     const analyser = this.context.createAnalyser();
     analyser.fftSize = 512;
     source.connect(analyser);
-    this.analysers.set(id, { source, analyser });
+    // Read into the same buffer every 150 ms instead of allocating one each time.
+    this.analysers.set(id, { source, analyser, samples: new Float32Array(analyser.fftSize) });
     if (!this.meter) this.meter = setInterval(() => {
       const speaking: string[] = [];
-      this.analysers.forEach(({ analyser }, peerId) => {
+      this.analysers.forEach(({ analyser, samples }, peerId) => {
         if (peerId === this.peerId && (this.state.muted || this.state.deafened)) return;
-        const samples = new Float32Array(analyser.fftSize);
         analyser.getFloatTimeDomainData(samples);
-        const rms = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+        let sum = 0;
+        for (const value of samples) sum += value * value;
+        const rms = Math.sqrt(sum / samples.length);
         if (rms > 0.015) speaking.push(peerId);
       });
-      if (speaking.join() !== this.state.speaking.join()) this.update({ speaking });
+      this.setSpeaking(speaking);
     }, 150);
   }
 
@@ -1328,16 +2171,21 @@ export class Voice {
     peer.pc.onnegotiationneeded = null;
     peer.pc.onconnectionstatechange = null;
     peer.pc.close();
+    peer.voice = undefined;
+    this.endBoost(peer);
     peer.audio.pause();
     peer.audio.srcObject = null;
     peer.screenAudio?.pause();
     if (peer.screenAudio) peer.screenAudio.srcObject = null;
     this.removeAnalyser(id);
     this.peerLatency(id);
+    this.peerRoute(id);
     this.remoteVideo("screen", id);
     this.remoteVideo("camera", id);
   }
   private cleanup() {
+    this.annotations.reset();
+    this.reactions.reset();
     // Sharing ends with the call; the voice.leave (or the lost socket)
     // already tells the others.
     const claim = this.screenClaim;
@@ -1347,6 +2195,12 @@ export class Voice {
     this.endCamera();
     this.generation++;
     this.joined = false;
+    this.droppedAt = 0;
+    this.graceUntil = 0;
+    clearTimeout(this.graceTimer);
+    this.graceTimer = undefined;
+    this.listed = [];
+    this.processingPending = false;
     this.watchCameras();
     if (this.state.cameraError) this.update({ cameraError: "" });
     clearTimeout(this.deadline);
@@ -1362,11 +2216,17 @@ export class Voice {
     this.nativeTimers.forEach(timer => clearTimeout(timer));
     this.nativeTimers.clear();
     this.nativeStates.clear();
+    this.screenAudioOff.clear();
     if (Object.keys(this.state.remoteScreens).length) this.update({ remoteScreens: {} });
+    if (Object.keys(this.state.pausedScreens).length) this.update({ pausedScreens: {} });
+    if (Object.keys(this.state.screenPausedBy).length) this.update({ screenPausedBy: {} });
     if (Object.keys(this.state.remoteCameras).length) this.update({ remoteCameras: {} });
-    if (Object.keys(this.state.latency).length) this.update({ latency: {} });
-    this.stream?.getTracks().forEach(track => { track.onended = null; track.stop(); });
+    if (Object.keys(this.latency.peers).length) this.setLatency({ peers: {} });
+    if (Object.keys(this.latency.routes).length) this.setLatency({ routes: {} });
+    this.mic?.stop();
+    this.mic = undefined;
     this.stream = undefined;
+    this.syncPtt();
     void this.context?.close().catch(() => {});
     this.context = undefined;
   }

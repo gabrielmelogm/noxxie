@@ -8,6 +8,10 @@ apps - Aplicações desenvolvidas
 
 infra - Pasta que contém parte de infraestrutura do projeto
   infra/docker - Dockerfile, dockercompose, etc.
+  infra/docker/prod - Stack do servidor de produção e deploy da API (README.md)
+
+Os recursos da AWS (Lightsail, bucket, roles do GitHub) ficam no Terraform do repositório
+privado `gabrielmelogm/noxxie-infra`, que tem a própria CI de plan e apply.
 
 ## Segurança em toda feature ou correção
 Antes de dar uma feature ou um bug por terminado, confira os itens abaixo. Eles saíram das
@@ -77,3 +81,19 @@ auditorias de novo e aponta o que faltar.
   (cliente web). Prefira listar hosts específicos a usar curingas como `https:`.
 - Arquivos que entram no app por qualquer caminho (upload ou importação) passam pelo `check()`
   de `files.rs`.
+
+## Deploy sem queda
+O deploy da API é blue/green na mesma máquina (`infra/docker/prod/deploy.sh`): a versão nova sobe
+ao lado da antiga, o Caddy passa para ela e a antiga fecha os WebSockets com 1012. Detalhes em
+`infra/docker/prod/README.md`, "Deploy da API". Para não quebrar isso:
+
+- **Migrações:** rodam enquanto a versão anterior ainda atende. Só adicione colunas nullable ou
+  com default, e nunca renomeie nem apague no mesmo deploy o que a versão no ar usa. Para remover
+  algo, faça em dois deploys: primeiro o código para de usar, depois a migração apaga.
+- **Estado em memória** (`realtime.rs`: conexões, salas de voz, status, quadros): some a cada
+  deploy e volta com os apps reconectando. Todo estado novo ali precisa ser reconstruído pelo
+  cliente no `ready` (como faz `voice.join` com `resume`) ou ficar no banco.
+- **Encerramento:** a API trata o SIGTERM em `main.rs`. Tarefas novas em segundo plano devem
+  terminar ou ser abandonadas sem corromper dados quando o processo recebe o sinal.
+- Durante o encerramento (`Hub::shutdown`), nada avisa que alguém saiu da chamada ou ficou
+  offline. Mantenha os novos avisos desse tipo atrás de `draining()`.

@@ -1,8 +1,10 @@
+import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
   Activity, AuthSession, Ban, Channel, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
   Friends, MessagePage, ProfileUpdate, Reaction, ReadState, InviteOptions, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
+import { errors } from "@/locales/errors";
 
 /** Only the fields sent change; a null color goes back to the default. */
 export type RoleChanges = { name?: string; color?: number | null; permissions?: number };
@@ -25,17 +27,29 @@ export function inviteLinkCode(value: string): string | null {
 }
 
 const invitePreviews = new Map<string, Promise<Invite>>();
+/** The most previews kept; the least recently shown go first. */
+export const INVITE_PREVIEWS_MAX = 200;
 /** Share in-flight and completed previews across messages during this account's session. */
 export function cachedInvite(code: string): Promise<Invite> {
   const key = code.toLowerCase();
   let preview = invitePreviews.get(key);
-  if (!preview) {
+  if (preview) {
+    // A Map keeps insertion order: moving it to the end marks it as recent.
+    invitePreviews.delete(key);
+    invitePreviews.set(key, preview);
+  } else {
     preview = api.previewInvite(key).catch(error => {
       // Unknown (404) and expired (410) links stay that way.
-      if (!(error instanceof ApiError && [404, 410].includes(error.status))) invitePreviews.delete(key);
+      if (!(error instanceof ApiError && [404, 410].includes(error.status)) && invitePreviews.get(key) === preview) {
+        invitePreviews.delete(key);
+      }
       throw error;
     });
     invitePreviews.set(key, preview);
+    for (const oldest of invitePreviews.keys()) {
+      if (invitePreviews.size <= INVITE_PREVIEWS_MAX) break;
+      invitePreviews.delete(oldest);
+    }
   }
   return preview;
 }
@@ -90,7 +104,7 @@ export function parseInvite(value: string): string {
     catch { code = ""; }
   }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(code)) {
-    throw new Error("Cole um link de convite válido ou o código completo.");
+    throw new Error(errors.t("invalidInvite"));
   }
   return code;
 }
@@ -112,7 +126,7 @@ async function request<T>(path: string, options: {
     });
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    throw new Error("Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.");
+    throw new Error(errors.t("connectionFailed"));
   }
   if (!response.ok) {
     const data = await response.json().catch(() => null) as { error?: string } | null;
@@ -120,7 +134,7 @@ async function request<T>(path: string, options: {
       sessionToken.clear();
       window.dispatchEvent(new Event("noxxie:session-expired"));
     }
-    throw new ApiError(data?.error || "Não foi possível concluir a operação. Tente novamente.", response.status);
+    throw new ApiError(data?.error || errors.t("operationFailedRetry"), response.status);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -135,6 +149,10 @@ export const api = {
   discordLogin: (ticket: string) => request<AuthSession>("/auth/discord", { method: "POST", body: { ticket }, public: true }),
   me: (signal?: AbortSignal) => request<User>("/me", { signal }),
   updateProfile: (changes: ProfileUpdate) => request<User>("/me", { method: "PATCH", body: changes }),
+  /** Everything kept about the account, to save as a JSON file. */
+  exportData: () => request<Record<string, unknown>>("/me/export"),
+  /** Deletes the account for good; refused while it owns a server with other people. */
+  deleteAccount: () => request<void>("/me", { method: "DELETE" }),
   search: (q: string, before?: string, signal?: AbortSignal) =>
     request<SearchResults>(`/search?${new URLSearchParams(before ? { q, before } : { q })}`, { signal }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
@@ -228,6 +246,15 @@ export const api = {
   removeFriend: (userId: string) => request<void>(`/friends/${userId}`, { method: "DELETE" }),
   profile: (userId: string, signal?: AbortSignal) => request<UserProfile>(`/users/${userId}/profile`, { signal }),
   voiceConfig: () => request<{ iceServers: RTCIceServer[] }>("/voice/config"),
+  /** Silences someone in the server's voice rooms (needs "Silenciar membros"), or lifts it. */
+  voiceMute: (channelId: string, userId: string, muted: boolean) =>
+    request<void>(`/channels/${channelId}/voice/${userId}/mute`, { method: muted ? "PUT" : "DELETE" }),
+  /** Moves someone from this voice room to another one of the server (needs "Mover membros"). */
+  voiceMove: (channelId: string, userId: string, to: string) =>
+    request<void>(`/channels/${channelId}/voice/${userId}/move`, { method: "POST", body: { channelId: to } }),
+  /** Takes someone out of the call (needs "Mover membros"). */
+  voiceDisconnect: (channelId: string, userId: string) =>
+    request<void>(`/channels/${channelId}/voice/${userId}`, { method: "DELETE" }),
   activities: (signal?: AbortSignal) => request<Record<string, Activity>>("/activities", { signal }),
   discord: (signal?: AbortSignal) => request<DiscordStatus>("/discord", { signal }),
   linkDiscord: () => request<{ url: string }>("/discord/link", { method: "POST" }),
@@ -246,6 +273,11 @@ export const api = {
   finishDiscord: (channelId: string) => request<DiscordImport>(`/discord/imports/${channelId}/finish`, { method: "POST" }),
 };
 
+/** The instance the app talks to, as people know it (`api.noxxie.io`, `localhost:1420`). */
+export function apiHost() {
+  return new URL(baseUrl, window.location.href).host;
+}
+
 /** Absolute URL of an API path such as `/files`. */
 export function apiUrl(path: string) {
   return new URL(`${baseUrl}${path}`, window.location.href).href;
@@ -257,5 +289,8 @@ export function mediaUrl(url: string) {
 }
 
 export function message(error: unknown) {
-  return error instanceof Error ? error.message : "Não foi possível concluir a operação.";
+  if (error instanceof Error) return error.message;
+  // Native commands (src-tauri) reject with a code, translated here.
+  if (isNativeErrorCode(error)) return nativeErrorMessage(error);
+  return errors.t("operationFailed");
 }

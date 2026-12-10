@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Activity, ChatMessage, DiscordImport, DiscordServer, DiscordStatus, RealtimeEvent } from "@noxxie/shared";
+import { setLanguagePreference } from "@/i18n";
 import { api } from "@/lib/api";
 import { activityLabel, withActivity } from "@/lib/activity";
 import type { Realtime } from "@/lib/realtime";
@@ -174,6 +175,13 @@ describe("Discord import dialog", () => {
     expect(importStatus(imported({ phase: "done", status: "idle", imported: 1 })).text).toBe("Importado · 1 mensagem");
     expect(importStatus(imported({ status: "error", error: null })).tone).toBe("error");
   });
+
+  it("describes imports in the chosen language", () => {
+    setLanguagePreference("en");
+    expect(importStatus(imported({ status: "running", imported: 1200 })).text).toBe("Importing history… 1,200 messages");
+    setLanguagePreference("es");
+    expect(importStatus(imported({ phase: "done", status: "idle", imported: 1 })).text).toBe("Importado · 1 mensaje");
+  });
 });
 
 describe("activities", () => {
@@ -218,7 +226,7 @@ describe("Discord connection settings", () => {
     account: account && { id: "10", username: "ana", displayName: "Ana", avatar: null, shareActivity: true, presenceSeen: true, ...account },
   });
   const settings = (live = realtime()) => render(<Settings user={{ id: "u1", email: "a@example.com", name: "Ana" }} page="connections" onPage={() => {}} onClose={() => {}}
-    onLogout={() => {}} leaving={false} error="" inCall={false} callDevices={null} onUserChange={() => {}} realtime={live.client} />);
+    onLogout={() => {}} onDeleteAccount={async () => {}} leaving={false} error="" inCall={false} callDevices={null} onUserChange={() => {}} realtime={live.client} />);
 
   it("explains when the activity can sync", () => {
     expect(presenceHelp(status({ shareActivity: false }))).toMatch(/não aparece para ninguém/);

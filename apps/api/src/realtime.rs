@@ -7,12 +7,25 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use hmac::{Hmac, Mac};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::Mutex, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::Instant,
+};
 use tokio::{
-    sync::broadcast,
+    sync::{broadcast, watch},
     time::{interval, timeout, Duration as Timeout},
 };
+
+mod annotations;
+use annotations::{Board, Color, DrawMode, DrawPolicy, Point, Tool};
+mod reactions;
+use reactions::Reaction;
 
 #[derive(Clone)]
 struct Event {
@@ -50,7 +63,11 @@ const MAX_CONNECTIONS_PER_USER: usize = 10;
 struct Voice {
     channel: Uuid,
     server: Uuid,
+    /// The participant's own microphone switch.
     muted: bool,
+    /// Silenced by the moderation (`members.voice_muted`): the microphone
+    /// stays off whatever `voice.state` says, until someone lifts it.
+    server_muted: bool,
     deafened: bool,
     /// Sharing the screen: the video arrives over the peer connections.
     screen: bool,
@@ -58,6 +75,8 @@ struct Voice {
     camera: bool,
     /// The shared screen carries the computer's audio (only while `screen`).
     screen_audio: bool,
+    /// Who may draw on the shared screen (only while `screen`).
+    draw: DrawPolicy,
 }
 
 /// What a participant turned on or off in the call (`voice.state`).
@@ -124,17 +143,110 @@ pub(crate) struct Hub {
     rings: Mutex<HashMap<(Uuid, Uuid), Ring>>,
     /// When each caller last called each person, to throttle repeated calls.
     rung: Mutex<HashMap<(Uuid, Uuid), Instant>>,
+    /// Drawings on each shared screen, by the sharer's connection. Locked after `clients`.
+    boards: Mutex<HashMap<Uuid, Board>>,
+    /// Pointer and drawing events each connection sent this second, since when.
+    budgets: Mutex<HashMap<Uuid, (Instant, u32)>>,
+    /// When each account last asked to draw on each screen.
+    asks: Mutex<HashMap<(Uuid, Uuid), Instant>>,
+    /// When each account last reacted in a call.
+    reacted: Mutex<HashMap<Uuid, Instant>>,
+    /// Connections that ended in this process, and when. Their ids cannot be
+    /// resumed here: the others were already told they left (see [`Hub::connect`]).
+    departed: Mutex<HashMap<Uuid, Instant>>,
+    /// Connections that resumed their id (with a valid proof) and haven't
+    /// joined a call yet: only these may rejoin it quietly (`voice.join` with
+    /// `resume`).
+    resumed: Mutex<HashSet<Uuid>>,
+    /// Key of the resume proofs (see [`resume_mac`]).
+    resume_key: Vec<u8>,
+    /// The process is shutting down (see [`Hub::shutdown`]): connections end
+    /// without telling anyone that people left the calls or went offline.
+    draining: AtomicBool,
+    /// Turns `true` when every connection must close with 1012 (Service Restart).
+    closing: watch::Sender<bool>,
+}
+
+/// How long the id of a connection that ended stays in [`Hub::departed`].
+const DEPARTED_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Close code that tells the app the API is restarting (a deploy): it
+/// reconnects right away, without the backoff, and resumes its call.
+const SERVICE_RESTART: u16 = 1012;
+
+/// Proof that a connection id was given to this account and session, so the
+/// app can ask for the same id after the API restarts. Keyed by a secret kept
+/// in the database ([`stored_resume_key`]): the same in every process and
+/// instance, and unknown to the apps, which only ever see the proofs.
+fn resume_mac(key: &[u8], user: Uuid, session: &str, id: Uuid) -> Hmac<sha2::Sha256> {
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).expect("HMAC key");
+    mac.update(b"noxxie-realtime-resume:");
+    mac.update(user.as_bytes());
+    mac.update(id.as_bytes());
+    mac.update(session.as_bytes());
+    mac
+}
+
+fn resume_proof(key: &[u8], user: Uuid, session: &str, id: Uuid) -> String {
+    STANDARD.encode(resume_mac(key, user, session, id).finalize().into_bytes())
+}
+
+/// Compared in constant time.
+fn valid_resume(key: &[u8], user: Uuid, session: &str, id: Uuid, proof: &str) -> bool {
+    STANDARD.decode(proof).is_ok_and(|proof| {
+        resume_mac(key, user, session, id)
+            .verify_slice(&proof)
+            .is_ok()
+    })
+}
+
+/// The key of the resume proofs, created by the `ServerSecrets` migration.
+pub(crate) async fn stored_resume_key(db: &DatabaseConnection) -> Result<Vec<u8>, DbErr> {
+    let row = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT value FROM server_secrets WHERE name = $1",
+            ["realtime_resume".into()],
+        ))
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("server_secrets.realtime_resume".into()))?;
+    let key: Vec<u8> = row.try_get("", "value")?;
+    if key.len() < 32 {
+        return Err(DbErr::Custom(
+            "server_secrets.realtime_resume is too short".into(),
+        ));
+    }
+    Ok(key)
 }
 
 impl Hub {
     pub(crate) fn new() -> Self {
+        // A key of this process alone, replaced by the stored one in the API
+        // (`AppState::with_stored_secrets`): proofs don't survive a restart.
+        let resume_key = [Uuid::new_v4(), Uuid::new_v4()]
+            .iter()
+            .flat_map(|id| *id.as_bytes())
+            .collect();
+        Self::with_resume_key(resume_key)
+    }
+
+    pub(crate) fn with_resume_key(resume_key: Vec<u8>) -> Self {
         Self {
+            departed: Mutex::new(HashMap::new()),
+            resumed: Mutex::new(HashSet::new()),
+            resume_key,
+            draining: AtomicBool::new(false),
+            closing: watch::channel(false).0,
             clients: Mutex::new(HashMap::new()),
             activities: Mutex::new(HashMap::new()),
             statuses: Mutex::new(HashMap::new()),
             typing: Mutex::new(HashMap::new()),
             rings: Mutex::new(HashMap::new()),
             rung: Mutex::new(HashMap::new()),
+            boards: Mutex::new(HashMap::new()),
+            budgets: Mutex::new(HashMap::new()),
+            asks: Mutex::new(HashMap::new()),
+            reacted: Mutex::new(HashMap::new()),
             events: broadcast::channel(512).0,
             capacity: std::env::var("VOICE_CHANNEL_CAPACITY")
                 .ok()
@@ -169,13 +281,21 @@ impl Hub {
     fn participants(clients: &HashMap<Uuid, Client>, channel: Uuid) -> Vec<Value> {
         let mut members: Vec<_> = clients.iter().filter_map(|(id, c)| {
             let voice = c.voice.as_ref().filter(|v| v.channel == channel)?;
-            Some(json!({ "peerId": id, "user": c.user, "muted": voice.muted, "deafened": voice.deafened, "screen": voice.screen, "camera": voice.camera, "screenAudio": voice.screen_audio }))
+            let mut member = json!({
+                "peerId": id, "user": c.user, "muted": voice.muted || voice.server_muted, "serverMuted": voice.server_muted,
+                "deafened": voice.deafened, "screen": voice.screen, "camera": voice.camera, "screenAudio": voice.screen_audio
+            });
+            if voice.screen {
+                member["draw"] = voice.draw.view();
+            }
+            Some(member)
         }).collect();
         members.sort_by_key(|m| m["peerId"].as_str().unwrap_or_default().to_owned());
         members
     }
 
     fn changed(&self, clients: &HashMap<Uuid, Client>, voice: &Voice) {
+        self.prune_boards(clients);
         self.emit(
             Self::audience(clients, voice.server),
             json!({
@@ -469,17 +589,55 @@ impl Hub {
         Ok(previous != status)
     }
 
-    /// Adds a connection; returns whether it is the account's first one, or
-    /// `None` when the account already has [`MAX_CONNECTIONS_PER_USER`] open.
-    fn connect(&self, id: Uuid, client: Client) -> Option<bool> {
+    /// Adds a connection; returns its id and whether it is the account's
+    /// first one, or `None` when the account already has
+    /// [`MAX_CONNECTIONS_PER_USER`] open.
+    ///
+    /// `resume` is the id the app had before the API restarted, already
+    /// checked against its account and session. It is kept only when this
+    /// process never saw it: on the process that knew it, the others were
+    /// already told that connection left the call, so the app must join it
+    /// again from scratch.
+    fn connect(&self, resume: Option<Uuid>, client: Client) -> Option<(Uuid, bool)> {
         let mut clients = self.clients.lock().unwrap();
         let user = client.user.id;
         let open = clients.values().filter(|c| c.user.id == user).count();
         if open >= MAX_CONNECTIONS_PER_USER {
             return None;
         }
+        let mut departed = self.departed.lock().unwrap();
+        departed.retain(|_, when| when.elapsed() < DEPARTED_TTL);
+        let resumed = resume.filter(|id| !clients.contains_key(id) && !departed.contains_key(id));
+        let id = resumed.unwrap_or_else(Uuid::new_v4);
+        if resumed.is_some() {
+            self.resumed.lock().unwrap().insert(id);
+        }
         clients.insert(id, client);
-        Some(open == 0)
+        Some((id, open == 0))
+    }
+
+    /// Whether this connection resumed its id and is joining its first call
+    /// since then: the others already saw it there, so nobody is told it
+    /// arrived. Answers `true` only once.
+    fn take_resumed(&self, id: Uuid) -> bool {
+        self.resumed.lock().unwrap().remove(&id)
+    }
+
+    /// Starts the shutdown: every connection closes with
+    /// [`SERVICE_RESTART`], and nobody is told that people left the calls or
+    /// went offline, since the apps come back on the next process.
+    pub(crate) fn shutdown(&self) {
+        self.draining.store(true, Ordering::SeqCst);
+        self.closing.send_replace(true);
+    }
+
+    fn draining(&self) -> bool {
+        self.draining.load(Ordering::SeqCst)
+    }
+
+    /// Open connections.
+    pub(crate) fn connections(&self) -> usize {
+        self.clients.lock().unwrap().len()
     }
 
     /// Stores a user's activity; returns whether it changed.
@@ -606,8 +764,16 @@ impl Hub {
     }
 
     fn disconnect(&self, id: Uuid) {
+        self.budgets.lock().unwrap().remove(&id);
+        self.resumed.lock().unwrap().remove(&id);
         let mut clients = self.clients.lock().unwrap();
         if let Some(client) = clients.remove(&id) {
+            self.departed.lock().unwrap().insert(id, Instant::now());
+            // Shutting down: the others keep their calls and the app resumes
+            // this one on the next process, so nobody hears it left.
+            if self.draining() {
+                return;
+            }
             if let Some(voice) = client.voice {
                 self.changed(&clients, &voice);
             }
@@ -642,6 +808,7 @@ impl Hub {
         channel: channel::Model,
         muted: bool,
         deafened: bool,
+        server_muted: bool,
     ) -> ApiResult<bool> {
         let mut clients = self.clients.lock().unwrap();
         let user = clients.get(&id).ok_or_else(ApiError::unauthorized)?.user.id;
@@ -673,17 +840,20 @@ impl Hub {
             channel: channel.id,
             server: server_of(&channel)?,
             muted,
+            server_muted,
             deafened,
             screen: false,
             camera: false,
             screen_audio: false,
+            draw: DrawPolicy::default(),
         };
         clients.get_mut(&id).unwrap().voice = Some(voice.clone());
         self.direct(
             id,
             json!({
                 "type": "voice.joined", "channelId": channel.id, "peerId": id,
-                "participants": Self::participants(&clients, channel.id)
+                "participants": Self::participants(&clients, channel.id),
+                "boards": self.boards_in(&clients, channel.id)
             }),
         );
         self.changed(&clients, &voice);
@@ -710,9 +880,82 @@ impl Hub {
             voice.camera = controls.camera;
             // Audio only travels with a shared screen.
             voice.screen_audio = controls.screen && controls.screen_audio;
+            // A new sharing starts with anyone allowed to draw again.
+            if !controls.screen {
+                voice.draw = DrawPolicy::default();
+            }
             let voice = voice.clone();
             self.changed(&clients, &voice);
         }
+    }
+
+    /// Whether this account is in this voice room, on any connection.
+    pub(crate) fn user_in_room(&self, user: Uuid, channel: Uuid) -> bool {
+        Self::in_room(&self.clients.lock().unwrap(), user, channel)
+    }
+
+    /// Silences (or lets speak again) this person in the server's voice
+    /// rooms; everyone in the room sees it.
+    pub(crate) fn set_server_muted(&self, server: Uuid, user: Uuid, muted: bool) {
+        let mut clients = self.clients.lock().unwrap();
+        let mut rooms = Vec::new();
+        for client in clients.values_mut().filter(|c| c.user.id == user) {
+            if let Some(voice) = client.voice.as_mut().filter(|v| v.server == server) {
+                voice.server_muted = muted;
+                rooms.push(voice.clone());
+            }
+        }
+        for voice in rooms {
+            self.changed(&clients, &voice);
+        }
+    }
+
+    /// Takes this person out of a voice room on the moderation's behalf:
+    /// moved to `to` (their app joins it next) or disconnected. `Ok(false)`
+    /// when they are not in the room.
+    pub(crate) fn take_out(
+        &self,
+        user: Uuid,
+        channel: Uuid,
+        by: &UserView,
+        to: Option<channel::Model>,
+    ) -> ApiResult<bool> {
+        let mut clients = self.clients.lock().unwrap();
+        if let Some(to) = &to {
+            let others = clients
+                .values()
+                .filter(|c| {
+                    c.user.id != user && c.voice.as_ref().is_some_and(|v| v.channel == to.id)
+                })
+                .count();
+            if others >= self.capacity {
+                return Err(ApiError::bad("A sala de destino está cheia."));
+            }
+        }
+        let left: Vec<_> = clients
+            .iter_mut()
+            .filter(|(_, c)| {
+                c.user.id == user && c.voice.as_ref().is_some_and(|v| v.channel == channel)
+            })
+            .map(|(id, c)| (*id, c.voice.take().unwrap()))
+            .collect();
+        let Some((_, voice)) = left.first().cloned() else {
+            return Ok(false);
+        };
+        let payload = match to {
+            Some(to) => json!({
+                "type": "voice.left", "channelId": channel, "reason": "moved",
+                "by": by, "to": ChannelView::from(to)
+            }),
+            None => {
+                json!({ "type": "voice.left", "channelId": channel, "reason": "disconnected", "by": by })
+            }
+        };
+        for (id, _) in left {
+            self.direct(id, payload.clone());
+        }
+        self.changed(&clients, &voice);
+        Ok(true)
     }
 
     /// Where a connection may already type in a channel (checked before).
@@ -793,6 +1036,11 @@ enum Command {
         channel_id: Uuid,
         muted: bool,
         deafened: bool,
+        /// The app is coming back to the call it was in before the API
+        /// restarted: nobody is told it arrived. Honored only when the
+        /// connection resumed its id (see [`Hub::take_resumed`]).
+        #[serde(default)]
+        resume: bool,
     },
     #[serde(rename = "voice.leave")]
     Leave,
@@ -823,6 +1071,44 @@ enum Command {
     /// Declines a call from `caller_id`.
     #[serde(rename = "voice.ring.decline", rename_all = "camelCase")]
     DeclineRing { caller_id: Uuid },
+    /// Moves (or hides, with no `at`) the user's pointer on a shared screen.
+    #[serde(rename = "screen.point", rename_all = "camelCase")]
+    Point {
+        screen_id: Uuid,
+        #[serde(default)]
+        at: Option<Point>,
+    },
+    /// Starts a stroke on a shared screen, or adds points to it.
+    #[serde(rename = "screen.draw", rename_all = "camelCase")]
+    Draw {
+        screen_id: Uuid,
+        stroke: u32,
+        tool: Tool,
+        color: Color,
+        points: Vec<Point>,
+    },
+    /// Erases one of the user's strokes, all of them, or (`all`) everyone's.
+    #[serde(rename = "screen.erase", rename_all = "camelCase")]
+    Erase {
+        screen_id: Uuid,
+        #[serde(default)]
+        stroke: Option<u32>,
+        #[serde(default)]
+        all: bool,
+    },
+    /// Who may draw on the screen the user shares.
+    #[serde(rename = "screen.policy", rename_all = "camelCase")]
+    Policy {
+        mode: DrawMode,
+        #[serde(default)]
+        allowed: Vec<Uuid>,
+    },
+    /// Asks the person sharing a screen to let the user draw on it.
+    #[serde(rename = "screen.ask", rename_all = "camelCase")]
+    Ask { screen_id: Uuid },
+    /// Shows a reaction over the user's tile to everyone in their call.
+    #[serde(rename = "voice.react")]
+    React { reaction: Reaction },
 }
 
 /// Calls `target` into the room connection `id` is in, if they are a member
@@ -834,6 +1120,14 @@ async fn ring(state: &AppState, id: Uuid, caller: &UserView, target: Uuid) -> Ap
         .ok_or_else(|| ApiError::bad("Entre numa sala de voz para chamar alguém."))?;
     // Cheap checks first: the database is only asked for calls that may ring.
     state.realtime.may_ring(caller.id, target)?;
+    // The permission is checked in the server of the room the caller is in.
+    let (server, _) = crate::roles::require(
+        &state.db,
+        server_id,
+        caller.id,
+        crate::roles::Permission::CallMembers,
+    )
+    .await?;
     if member::Entity::find_by_id((server_id, target))
         .one(&state.db)
         .await?
@@ -853,10 +1147,6 @@ async fn ring(state: &AppState, id: Uuid, caller: &UserView, target: Uuid) -> Ap
         .one(&state.db)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Canal não encontrado.".into()))?;
-    let server = server::Entity::find_by_id(server_id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Servidor não encontrado.".into()))?;
     let started = state.realtime.ring(
         id,
         person,
@@ -913,9 +1203,22 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             channel_id,
             muted,
             deafened,
+            resume,
         } => {
             let channel = require_channel(&state.db, channel_id, user.id, "voice").await?;
-            if state.realtime.join(id, channel.clone(), muted, deafened)? {
+            // Silenced by the moderation: it lasts across calls.
+            let server_muted = member::Entity::find_by_id((server_of(&channel)?, user.id))
+                .one(&state.db)
+                .await?
+                .is_some_and(|m| m.voice_muted);
+            // Only a connection that really resumed its id may rejoin quietly,
+            // and only in its first call: the app says which call it was in.
+            let quiet = state.realtime.take_resumed(id) && resume;
+            if state
+                .realtime
+                .join(id, channel.clone(), muted, deafened, server_muted)?
+                && !quiet
+            {
                 // The arrival is only a notification: a failure here must not undo the join.
                 if let Err(error) = announce_arrival(state, user, &channel).await {
                     eprintln!(
@@ -971,6 +1274,26 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
         }
         Command::Ring { user_id } => ring(state, id, user, user_id).await?,
         Command::DeclineRing { caller_id } => state.realtime.decline(id, caller_id),
+        Command::Point { screen_id, at } => state.realtime.point(id, screen_id, at)?,
+        Command::Draw {
+            screen_id,
+            stroke,
+            tool,
+            color,
+            points,
+        } => state
+            .realtime
+            .draw(id, screen_id, stroke, tool, color, points)?,
+        Command::Erase {
+            screen_id,
+            stroke,
+            all,
+        } => state.realtime.erase(id, screen_id, stroke, all)?,
+        Command::Policy { mode, allowed } => state.realtime.set_policy(id, mode, allowed)?,
+        Command::Ask { screen_id } => state.realtime.ask_to_draw(id, screen_id)?,
+        Command::React { reaction } => {
+            state.realtime.react(id, reaction)?;
+        }
     }
     Ok(())
 }
@@ -1012,11 +1335,24 @@ async fn session_user(state: &AppState, hash: &str) -> ApiResult<UserView> {
 async fn connected(state: AppState, mut socket: WebSocket) {
     // Browser WebSockets cannot attach an Authorization header. Authenticate in
     // the first frame, never putting the session token in URLs or access logs.
-    let hash = match timeout(Timeout::from_secs(5), socket.recv()).await {
+    let (hash, resume) = match timeout(Timeout::from_secs(5), socket.recv()).await {
         Ok(Some(Ok(Message::Text(text)))) => {
             let input = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
             match (input["type"].as_str(), input["token"].as_str()) {
-                (Some("authenticate"), Some(token)) if token.len() == 64 => token_hash(token),
+                (Some("authenticate"), Some(token)) if token.len() == 64 => {
+                    // The connection id the app had before the API restarted,
+                    // checked once the account is known.
+                    let resume = input["resume"]["peerId"]
+                        .as_str()
+                        .and_then(|id| Uuid::parse_str(id).ok())
+                        .zip(
+                            input["resume"]["proof"]
+                                .as_str()
+                                .filter(|p| p.len() <= 64)
+                                .map(str::to_owned),
+                        );
+                    (token_hash(token), resume)
+                }
                 _ => return,
             }
         }
@@ -1033,10 +1369,14 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             return;
         }
     };
-    let id = Uuid::new_v4();
+    let key = &state.realtime.resume_key;
+    let resume = resume
+        .filter(|(id, proof)| valid_resume(key, user.id, &hash, *id, proof))
+        .map(|(id, _)| id);
     let mut events = state.realtime.events.subscribe();
-    let Some(first) = state.realtime.connect(
-        id,
+    let mut closing = state.realtime.closing.subscribe();
+    let Some((id, first)) = state.realtime.connect(
+        resume,
         Client {
             user: user.clone(),
             session: hash.clone(),
@@ -1063,17 +1403,33 @@ async fn connected(state: AppState, mut socket: WebSocket) {
         announce(&state, user.id).await;
     }
     let (mut sender, mut receiver) = socket.split();
-    let ready = Message::Text(json!({ "type": "ready", "peerId": id }).to_string().into());
+    let ready =
+        json!({ "type": "ready", "peerId": id, "resume": resume_proof(key, user.id, &hash, id) });
+    let ready = Message::Text(ready.to_string().into());
     if sender.send(ready).await.is_err() {
         state.realtime.disconnect(id);
         went_offline(&state, user.id).await;
         return;
     }
+    // Shutdown started before this connection subscribed.
+    let mut restarting = *closing.borrow();
     let mut heartbeat = interval(Timeout::from_secs(15));
     let mut last_seen = Instant::now();
     let mut window = Instant::now();
     let mut count = 0;
     loop {
+        if restarting {
+            let frame = axum::extract::ws::CloseFrame {
+                code: SERVICE_RESTART,
+                reason: "API reiniciando".into(),
+            };
+            let _ = timeout(
+                Timeout::from_secs(2),
+                sender.send(Message::Close(Some(frame))),
+            )
+            .await;
+            break;
+        }
         tokio::select! {
             incoming = receiver.next() => {
                 match incoming {
@@ -1109,6 +1465,10 @@ async fn connected(state: AppState, mut socket: WebSocket) {
                     if !matches!(result, Ok(Ok(()))) || event.close { break; }
                 }
             }
+            // The API is shutting down (a deploy): the app reconnects to the
+            // next process at once and resumes its call there.
+            // The only change is to `true`.
+            Ok(()) = closing.changed(), if !restarting => restarting = true,
             _ = heartbeat.tick() => {
                 if last_seen.elapsed().as_secs() > 45 { break; }
                 if session_user(&state, &hash).await.is_err() {
@@ -1133,7 +1493,8 @@ async fn announce(state: &AppState, user: Uuid) {
 
 /// After a connection ends (or a logout revoked it), the account may be gone.
 async fn went_offline(state: &AppState, user: Uuid) {
-    if state.realtime.presence(user) == Status::Offline {
+    // Shutting down: the app reconnects in a moment, so it never looks offline.
+    if !state.realtime.draining() && state.realtime.presence(user) == Status::Offline {
         announce(state, user).await;
     }
 }
@@ -1195,6 +1556,7 @@ mod tests {
                 user: UserView {
                     id: user,
                     email: "voice@example.com".into(),
+                    language: None,
                     name: "Voz".into(),
                     pronouns: String::new(),
                     bio: String::new(),
@@ -1229,7 +1591,7 @@ mod tests {
                 voice: None,
                 typing: HashMap::new(),
             };
-            hub.connect(id, session)
+            hub.connect(None, session).map(|(_, first)| first)
         };
         assert_eq!(open(&hub, user), Some(true));
         for _ in 1..MAX_CONNECTIONS_PER_USER {
@@ -1244,13 +1606,101 @@ mod tests {
         );
     }
 
+    fn session(user: Uuid) -> Client {
+        Client {
+            user: UserView {
+                id: user,
+                ..Default::default()
+            },
+            session: "hash".into(),
+            watching: None,
+            voice: None,
+            typing: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn resume_proof_is_bound_to_the_key_the_account_the_session_and_the_id() {
+        let (key, user, id) = (
+            b"0123456789abcdef0123456789abcdef",
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let proof = resume_proof(key, user, "session-a", id);
+        assert!(valid_resume(key, user, "session-a", id, &proof));
+        assert!(!valid_resume(key, user, "session-b", id, &proof));
+        assert!(!valid_resume(key, Uuid::new_v4(), "session-a", id, &proof));
+        assert!(!valid_resume(
+            key,
+            user,
+            "session-a",
+            Uuid::new_v4(),
+            &proof
+        ));
+        assert!(!valid_resume(
+            b"another key, which the apps lack",
+            user,
+            "session-a",
+            id,
+            &proof
+        ));
+        assert!(!valid_resume(key, user, "session-a", id, "não é base64"));
+        assert!(!valid_resume(key, user, "session-a", id, ""));
+    }
+
+    #[test]
+    fn only_a_resumed_connection_joins_quietly_and_only_once() {
+        let user = Uuid::new_v4();
+        let hub = Hub::new();
+        let (resumed, _) = hub.connect(Some(Uuid::new_v4()), session(user)).unwrap();
+        let (fresh, _) = hub.connect(None, session(user)).unwrap();
+        assert!(!hub.take_resumed(fresh));
+        assert!(hub.take_resumed(resumed));
+        assert!(!hub.take_resumed(resumed));
+    }
+
+    #[test]
+    fn an_id_is_resumed_only_on_a_process_that_never_saw_it() {
+        let user = Uuid::new_v4();
+        // A new process (after a deploy) keeps the id the app had.
+        let hub = Hub::new();
+        let old = Uuid::new_v4();
+        let (id, _) = hub.connect(Some(old), session(user)).unwrap();
+        assert_eq!(id, old);
+        // Taken by a live connection: a new id.
+        let (other, _) = hub.connect(Some(old), session(user)).unwrap();
+        assert_ne!(other, old);
+        // Ended here: the others were told it left, so it starts over.
+        hub.disconnect(old);
+        let (again, _) = hub.connect(Some(old), session(user)).unwrap();
+        assert_ne!(again, old);
+    }
+
+    #[test]
+    fn shutting_down_closes_connections_without_announcing_departures() {
+        let hub = Hub::new();
+        let server = Uuid::new_v4();
+        let channel = room(server);
+        let (a, b) = (client(&hub, Uuid::new_v4()), client(&hub, Uuid::new_v4()));
+        hub.join(a, channel.clone(), false, false, false).unwrap();
+        hub.join(b, channel.clone(), false, false, false).unwrap();
+        let mut closing = hub.closing.subscribe();
+        let mut events = hub.events.subscribe();
+        hub.shutdown();
+        assert!(*closing.borrow_and_update());
+        assert!(hub.draining());
+        hub.disconnect(a);
+        assert!(emitted(&mut events, "voice.participants").is_empty());
+        assert_eq!(hub.connections(), 1);
+    }
+
     fn room(server: Uuid) -> channel::Model {
         channel::Model {
             id: Uuid::new_v4(),
             server_id: Some(server),
             name: "voz".into(),
             kind: "voice".into(),
-            created_by: Uuid::new_v4(),
+            created_by: Some(Uuid::new_v4()),
             created_at: Utc::now(),
             source: "local".into(),
         }
@@ -1269,10 +1719,16 @@ mod tests {
         let first = client(&hub, user);
         let second = client(&hub, Uuid::new_v4());
         let third = client(&hub, Uuid::new_v4());
-        assert!(hub.join(first, target.clone(), false, false).is_ok());
-        assert!(hub.join(second, target.clone(), false, false).is_ok());
-        assert!(hub.join(third, previous.clone(), false, false).is_ok());
-        assert!(hub.join(third, target.clone(), false, false).is_err());
+        assert!(hub.join(first, target.clone(), false, false, false).is_ok());
+        assert!(hub
+            .join(second, target.clone(), false, false, false)
+            .is_ok());
+        assert!(hub
+            .join(third, previous.clone(), false, false, false)
+            .is_ok());
+        assert!(hub
+            .join(third, target.clone(), false, false, false)
+            .is_err());
         assert_eq!(
             hub.clients.lock().unwrap()[&third]
                 .voice
@@ -1282,7 +1738,9 @@ mod tests {
             previous.id
         );
         let replacement = client(&hub, user);
-        assert!(hub.join(replacement, target.clone(), true, false).is_ok());
+        assert!(hub
+            .join(replacement, target.clone(), true, false, false)
+            .is_ok());
         {
             let clients = hub.clients.lock().unwrap();
             assert!(clients[&first].voice.is_none());
@@ -1369,14 +1827,83 @@ mod tests {
         let user = Uuid::new_v4();
         let desktop = client(&hub, user);
         assert_eq!(
-            hub.join(desktop, first_room.clone(), false, false).ok(),
+            hub.join(desktop, first_room.clone(), false, false, false)
+                .ok(),
             Some(true)
         );
         // Same account, same room, another connection: not someone new.
         let laptop = client(&hub, user);
-        assert_eq!(hub.join(laptop, first_room, false, false).ok(), Some(false));
+        assert_eq!(
+            hub.join(laptop, first_room, false, false, false).ok(),
+            Some(false)
+        );
         // Moving to another room is an arrival there.
-        assert_eq!(hub.join(laptop, second_room, false, false).ok(), Some(true));
+        assert_eq!(
+            hub.join(laptop, second_room, false, false, false).ok(),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn moderation_silence_outlasts_voice_state_and_take_out_reaches_only_the_room() {
+        let hub = Hub {
+            capacity: 2,
+            ..Hub::new()
+        };
+        let mut events = hub.events.subscribe();
+        let server = Uuid::new_v4();
+        let room_a = room(server);
+        let room_b = room(server);
+        let (alvo, mod_user) = (Uuid::new_v4(), Uuid::new_v4());
+        let target = client(&hub, alvo);
+        let moderator = client(&hub, mod_user);
+        let by = hub.clients.lock().unwrap()[&moderator].user.clone();
+        assert!(hub
+            .join(target, room_a.clone(), false, false, false)
+            .is_ok());
+        let muted = |hub: &Hub| {
+            let clients = hub.clients.lock().unwrap();
+            let entry = Hub::participants(&clients, room_a.id)[0].clone();
+            (entry["muted"].clone(), entry["serverMuted"].clone())
+        };
+        hub.set_server_muted(server, alvo, true);
+        assert_eq!(muted(&hub), (json!(true), json!(true)));
+        // The person's own switch can't turn the microphone back on.
+        hub.update(target, Controls::default());
+        assert_eq!(muted(&hub), (json!(true), json!(true)));
+        hub.set_server_muted(server, alvo, false);
+        assert_eq!(muted(&hub), (json!(false), json!(false)));
+        // Another server's silence changes nothing here.
+        hub.set_server_muted(Uuid::new_v4(), alvo, true);
+        assert_eq!(muted(&hub), (json!(false), json!(false)));
+
+        assert!(hub.user_in_room(alvo, room_a.id) && !hub.user_in_room(alvo, room_b.id));
+        // Not in that room: nothing happens.
+        assert_eq!(hub.take_out(alvo, room_b.id, &by, None).ok(), Some(false));
+        // A full destination keeps the person where they are.
+        let others: Vec<_> = (0..2).map(|_| client(&hub, Uuid::new_v4())).collect();
+        for other in &others {
+            assert!(hub
+                .join(*other, room_b.clone(), false, false, false)
+                .is_ok());
+        }
+        assert!(hub
+            .take_out(alvo, room_a.id, &by, Some(room_b.clone()))
+            .is_err());
+        assert!(hub.user_in_room(alvo, room_a.id));
+        hub.leave(others[0]);
+        while events.try_recv().is_ok() {}
+        assert_eq!(
+            hub.take_out(alvo, room_a.id, &by, Some(room_b.clone()))
+                .ok(),
+            Some(true)
+        );
+        assert!(!hub.user_in_room(alvo, room_a.id));
+        let left = events.try_recv().unwrap();
+        assert_eq!(left.recipients, vec![target]);
+        assert_eq!(left.payload["reason"], "moved");
+        assert_eq!(left.payload["to"]["id"], json!(room_b.id));
+        assert_eq!(left.payload["by"]["id"], json!(mod_user));
     }
 
     #[test]
@@ -1386,10 +1913,10 @@ mod tests {
         let b = client(&hub, Uuid::new_v4());
         let room_a = room(Uuid::new_v4());
         let room_b = room(Uuid::new_v4());
-        assert!(hub.join(a, room_a.clone(), false, false).is_ok());
-        assert!(hub.join(b, room_b, false, false).is_ok());
+        assert!(hub.join(a, room_a.clone(), false, false, false).is_ok());
+        assert!(hub.join(b, room_b, false, false, false).is_ok());
         assert!(hub.signal(a, b, json!({})).is_err());
-        assert!(hub.join(b, room_a.clone(), false, false).is_ok());
+        assert!(hub.join(b, room_a.clone(), false, false, false).is_ok());
         assert!(hub.signal(a, b, json!({})).is_ok());
         hub.revoke(&b.to_string());
         assert!(hub.signal(a, b, json!({})).is_err());
@@ -1438,7 +1965,7 @@ mod tests {
 
         // Only from inside the room.
         assert!(hub.ring(caller, person(bia), place, home).is_err());
-        hub.join(caller, call.clone(), false, false).unwrap();
+        hub.join(caller, call.clone(), false, false, false).unwrap();
         let mut events = hub.events.subscribe();
         hub.ring(caller, person(bia), place, home).unwrap();
         let rang = emitted(&mut events, "voice.ring");
@@ -1455,7 +1982,7 @@ mod tests {
         assert!(hub.ring(caller, person(ana), place, home).is_err());
 
         // Joining from one device answers the call on all of them.
-        hub.join(desktop, call, false, false).unwrap();
+        hub.join(desktop, call, false, false, false).unwrap();
         let ended = emitted(&mut events, "voice.ring.ended");
         assert_eq!(ended.len(), 1);
         assert_eq!(ended[0].0, sorted(vec![caller, phone, desktop]));
@@ -1480,7 +2007,7 @@ mod tests {
         client(&hub, duda);
         let place = (call.id, "voz");
         let home = (server, "Servidor");
-        hub.join(caller, call.clone(), false, false).unwrap();
+        hub.join(caller, call.clone(), false, false, false).unwrap();
         // Nobody to ring without a connection.
         assert!(hub
             .ring(caller, person(Uuid::new_v4()), place, home)
@@ -1529,7 +2056,7 @@ mod tests {
         let server = Uuid::new_v4();
         let call = room(server);
         let caller = client(&hub, Uuid::new_v4());
-        hub.join(caller, call.clone(), false, false).unwrap();
+        hub.join(caller, call.clone(), false, false, false).unwrap();
         for _ in 0..MAX_RINGS_PER_CALLER {
             let other = Uuid::new_v4();
             client(&hub, other);
@@ -1540,6 +2067,253 @@ mod tests {
         client(&hub, other);
         assert_eq!(
             hub.ring(caller, person(other), (call.id, "voz"), (server, "S"))
+                .unwrap_err()
+                .0,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+
+    fn sharing(hub: &Hub, id: Uuid) {
+        hub.update(
+            id,
+            Controls {
+                screen: true,
+                ..Controls::default()
+            },
+        );
+    }
+
+    #[test]
+    fn pointing_and_drawing_reach_only_the_room_and_follow_the_sharers_policy() {
+        let hub = Hub::new();
+        let server = Uuid::new_v4();
+        let voice_room = room(server);
+        let (owner, guest, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let sharer = client(&hub, owner);
+        let viewer = client(&hub, guest);
+        let third = client(&hub, other);
+        let outsider = client(&hub, Uuid::new_v4());
+        for id in [sharer, viewer, third] {
+            hub.join(id, voice_room.clone(), false, false, false)
+                .unwrap();
+        }
+        hub.join(outsider, room(server), false, false, false)
+            .unwrap();
+
+        // Nothing to point at before the screen is shared.
+        assert!(hub.point(viewer, sharer, Some([10, 10])).is_err());
+        sharing(&hub, sharer);
+        let mut events = hub.events.subscribe();
+
+        hub.point(viewer, sharer, Some([5_000, 2_500])).unwrap();
+        let pointed = emitted(&mut events, "screen.point");
+        assert_eq!(pointed.len(), 1);
+        assert_eq!(pointed[0].0, sorted(vec![sharer, third]));
+        assert_eq!(pointed[0].1["at"], json!([5_000, 2_500]));
+        assert_eq!(pointed[0].1["userId"], json!(guest));
+        // Another room can't point or draw at it, nor anywhere off the screen.
+        assert!(hub.point(outsider, sharer, Some([1, 1])).is_err());
+        assert!(hub
+            .point(viewer, sharer, Some([annotations::SCALE + 1, 0]))
+            .is_err());
+        assert!(hub
+            .draw(outsider, sharer, 1, Tool::Pen, Color::Red, vec![[1, 1]])
+            .is_err());
+
+        // Anyone draws by default; strokes arrive in pieces.
+        hub.draw(
+            viewer,
+            sharer,
+            7,
+            Tool::Pen,
+            Color::Red,
+            vec![[1, 1], [2, 2]],
+        )
+        .unwrap();
+        hub.draw(viewer, sharer, 7, Tool::Pen, Color::Red, vec![[3, 3]])
+            .unwrap();
+        hub.draw(third, sharer, 7, Tool::Marker, Color::Lime, vec![[9, 9]])
+            .unwrap();
+        assert_eq!(hub.strokes_on(sharer), 2);
+        let drawn = emitted(&mut events, "screen.draw");
+        assert_eq!(drawn.len(), 3);
+        assert_eq!(drawn[0].0, sorted(vec![sharer, third]));
+        assert_eq!(drawn[0].1["stroke"]["userId"], json!(guest));
+        assert!(hub
+            .draw(viewer, sharer, 8, Tool::Pen, Color::Red, vec![])
+            .is_err());
+        assert!(hub
+            .draw(
+                viewer,
+                sharer,
+                8,
+                Tool::Pen,
+                Color::Red,
+                vec![[0, 0]; annotations::MAX_BATCH + 1]
+            )
+            .is_err());
+
+        // Whoever joins later sees the drawings.
+        let late = client(&hub, Uuid::new_v4());
+        hub.join(late, voice_room.clone(), false, false, false)
+            .unwrap();
+        let joined = emitted(&mut events, "voice.joined");
+        assert_eq!(
+            joined[0].1["boards"][sharer.to_string()]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // Only the sharer erases everyone's drawings; anyone erases their own.
+        assert_eq!(
+            hub.erase(viewer, sharer, None, true).unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        hub.erase(viewer, sharer, Some(7), false).unwrap();
+        assert_eq!(hub.strokes_on(sharer), 1);
+        hub.erase(sharer, sharer, None, true).unwrap();
+        assert_eq!(hub.strokes_on(sharer), 0);
+        let erased = emitted(&mut events, "screen.erase");
+        assert_eq!(erased.last().unwrap().1["userId"], Value::Null);
+
+        // "Only me": nobody else draws, and the room learns it.
+        hub.set_policy(sharer, DrawMode::OnlyMe, vec![]).unwrap();
+        let participants = emitted(&mut events, "voice.participants");
+        let me = participants[0].1["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["peerId"] == json!(sharer))
+            .unwrap()
+            .clone();
+        assert_eq!(me["draw"]["mode"], "onlyMe");
+        assert_eq!(
+            hub.draw(viewer, sharer, 9, Tool::Pen, Color::Blue, vec![[1, 1]])
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        hub.draw(sharer, sharer, 1, Tool::Pen, Color::White, vec![[1, 1]])
+            .unwrap();
+        // Nothing to ask while drawing is closed to everyone.
+        assert!(hub.ask_to_draw(viewer, sharer).is_err());
+
+        // "Chosen": the picked people draw, the others may ask (now and then).
+        hub.set_policy(sharer, DrawMode::Chosen, vec![other])
+            .unwrap();
+        hub.draw(third, sharer, 2, Tool::Pen, Color::Yellow, vec![[1, 1]])
+            .unwrap();
+        assert!(hub
+            .draw(viewer, sharer, 3, Tool::Pen, Color::Yellow, vec![[1, 1]])
+            .is_err());
+        hub.ask_to_draw(viewer, sharer).unwrap();
+        let asked = emitted(&mut events, "screen.asked");
+        assert_eq!(asked[0].0, vec![sharer]);
+        assert_eq!(asked[0].1["user"]["id"], json!(guest));
+        assert_eq!(
+            hub.ask_to_draw(viewer, sharer).unwrap_err().0,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        // A policy is only set for one's own screen.
+        assert!(hub.set_policy(viewer, DrawMode::OnlyMe, vec![]).is_err());
+        assert!(hub
+            .set_policy(
+                sharer,
+                DrawMode::Chosen,
+                vec![Uuid::new_v4(); annotations::MAX_ALLOWED + 1]
+            )
+            .is_err());
+
+        // Stopping the sharing drops the drawings and reopens drawing next time.
+        hub.update(sharer, Controls::default());
+        assert_eq!(hub.strokes_on(sharer), 0);
+        sharing(&hub, sharer);
+        hub.draw(viewer, sharer, 4, Tool::Pen, Color::Red, vec![[1, 1]])
+            .unwrap();
+        hub.leave(sharer);
+        assert_eq!(hub.strokes_on(sharer), 0);
+    }
+
+    #[test]
+    fn reactions_reach_only_the_room_and_are_throttled_per_account() {
+        let hub = Hub::new();
+        let server = Uuid::new_v4();
+        let voice_room = room(server);
+        let me = Uuid::new_v4();
+        let mine = client(&hub, me);
+        let friend = client(&hub, Uuid::new_v4());
+        let elsewhere = client(&hub, Uuid::new_v4());
+        let watcher = client(&hub, Uuid::new_v4());
+        for id in [mine, friend] {
+            hub.join(id, voice_room.clone(), false, false, false)
+                .unwrap();
+        }
+        hub.join(elsewhere, room(server), false, false, false)
+            .unwrap();
+        hub.watch(watcher, Some(server));
+        // Out of a call there is nobody to react to.
+        assert!(hub.react(watcher, Reaction::Heart).is_err());
+
+        let mut events = hub.events.subscribe();
+        assert!(hub.react(mine, Reaction::Fire).unwrap());
+        let reacted = emitted(&mut events, "voice.reaction");
+        assert_eq!(reacted.len(), 1);
+        // The whole room sees it, the sender included; other rooms and watchers don't.
+        assert_eq!(reacted[0].0, sorted(vec![mine, friend]));
+        assert_eq!(reacted[0].1["reaction"], "fire");
+        assert_eq!(reacted[0].1["peerId"], json!(mine));
+        assert_eq!(reacted[0].1["userId"], json!(me));
+
+        // Right away again, even from another device of the account: dropped.
+        assert!(!hub.react(mine, Reaction::Clap).unwrap());
+        let laptop = client(&hub, me);
+        hub.join(laptop, voice_room.clone(), false, false, false)
+            .unwrap();
+        while events.try_recv().is_ok() {}
+        assert!(!hub.react(laptop, Reaction::Clap).unwrap());
+        assert!(events.try_recv().is_err());
+        // Others are not affected.
+        assert!(hub.react(friend, Reaction::ThumbsUp).unwrap());
+    }
+
+    #[test]
+    fn reactions_accept_only_the_known_set() {
+        let parse = |text: &str| serde_json::from_str::<Command>(text);
+        assert!(matches!(
+            parse(r#"{"type":"voice.react","reaction":"party"}"#),
+            Ok(Command::React {
+                reaction: Reaction::Party
+            })
+        ));
+        assert!(parse(r#"{"type":"voice.react","reaction":"🎉"}"#).is_err());
+        assert!(parse(r#"{"type":"voice.react","reaction":"x"}"#).is_err());
+        assert!(parse(r#"{"type":"voice.react"}"#).is_err());
+    }
+
+    #[test]
+    fn pointer_moves_beyond_the_budget_are_dropped() {
+        let hub = Hub::new();
+        let voice_room = room(Uuid::new_v4());
+        let sharer = client(&hub, Uuid::new_v4());
+        let viewer = client(&hub, Uuid::new_v4());
+        for id in [sharer, viewer] {
+            hub.join(id, voice_room.clone(), false, false, false)
+                .unwrap();
+        }
+        sharing(&hub, sharer);
+        let mut events = hub.events.subscribe();
+        for _ in 0..40 {
+            hub.point(viewer, sharer, Some([1, 1])).unwrap();
+        }
+        // Hiding the pointer always goes through.
+        hub.point(viewer, sharer, None).unwrap();
+        let pointed = emitted(&mut events, "screen.point");
+        assert_eq!(pointed.len(), 26);
+        assert_eq!(pointed.last().unwrap().1["at"], Value::Null);
+        assert_eq!(
+            hub.draw(viewer, sharer, 1, Tool::Pen, Color::Red, vec![[1, 1]])
                 .unwrap_err()
                 .0,
             StatusCode::TOO_MANY_REQUESTS

@@ -178,7 +178,11 @@ async fn accounts_invites_channels_and_authorization() {
             db.clone(),
             "https://noxxie.example".into(),
             fake_google().await,
-        ),
+        )
+        // The key the migrations stored for the realtime resume proofs.
+        .with_stored_secrets()
+        .await
+        .unwrap(),
         vec![],
     );
     let suffix = Uuid::new_v4().simple().to_string();
@@ -2740,8 +2744,9 @@ async fn profile_editing_and_global_search() {
     let (guest, guest_id) = register(&app, &format!("Convidada{tag}")).await;
     let (outsider, outsider_id) = register(&app, &format!("Estranha{tag}")).await;
 
-    // New accounts start with an empty profile.
+    // New accounts start with an empty profile, in the system language.
     let me = call(&app, "GET", "/me", Some(&guest), None).await.1;
+    assert_eq!(me["language"], json!(null), "{me}");
     assert_eq!(
         (&me["pronouns"], &me["bio"], &me["banner"]),
         (&json!(""), &json!(""), &json!("brand"))
@@ -2759,6 +2764,19 @@ async fn profile_editing_and_global_search() {
                 .0,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    // Only the languages the app is translated into.
+    for invalid in [json!({ "language": "fr" }), json!({ "language": 1 })] {
+        let (status, body) = call(&app, "PATCH", "/me", Some(&guest), Some(invalid)).await;
+        assert!(
+            matches!(
+                status,
+                StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+            ),
+            "{status} {body}"
+        );
+        assert!(body["error"].is_string(), "{body}");
     }
 
     let created = call(
@@ -2864,6 +2882,7 @@ async fn profile_editing_and_global_search() {
     assert!(updated["email"].is_string(), "{updated}");
     let mut public = updated.clone();
     public.as_object_mut().unwrap().remove("email");
+    public.as_object_mut().unwrap().remove("language");
     assert_eq!(event(&mut owner_ws, "user.updated").await["user"], public);
     assert_eq!(event(&mut guest_ws, "user.updated").await["user"], public);
     loop {
@@ -3001,6 +3020,50 @@ async fn profile_editing_and_global_search() {
     assert!(nothing.is_err());
 
     live.abort();
+
+    // The interface language is kept per account and seen only by it.
+    let (status, english) = call(
+        &app,
+        "PATCH",
+        "/me",
+        Some(&guest),
+        Some(json!({ "language": "en" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{english}");
+    assert_eq!(english["language"], "en");
+    assert_eq!(
+        call(&app, "GET", "/me", Some(&guest), None).await.1["language"],
+        "en"
+    );
+    let seen = call(
+        &app,
+        "GET",
+        &format!("/users/{guest_id}/profile"),
+        Some(&owner),
+        None,
+    )
+    .await
+    .1;
+    assert!(
+        seen.get("language").is_none() && seen["user"].get("language").is_none(),
+        "{seen}"
+    );
+    // Other fields stay as they are, and null goes back to the system language.
+    let system = call(
+        &app,
+        "PATCH",
+        "/me",
+        Some(&guest),
+        Some(json!({ "language": null })),
+    )
+    .await
+    .1;
+    assert_eq!(
+        (&system["language"], &system["name"]),
+        (&json!(null), &english["name"])
+    );
+
     db.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "DELETE FROM servers WHERE id = $1",
@@ -3131,6 +3194,8 @@ async fn direct_messages_read_state_and_typing() {
     let listed = call(&app, "GET", "/dms", Some(&guest), None).await.1;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["user"]["id"], owner_id);
+    // An empty conversation is ordered by when it was opened.
+    assert!(listed[0]["startedAt"].is_string(), "{listed}");
 
     // Only the two people can read or write it.
     let dm_messages = format!("/channels/{dm_id}/messages");
@@ -4463,6 +4528,57 @@ async fn file_uploads_quota_gallery_and_deletion() {
     let (status, big) = upload(&app, &token, "limite.zip", vec![1; 15 * 1024 * 1024]).await;
     assert_eq!(status, StatusCode::CREATED, "{big}");
     let big_id = big["id"].as_str().unwrap().to_owned();
+
+    // /raw hands over an image's bytes from the API itself ("Copiar imagem"),
+    // with the same safe headers, and only images.
+    let (status, headers, body) = raw(&app, &format!("{image_url}/raw"), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, png);
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(headers["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("sandbox"));
+    let big_url = big["url"].as_str().unwrap().to_owned();
+    let (status, _, body) = raw(&app, &format!("{big_url}/raw"), &[]).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert!(String::from_utf8_lossy(&body).contains("não é uma imagem"));
+    assert_eq!(
+        raw(
+            &app,
+            &format!("/api/files/{}/x.png/raw", Uuid::new_v4()),
+            &[]
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    // An image over the upload limit (only older files could be) is refused.
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE files SET size = $1 WHERE id = $2",
+        [
+            (16_i64 * 1024 * 1024).into(),
+            Uuid::parse_str(&image_id).unwrap().into(),
+        ],
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        raw(&app, &format!("{image_url}/raw"), &[]).await.0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE files SET size = $1 WHERE id = $2",
+        [
+            (png.len() as i64).into(),
+            Uuid::parse_str(&image_id).unwrap().into(),
+        ],
+    ))
+    .await
+    .unwrap();
 
     // The gallery lists the user's files and the space they take.
     let (status, gallery) = call(&app, "GET", "/files", Some(&token), None).await;
@@ -6483,6 +6599,937 @@ async fn calling_someone_into_a_voice_room() {
         "voice.ring"
     );
     live.abort();
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn calling_into_a_voice_room_needs_the_permission() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let app = router(
+        AppState::new(
+            db.clone(),
+            "https://noxxie.example".into(),
+            fake_google().await,
+        ),
+        vec![],
+    );
+    let (owner, owner_id) = register(&app, "Dona").await;
+    let (guest, guest_id) = register(&app, "Convidada").await;
+    let (friend, friend_id) = register(&app, "Amiga").await;
+    let created = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&owner),
+        Some(json!({ "name": "Cargos na sala" })),
+    )
+    .await
+    .1;
+    let server_id = created["server"]["id"].as_str().unwrap().to_owned();
+    let code = created["code"].as_str().unwrap();
+    for token in [&guest, &friend] {
+        call(
+            &app,
+            "POST",
+            &format!("/invites/{code}/join"),
+            Some(token),
+            None,
+        )
+        .await;
+    }
+    let voice = call(
+        &app,
+        "POST",
+        &format!("/servers/{server_id}/channels"),
+        Some(&owner),
+        Some(json!({ "name": "sala", "type": "voice" })),
+    )
+    .await
+    .1;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/api/realtime", listener.local_addr().unwrap());
+    let live_app = app.clone();
+    let live = tokio::spawn(async move {
+        axum::serve(listener, live_app).await.unwrap();
+    });
+    let (mut owner_ws, _) = socket(&url, &owner).await;
+    let (mut guest_ws, _) = socket(&url, &guest).await;
+    let (mut friend_ws, _) = socket(&url, &friend).await;
+    let ring = |user: &str| json!({ "type": "voice.ring", "userId": user });
+    let join = json!({ "type": "voice.join", "channelId": voice["id"], "muted": false, "deafened": false });
+
+    // @everyone doesn't call people into rooms by default.
+    let roles_path = format!("/servers/{server_id}/roles");
+    let everyone = call(&app, "GET", &roles_path, Some(&guest), None).await.1;
+    assert_eq!(everyone[0]["permissions"].as_i64().unwrap() & 256, 0);
+    emit(&mut guest_ws, join.clone()).await;
+    event(&mut guest_ws, "voice.joined").await;
+    emit(&mut guest_ws, ring(&friend_id)).await;
+    let error = event(&mut guest_ws, "error").await;
+    assert_eq!(error["operation"], "voice.ring");
+    assert_eq!(
+        error["message"],
+        "Você não tem permissão para fazer isso neste servidor."
+    );
+
+    // The owner calls without any role.
+    emit(&mut owner_ws, join).await;
+    event(&mut owner_ws, "voice.joined").await;
+    emit(&mut owner_ws, ring(&friend_id)).await;
+    assert_eq!(
+        event(&mut friend_ws, "voice.ring").await["caller"]["id"],
+        owner_id
+    );
+
+    // A role with the permission lets the member call.
+    let (status, callers) = call(
+        &app,
+        "POST",
+        &roles_path,
+        Some(&owner),
+        Some(json!({ "name": "Recepção", "permissions": 256 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{callers}");
+    let callers_id = callers["id"].as_str().unwrap();
+    let (status, _) = call(
+        &app,
+        "PUT",
+        &format!("/servers/{server_id}/members/{guest_id}/roles/{callers_id}"),
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "{status}");
+    emit(&mut guest_ws, ring(&friend_id)).await;
+    let rang = event(&mut friend_ws, "voice.ring").await;
+    assert_eq!(rang["caller"]["id"], guest_id);
+    assert_eq!(rang["channelId"], voice["id"]);
+    live.abort();
+}
+
+/// Waits for the room's participants where `user` matches `check`.
+async fn participant_until(
+    socket: &mut Socket,
+    user: &str,
+    check: impl Fn(&Value) -> bool,
+) -> Value {
+    loop {
+        let update = event(socket, "voice.participants").await;
+        if let Some(found) = update["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["user"]["id"] == user && check(p))
+        {
+            return found.clone();
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn voice_moderation() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let app = router(
+        AppState::new(
+            db.clone(),
+            "https://noxxie.example".into(),
+            fake_google().await,
+        ),
+        vec![],
+    );
+    let (ana, ana_id) = register(&app, "Ana").await;
+    let (bia, bia_id) = register(&app, "Bia").await;
+    let (caio, caio_id) = register(&app, "Caio").await;
+    let (dani, dani_id) = register(&app, "Dani").await;
+    let (outsider, outsider_id) = register(&app, "Edu").await;
+    let created = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&ana),
+        Some(json!({ "name": "Clube" })),
+    )
+    .await
+    .1;
+    let server_id = created["server"]["id"].as_str().unwrap().to_owned();
+    let code = created["code"].as_str().unwrap().to_owned();
+    for token in [&bia, &caio, &dani] {
+        let joined = call(
+            &app,
+            "POST",
+            &format!("/invites/{code}/join"),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(joined.0, StatusCode::OK, "{}", joined.1);
+    }
+    let server_path = format!("/servers/{server_id}");
+    let other = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&ana),
+        Some(json!({ "name": "Outro" })),
+    )
+    .await
+    .1;
+    let other_id = other["server"]["id"].as_str().unwrap().to_owned();
+    let mut rooms = Vec::new();
+    for (server, name) in [
+        (&server_id, "sala"),
+        (&server_id, "palco"),
+        (&other_id, "fora"),
+    ] {
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("/servers/{server}/channels"),
+            Some(&ana),
+            Some(json!({ "name": name, "type": "voice" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        rooms.push(body["id"].as_str().unwrap().to_owned());
+    }
+    let (sala, palco, elsewhere) = (rooms[0].clone(), rooms[1].clone(), rooms[2].clone());
+
+    // Bia and Dani moderate voice with the same role; Caio is a member.
+    let moderation = call(
+        &app,
+        "POST",
+        &format!("{server_path}/roles"),
+        Some(&ana),
+        Some(json!({ "name": "Voz", "permissions": 512 | 1024 })),
+    )
+    .await
+    .1;
+    let moderation_id = moderation["id"].as_str().unwrap().to_owned();
+    for user in [&bia_id, &dani_id] {
+        let assigned = call(
+            &app,
+            "PUT",
+            &format!("{server_path}/members/{user}/roles/{moderation_id}"),
+            Some(&ana),
+            None,
+        )
+        .await;
+        assert_eq!(assigned.0, StatusCode::OK, "{}", assigned.1);
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/api/realtime", listener.local_addr().unwrap());
+    let live_app = app.clone();
+    let live = tokio::spawn(async move {
+        axum::serve(listener, live_app).await.unwrap();
+    });
+    let join = |id: &str| json!({ "type": "voice.join", "channelId": id, "muted": false, "deafened": false });
+    let (mut bia_ws, _) = socket(&url, &bia).await;
+    let (mut caio_ws, _) = socket(&url, &caio).await;
+    let (mut dani_ws, _) = socket(&url, &dani).await;
+    for ws in [&mut bia_ws, &mut caio_ws, &mut dani_ws] {
+        emit(ws, join(&sala)).await;
+        event(ws, "voice.joined").await;
+    }
+    participant_until(&mut bia_ws, &dani_id, |_| true).await;
+
+    let status = |result: (StatusCode, Value)| result.0;
+    let mute = |user: &str| format!("/channels/{sala}/voice/{user}/mute");
+    // Without the permission, on the same rank, on the owner, on oneself or
+    // from outside the server: no.
+    for (token, user, expected) in [
+        (&caio, &dani_id, StatusCode::FORBIDDEN),
+        (&bia, &dani_id, StatusCode::FORBIDDEN),
+        (&bia, &ana_id, StatusCode::FORBIDDEN),
+        (&outsider, &caio_id, StatusCode::FORBIDDEN),
+        (&bia, &bia_id, StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(
+            status(call(&app, "PUT", &mute(user), Some(token), None).await),
+            expected
+        );
+    }
+
+    // Bia silences Caio: everyone in the room sees it, and he can't undo it.
+    let (code, body) = call(&app, "PUT", &mute(&caio_id), Some(&bia), None).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{body}");
+    let silenced = participant_until(&mut bia_ws, &caio_id, |p| p["serverMuted"] == true).await;
+    assert_eq!(silenced["muted"], true);
+    participant_until(&mut caio_ws, &caio_id, |p| p["serverMuted"] == true).await;
+    emit(
+        &mut caio_ws,
+        json!({ "type": "voice.state", "muted": false, "deafened": false, "screen": false, "camera": false }),
+    )
+    .await;
+    let after = participant_until(&mut caio_ws, &caio_id, |_| true).await;
+    assert_eq!(
+        (&after["muted"], &after["serverMuted"]),
+        (&json!(true), &json!(true))
+    );
+    // Leaving and coming back doesn't lift it.
+    emit(&mut caio_ws, json!({ "type": "voice.leave" })).await;
+    event(&mut caio_ws, "voice.left").await;
+    emit(&mut caio_ws, join(&sala)).await;
+    let back = event(&mut caio_ws, "voice.joined").await;
+    let entry = back["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["user"]["id"] == caio_id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (&entry["muted"], &entry["serverMuted"]),
+        (&json!(true), &json!(true))
+    );
+    // Bia lets him speak again; his own switch counts once more.
+    assert_eq!(
+        status(call(&app, "DELETE", &mute(&caio_id), Some(&bia), None).await),
+        StatusCode::NO_CONTENT
+    );
+    let freed = participant_until(&mut bia_ws, &caio_id, |p| p["serverMuted"] == false).await;
+    assert_eq!(freed["muted"], false);
+    // Silencing someone who isn't in the room is refused.
+    assert_eq!(
+        status(
+            call(
+                &app,
+                "PUT",
+                &format!("/channels/{palco}/voice/{caio_id}/mute"),
+                Some(&bia),
+                None
+            )
+            .await
+        ),
+        StatusCode::NOT_FOUND
+    );
+
+    // Moving: only to another voice room of the same server.
+    let move_path = |user: &str| format!("/channels/{sala}/voice/{user}/move");
+    let to = |id: &str| Some(json!({ "channelId": id }));
+    for (token, user, room, expected) in [
+        (&caio, &caio_id, &palco, StatusCode::FORBIDDEN),
+        (&bia, &dani_id, &palco, StatusCode::FORBIDDEN),
+        (&bia, &caio_id, &elsewhere, StatusCode::BAD_REQUEST),
+        (&bia, &caio_id, &sala, StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(
+            status(call(&app, "POST", &move_path(user), Some(token), to(room)).await),
+            expected
+        );
+    }
+    let (code, body) = call(&app, "POST", &move_path(&caio_id), Some(&bia), to(&palco)).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{body}");
+    let moved = event(&mut caio_ws, "voice.left").await;
+    assert_eq!(moved["reason"], "moved");
+    assert_eq!(moved["channelId"], sala.as_str());
+    assert_eq!(moved["to"]["id"], palco.as_str());
+    assert_eq!(moved["by"]["id"], bia_id.as_str());
+    // His app joins the new room.
+    emit(&mut caio_ws, join(&palco)).await;
+    event(&mut caio_ws, "voice.joined").await;
+
+    // Disconnecting: from the room the person is in.
+    let disconnect = |room: &str, user: &str| format!("/channels/{room}/voice/{user}");
+    for (token, room, user, expected) in [
+        (&caio, &palco, &caio_id, StatusCode::FORBIDDEN),
+        (&bia, &sala, &dani_id, StatusCode::FORBIDDEN),
+        (&bia, &sala, &caio_id, StatusCode::NOT_FOUND),
+        (&bia, &palco, &caio_id, StatusCode::NO_CONTENT),
+    ] {
+        assert_eq!(
+            status(call(&app, "DELETE", &disconnect(room, user), Some(token), None).await),
+            expected
+        );
+    }
+    let out = event(&mut caio_ws, "voice.left").await;
+    assert_eq!(
+        (&out["reason"], &out["by"]["id"]),
+        (&json!("disconnected"), &json!(bia_id))
+    );
+    // The owner moderates everyone.
+    assert_eq!(
+        status(
+            call(
+                &app,
+                "DELETE",
+                &disconnect(&sala, &dani_id),
+                Some(&ana),
+                None
+            )
+            .await
+        ),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        event(&mut dani_ws, "voice.left").await["reason"],
+        "disconnected"
+    );
+
+    live.abort();
+    for server in [&server_id, &other_id] {
+        assert_eq!(
+            status(
+                call(
+                    &app,
+                    "DELETE",
+                    &format!("/servers/{server}"),
+                    Some(&ana),
+                    None
+                )
+                .await
+            ),
+            StatusCode::NO_CONTENT
+        );
+    }
+    for id in [ana_id, bia_id, caio_id, dani_id, outsider_id] {
+        for sql in [
+            "DELETE FROM channels WHERE created_by = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
+            db.execute(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                [Uuid::parse_str(&id).unwrap().into()],
+            ))
+            .await
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn drawing_on_a_shared_screen() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let app = router(
+        AppState::new(
+            db.clone(),
+            "https://noxxie.example".into(),
+            fake_google().await,
+        ),
+        vec![],
+    );
+    let (owner, owner_id) = register(&app, "Dona").await;
+    let (guest, guest_id) = register(&app, "Convidada").await;
+    let created = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&owner),
+        Some(json!({ "name": "Desenhos" })),
+    )
+    .await
+    .1;
+    let server_id = created["server"]["id"].as_str().unwrap().to_owned();
+    let code = created["code"].as_str().unwrap();
+    call(
+        &app,
+        "POST",
+        &format!("/invites/{code}/join"),
+        Some(&guest),
+        None,
+    )
+    .await;
+    let voice = call(
+        &app,
+        "POST",
+        &format!("/servers/{server_id}/channels"),
+        Some(&owner),
+        Some(json!({ "name": "sala", "type": "voice" })),
+    )
+    .await
+    .1;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/api/realtime", listener.local_addr().unwrap());
+    let live_app = app.clone();
+    let live = tokio::spawn(async move {
+        axum::serve(listener, live_app).await.unwrap();
+    });
+    let (mut owner_ws, sharer) = socket(&url, &owner).await;
+    let (mut guest_ws, _) = socket(&url, &guest).await;
+    let join = json!({ "type": "voice.join", "channelId": voice["id"], "muted": false, "deafened": false });
+    emit(&mut owner_ws, join.clone()).await;
+    event(&mut owner_ws, "voice.joined").await;
+    emit(&mut guest_ws, join).await;
+    event(&mut guest_ws, "voice.joined").await;
+    let draw = |stroke: u32| json!({ "type": "screen.draw", "screenId": sharer, "stroke": stroke, "tool": "pen", "color": "red", "points": [[100, 200], [300, 400]] });
+
+    // Nothing to draw on before the screen is shared.
+    emit(&mut guest_ws, draw(1)).await;
+    assert_eq!(
+        event(&mut guest_ws, "error").await["operation"],
+        "screen.draw"
+    );
+    emit(
+        &mut owner_ws,
+        json!({ "type": "voice.state", "muted": false, "deafened": false, "screen": true, "camera": false }),
+    )
+    .await;
+    let shared = participant_until(&mut guest_ws, &owner_id, |p| p["screen"] == true).await;
+    assert_eq!(shared["draw"]["mode"], "everyone");
+
+    // Anyone in the room draws by default, and the sharer sees it live.
+    emit(&mut guest_ws, draw(1)).await;
+    let drawn = event(&mut owner_ws, "screen.draw").await;
+    assert_eq!(drawn["stroke"]["userId"], guest_id);
+    assert_eq!(drawn["points"], json!([[100, 200], [300, 400]]));
+    // Only the sharer erases everyone's drawings.
+    emit(
+        &mut guest_ws,
+        json!({ "type": "screen.erase", "screenId": sharer, "all": true }),
+    )
+    .await;
+    let error = event(&mut guest_ws, "error").await;
+    assert_eq!(error["operation"], "screen.erase");
+    assert_eq!(
+        error["message"],
+        "Só quem compartilha a tela pode apagar os desenhos de todos."
+    );
+
+    // The sharer closes drawing to the others.
+    emit(
+        &mut owner_ws,
+        json!({ "type": "screen.policy", "mode": "onlyMe" }),
+    )
+    .await;
+    participant_until(&mut guest_ws, &owner_id, |p| p["draw"]["mode"] == "onlyMe").await;
+    emit(&mut guest_ws, draw(2)).await;
+    let error = event(&mut guest_ws, "error").await;
+    assert_eq!(error["operation"], "screen.draw");
+    assert_eq!(
+        error["message"],
+        "Quem compartilha não liberou o desenho para você."
+    );
+    // Unknown tools and colors are refused like any other bad event.
+    emit(
+        &mut owner_ws,
+        json!({ "type": "screen.draw", "screenId": sharer, "stroke": 3, "tool": "spray", "color": "red", "points": [[1, 1]] }),
+    )
+    .await;
+    assert_eq!(
+        event(&mut owner_ws, "error").await["message"],
+        "Evento inválido."
+    );
+
+    emit(
+        &mut owner_ws,
+        json!({ "type": "screen.erase", "screenId": sharer, "all": true }),
+    )
+    .await;
+    let erased = event(&mut guest_ws, "screen.erase").await;
+    assert_eq!(erased["userId"], Value::Null);
+
+    live.abort();
+    assert_eq!(
+        call(
+            &app,
+            "DELETE",
+            &format!("/servers/{server_id}"),
+            Some(&owner),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    for id in [owner_id, guest_id] {
+        for sql in [
+            "DELETE FROM channels WHERE created_by = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
+            db.execute(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                [Uuid::parse_str(&id).unwrap().into()],
+            ))
+            .await
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn exporting_and_deleting_an_account() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let uploads = std::env::temp_dir().join(format!("noxxie-test-{}", Uuid::new_v4()));
+    let app = router(
+        AppState::new(
+            db.clone(),
+            "https://noxxie.example".into(),
+            fake_google().await,
+        )
+        .with_uploads(uploads.clone()),
+        vec![],
+    );
+    let (ana, ana_id) = register(&app, "Ana").await;
+    let (bia, bia_id) = register(&app, "Bia").await;
+    let (caio, caio_id) = register(&app, "Caio").await;
+
+    // Only the account itself, signed in, can see or delete it.
+    for (method, path) in [("GET", "/me/export"), ("DELETE", "/me")] {
+        assert_eq!(
+            call(&app, method, path, None, None).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{method} {path}"
+        );
+        assert_eq!(
+            call(&app, method, path, Some(&"x".repeat(64)), None)
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED,
+            "{method} {path}"
+        );
+    }
+
+    // Ana owns a server with Bia and one where she is alone.
+    let created = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&ana),
+        Some(json!({ "name": "Clube" })),
+    )
+    .await
+    .1;
+    let club = created["server"]["id"].as_str().unwrap().to_owned();
+    let code = created["code"].as_str().unwrap().to_owned();
+    let solo = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&ana),
+        Some(json!({ "name": "Só eu" })),
+    )
+    .await
+    .1["server"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let joined = call(
+        &app,
+        "POST",
+        &format!("/invites/{code}/join"),
+        Some(&bia),
+        None,
+    )
+    .await;
+    assert_eq!(joined.0, StatusCode::OK, "{}", joined.1);
+    let general = call(
+        &app,
+        "POST",
+        &format!("/servers/{club}/channels"),
+        Some(&ana),
+        Some(json!({ "name": "geral" })),
+    )
+    .await
+    .1["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let messages_path = format!("/channels/{general}/messages");
+
+    // A message with a file, a friend and a conversation.
+    let (status, file) = upload(&app, &ana, "notas.txt", b"segredo".to_vec()).await;
+    assert_eq!(status, StatusCode::CREATED, "{file}");
+    let file_id = file["id"].as_str().unwrap().to_owned();
+    let file_url = file["url"].as_str().unwrap().to_owned();
+    let (status, sent) = call(
+        &app,
+        "POST",
+        &messages_path,
+        Some(&ana),
+        Some(json!({ "clientId": Uuid::new_v4(), "content": "Oi, gente", "files": [file_id] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let message_id = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/friends/requests",
+            Some(&ana),
+            Some(json!({ "userId": caio_id }))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(call(
+        &app,
+        "POST",
+        &format!("/friends/requests/{ana_id}/accept"),
+        Some(&caio),
+        None
+    )
+    .await
+    .0
+    .is_success());
+    let (status, opened) = call(
+        &app,
+        "POST",
+        "/dms",
+        Some(&ana),
+        Some(json!({ "userId": bia_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{opened}");
+    let dm = opened["channel"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &format!("/channels/{dm}/messages"),
+            Some(&ana),
+            Some(json!({ "clientId": Uuid::new_v4(), "content": "Só entre nós" })),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO discord_accounts (user_id, discord_id, username, access_token, refresh_token) \
+         VALUES ($1, $2, 'ana_dc', 'token-de-acesso', 'token-de-renovacao')",
+        [
+            Uuid::parse_str(&ana_id).unwrap().into(),
+            format!("{}", 9_000_000_000u64 + rand_suffix()).into(),
+        ],
+    ))
+    .await
+    .unwrap();
+
+    // The export has her own data, and only hers, without Discord's tokens.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/me/export")
+                .header("Authorization", format!("Bearer {ana}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .starts_with("attachment"));
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(!text.contains("token-de-acesso") && !text.contains("token-de-renovacao"));
+    let export: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(export["profile"]["id"], ana_id);
+    assert!(export["profile"]["email"]
+        .as_str()
+        .unwrap()
+        .starts_with("ana-"));
+    assert_eq!(export["profile"]["googleLinked"], true);
+    let servers = export["servers"].as_array().unwrap();
+    assert_eq!(servers.len(), 2);
+    assert!(servers.iter().all(|s| s["owner"] == true));
+    let messages = export["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["id"], message_id);
+    assert_eq!(messages[0]["content"], "Oi, gente");
+    assert_eq!(messages[0]["server"], "Clube");
+    assert_eq!(messages[0]["channel"], "geral");
+    assert_eq!(messages[1]["channelType"], "dm");
+    assert_eq!(messages[1]["channel"], "Bia");
+    assert_eq!(export["files"][0]["id"], file_id);
+    assert_eq!(export["friendships"][0]["userId"], caio_id);
+    assert_eq!(export["friendships"][0]["direction"], "sent");
+    assert_eq!(export["friendships"][0]["status"], "accepted");
+    assert_eq!(export["discordAccount"]["username"], "ana_dc");
+    // Bia's export has nothing of Ana's.
+    let bias = call(&app, "GET", "/me/export", Some(&bia), None).await.1;
+    assert_eq!(bias["profile"]["id"], bia_id);
+    assert!(bias["messages"].as_array().unwrap().is_empty());
+    assert!(bias["files"].as_array().unwrap().is_empty());
+    assert_eq!(bias["servers"][0]["owner"], false);
+
+    // A server with other people has to be handed over first.
+    let (status, refused) = call(&app, "DELETE", "/me", Some(&ana), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("\"Clube\""));
+    assert!(!refused["error"].as_str().unwrap().contains("Só eu"));
+    assert_eq!(
+        call(&app, "GET", "/me", Some(&ana), None).await.0,
+        StatusCode::OK
+    );
+    let left = call(
+        &app,
+        "POST",
+        &format!("/servers/{club}/leave"),
+        Some(&ana),
+        Some(json!({ "newOwnerId": bia_id, "silent": true })),
+    )
+    .await;
+    assert_eq!(left.0, StatusCode::NO_CONTENT, "{}", left.1);
+    // Back in the server, so her membership goes with the account.
+    let rejoined = call(
+        &app,
+        "POST",
+        &format!("/invites/{code}/join"),
+        Some(&ana),
+        None,
+    )
+    .await;
+    assert!(rejoined.0.is_success(), "{}", rejoined.1);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/api/realtime", listener.local_addr().unwrap());
+    let live_app = app.clone();
+    let live = tokio::spawn(async move {
+        axum::serve(listener, live_app).await.unwrap();
+    });
+    let (mut ana_ws, _) = socket(&url, &ana).await;
+    let (mut caio_ws, _) = socket(&url, &caio).await;
+
+    let (status, body) = call(&app, "DELETE", "/me", Some(&ana), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    event(&mut ana_ws, "session.expired").await;
+    event(&mut caio_ws, "friends.changed").await;
+    assert_eq!(
+        call(&app, "GET", "/me", Some(&ana), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    // Signing in again makes a new, empty account.
+    let count = |sql: &'static str, id: String| {
+        let db = db.clone();
+        async move {
+            db.query_one(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                [Uuid::parse_str(&id).unwrap().into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "n")
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        count(
+            "SELECT count(*) AS n FROM users WHERE id = $1",
+            ana_id.clone()
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) AS n FROM discord_accounts WHERE user_id = $1",
+            ana_id.clone()
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) AS n FROM files WHERE id = $1",
+            file_id.clone()
+        )
+        .await,
+        0
+    );
+    // The server where she was alone went with her; the other stays with Bia.
+    assert_eq!(
+        count(
+            "SELECT count(*) AS n FROM servers WHERE id = $1",
+            solo.clone()
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) AS n FROM channels WHERE id = $1",
+            dm.clone()
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) AS n FROM channels WHERE id = $1",
+            general.clone()
+        )
+        .await,
+        1
+    );
+    // Her message stays, from "Usuário removido", without the file.
+    let page = call(&app, "GET", &messages_path, Some(&bia), None).await.1;
+    let kept = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == message_id)
+        .expect("the message stays")
+        .clone();
+    assert_eq!(kept["content"], "Oi, gente");
+    assert_eq!(kept["author"]["name"], "Usuário removido");
+    assert_eq!(kept["author"]["removed"], true);
+    assert_ne!(kept["author"]["id"], ana_id);
+    assert_eq!(kept["attachments"][0]["deleted"], true);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&file_url)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(!uploads
+        .join(Uuid::parse_str(&file_id).unwrap().simple().to_string())
+        .exists());
+    // Bia's and Caio's lists no longer have her.
+    let members = call(
+        &app,
+        "GET",
+        &format!("/servers/{club}/members"),
+        Some(&bia),
+        None,
+    )
+    .await
+    .1;
+    assert!(!members.to_string().contains(&ana_id));
+    let friends = call(&app, "GET", "/friends", Some(&caio), None).await.1;
+    assert!(!friends.to_string().contains(&ana_id));
+    assert!(call(&app, "GET", "/dms", Some(&bia), None)
+        .await
+        .1
+        .as_array()
+        .unwrap()
+        .is_empty());
+    live.abort();
+}
+
+fn rand_suffix() -> u64 {
+    Uuid::new_v4().as_u64_pair().0 % 1_000_000_000
 }
 
 /// A fake plugin endpoint: keeps every delivery (signature headers and body)

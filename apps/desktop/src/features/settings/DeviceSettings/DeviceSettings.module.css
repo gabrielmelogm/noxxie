@@ -14,3 +14,46 @@
 .settings-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .settings-footer > span { display: inline-flex; align-items: center; gap: 8px; flex: 1; color: var(--ink-muted); font-size: 13px; }
 .privacy-note { display: flex; align-items: center; gap: 6px; margin-top: -24px; color: var(--ink-subtle); font-size: 12px; }
+.level-meter { position: relative; height: 10px; margin: 2px 0 6px; border-radius: 999px; background: var(--fill); overflow: hidden; }
+.level-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--ink-subtle); transition: width 60ms linear; }
+.level-fill.level-open { background: var(--online); }
+.level-threshold { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); }
+.range-caption { display: flex; justify-content: space-between; gap: 12px; }
+.shortcut-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.shortcut { min-width: 180px; justify-content: flex-start; }
+.shortcut kbd { font-family: var(--font-mono); font-size: 13px; }
+.talking { display: inline-flex; align-items: center; gap: 6px; color: var(--online); font-size: 13px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .level-fill { transition: none; } }
+
+/* Camera: preview and its controls, then the background */
+.video-layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 960px) { .video-layout { grid-template-columns: 1fr; } }
+.effect-badge { position: absolute; left: 10px; top: 10px; padding: 3px 8px; border-radius: var(--radius-sm); background: var(--video-scrim); color: var(--on-video); font-size: 12px; font-weight: 700; }
+.background { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.background-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 700; }
+.background-group { display: flex; flex-direction: column; gap: 10px; }
+.group-label { color: var(--ink-muted); font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.segmented { display: flex; gap: 4px; padding: 4px; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.segmented button { flex: 1 1 0; height: 34px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.segmented button[aria-checked="true"] { background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-sm); }
+.blur-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.image-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+/* The options flow in the same grid as the upload button. */
+.image-options { display: contents; }
+.bg-option { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; aspect-ratio: 16 / 10; padding: 0; border: 2px solid transparent; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-sunken); color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.bg-option:hover { border-color: var(--line); }
+.bg-option[aria-checked="true"] { border-color: var(--brand); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px color-mix(in srgb, var(--brand) 35%, transparent); }
+.bg-upload { border: 2px dashed var(--line); background: transparent; color: var(--ink-muted); }
+.bg-thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.bg-name { position: absolute; left: 6px; bottom: 6px; padding: 1px 7px; border-radius: 6px; background: rgba(10, 10, 10, .6); color: #fff; font-size: 11px; line-height: 16px; }
+.bg-check { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 9999px; background: var(--brand); color: var(--on-brand); }
+/* A room behind the person, blurred like the effect would. */
+.blur-thumb { position: absolute; inset: -10%; background:
+  linear-gradient(180deg, #bcd8f0, #e9f2f8) 14% 22% / 30% 46% no-repeat,
+  radial-gradient(circle at 50% 30%, #5f8f4e, #3e6b33) 92% 100% / 12% 36% no-repeat,
+  linear-gradient(180deg, #e8e0d4 0%, #ddd2c3 62%, #b89f82 62%, #a88d70 100%); }
+.blur-light { filter: blur(2px); }
+.blur-strong { filter: blur(5px); }
+.no-background { margin: 0; padding: 14px; border-radius: var(--radius-md); background: var(--surface-sunken); color: var(--ink-muted); font-size: 13px; line-height: 18px; }
+.effect-note { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--fill); color: var(--ink-muted); font-size: 12px; line-height: 17px; }
+.effect-note svg { flex: none; margin-top: 1px; }

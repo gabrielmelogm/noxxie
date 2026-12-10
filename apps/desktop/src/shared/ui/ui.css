@@ -26,7 +26,8 @@
 .avatar-sm { width: 32px; height: 32px; font-size: 12px; }
 .avatar-lg { width: 56px; height: 56px; font-size: 20px; }
 .avatar-xl { width: 80px; height: 80px; font-size: 28px; }
-.avatar-photo { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+/* Out of the grid: as a grid item, a portrait photo grew the row past the avatar and showed as an oval. */
+.avatar-photo { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .avatar-square { border-radius: var(--radius-lg); }
 .avatar-square.avatar-xl { border-radius: var(--radius-xl); }
 .avatar.is-speaking { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--speaking); }
@@ -39,6 +40,11 @@
 .avatar-stack .avatar { margin-left: -6px; box-shadow: 0 0 0 2px var(--surface-raised); }
 .avatar-stack .avatar:first-child { margin-left: 0; }
 .avatar-stack .avatar.is-speaking { box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 3px var(--speaking); z-index: 1; }
+/* Speaking while we silenced them for us: the ring blinks red (steady with reduced motion). */
+.avatar.is-speaking.is-muted-speaking { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--danger); animation: muted-speaking-ring 1s step-end infinite; }
+.avatar-stack .avatar.is-speaking.is-muted-speaking { box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 3px var(--danger); animation-name: muted-speaking-stack; }
+@keyframes muted-speaking-ring { 50% { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px transparent; } }
+@keyframes muted-speaking-stack { 50% { box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 3px transparent; } }
 
 .brand-lockup { display: inline-flex; align-items: center; gap: 12px; font-size: 26px; font-weight: 700; letter-spacing: -.03em; }
 .noxxie-mark { flex: none; }

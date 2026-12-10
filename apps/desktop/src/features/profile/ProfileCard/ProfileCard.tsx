@@ -1,15 +1,17 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Ban, Gamepad2, MessageCircle, PhoneCall, UserCheck, UserPlus, UserRound, UserX } from "lucide-react";
-import type { Activity, BannerColor, User } from "@noxxie/shared";
+import { Ban, Gamepad2, MessageCircle, MonitorUp, PhoneCall, UserCheck, UserPlus, UserRound, UserX, Volume2 } from "lucide-react";
+import type { Activity, BannerColor, Channel, User } from "@noxxie/shared";
 import type { FriendsState } from "@/hooks/useFriends";
 import { activityDetail, activityLabel } from "@/lib/activity";
 import { mediaUrl, message } from "@/lib/api";
-import { motionSrc, useReducedMotion } from "@/lib/motion";
+import { motionSrc, useStillGifs } from "@/lib/motion";
 import { MediaViewer, type Media } from "@/features/chat/MessageContent";
-import { SEPARATOR, useContextMenu } from "@/shared/ContextMenu";
+import { SEPARATOR, useContextMenu, type MenuEntry } from "@/shared/ContextMenu";
 import { friendshipWith } from "@/features/dms/Friends";
 import { BanDialog, canBanUser, RoleBadges, useCanBan, useServerRoles } from "@/features/servers/ServerRoles";
+import { useT } from "@/i18n";
+import { profile } from "@/locales/profile";
 import { Avatar } from "@/shared/ui";
 import styles from "./ProfileCard.module.css";
 
@@ -18,11 +20,32 @@ const ActivityContext = createContext<Record<string, Activity>>({});
 /** What a user is doing right now, if they share it. */
 export const useActivity = (userId: string): Activity | undefined => useContext(ActivityContext)[userId];
 
+/**
+ * Where each person is in a voice room of the server, by user id. Only rooms
+ * the signed-in user can see are listed, so a private room never shows up.
+ */
+export type RoomPresence = Record<string, { channel: Channel; screen: boolean }>;
+
+const RoomContext = createContext<RoomPresence>({});
+
+/** The voice room a user is in (among those we can see), if any. */
+export const useRoom = (userId: string): RoomPresence[string] | undefined => useContext(RoomContext)[userId];
+
+/** The voice room someone is in, and whether they share their screen there. */
+export function RoomLine({ room }: { room: RoomPresence[string] }) {
+  const t = useT(profile);
+  return <div className={styles.activityLine}>
+    {room.screen ? <MonitorUp size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+    <div><strong>{room.channel.name}</strong><small>{room.screen ? t("sharingScreen") : t("inVoiceRoom")}</small></div>
+  </div>;
+}
+
 export function ActivityLine({ activity }: { activity: Activity }) {
+  const t = useT(profile);
   const detail = activityDetail(activity);
   const [broken, setBroken] = useState<string | null>(null);
   const image = activity.image && activity.image !== broken ? activity.image : null;
-  return <div className={`${styles.activityLine} ${image ? styles.withArt : ""}`} title={activity.source === "discord" ? "Atividade sincronizada com o Discord" : undefined}>
+  return <div className={`${styles.activityLine} ${image ? styles.withArt : ""}`} title={activity.source === "discord" ? t("activitySynced") : undefined}>
     {image
       ? <img className={styles.activityArt} src={image} alt={activity.imageText || activity.name} title={activity.imageText || undefined} loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(image)} />
       : <Gamepad2 size={16} aria-hidden="true" />}
@@ -30,13 +53,14 @@ export function ActivityLine({ activity }: { activity: Activity }) {
   </div>;
 }
 
-export const BANNER_COLORS: { id: BannerColor; name: string; value: string }[] = [
-  { id: "brand", name: "Roxo", value: "var(--brand)" },
-  { id: "green", name: "Verde", value: "#157a3f" },
-  { id: "amber", name: "Âmbar", value: "#8a5a00" },
-  { id: "red", name: "Vermelho", value: "#c11f2d" },
-  { id: "graphite", name: "Grafite", value: "#4f4b5c" },
-];
+/** Banner colors; `name` is in the current language, read when shown. */
+export const BANNER_COLORS: { id: BannerColor; readonly name: string; value: string }[] = ([
+  { id: "brand", key: "bannerPurple", value: "var(--brand)" },
+  { id: "green", key: "bannerGreen", value: "#157a3f" },
+  { id: "amber", key: "bannerAmber", value: "#8a5a00" },
+  { id: "red", key: "bannerRed", value: "#c11f2d" },
+  { id: "graphite", key: "bannerGraphite", value: "#4f4b5c" },
+] as const).map(({ id, key, value }) => ({ id, value, get name() { return profile.t(key); } }));
 
 export function bannerColor(banner: BannerColor | undefined) {
   return (BANNER_COLORS.find(color => color.id === banner) || BANNER_COLORS[0]).value;
@@ -44,7 +68,7 @@ export function bannerColor(banner: BannerColor | undefined) {
 
 /** The banner color, with the user's GIF over it (a still frame under reduced motion). */
 export function ProfileBanner({ user }: { user: Pick<User, "banner" | "bannerGif" | "bannerStill"> }) {
-  const reduced = useReducedMotion();
+  const reduced = useStillGifs();
   const [failed, setFailed] = useState<string | null>(null);
   const gif = user.bannerGif ? motionSrc(user.bannerGif, user.bannerStill, reduced) : null;
   return <div className="profile-banner" style={{ background: bannerColor(user.banner) }}>
@@ -54,11 +78,13 @@ export function ProfileBanner({ user }: { user: Pick<User, "banner" | "bannerGif
 
 /** Banner, avatar, name, pronouns and "Sobre mim". */
 export function ProfileSummary({ user, subtitle, onAvatarClick }: { user: User; subtitle?: string; onAvatarClick?: () => void }) {
+  const t = useT(profile);
   const activity = useActivity(user.id);
+  const room = useRoom(user.id);
   const avatar = (status?: "online") => {
     const image = <Avatar name={user.name} src={user.avatar} still={user.avatarStill} size="xl" status={status} className="profile-avatar" />;
     return onAvatarClick && user.avatar
-      ? <button type="button" className={styles.avatarView} aria-label={`Ver foto de perfil de ${user.name}`} onClick={onAvatarClick}>{image}</button>
+      ? <button type="button" className={styles.avatarView} aria-label={t("viewAvatar", { name: user.name })} onClick={onAvatarClick}>{image}</button>
       : image;
   };
   // Plugins installed on the server are not people: they have no profile.
@@ -78,7 +104,7 @@ export function ProfileSummary({ user, subtitle, onAvatarClick }: { user: User; 
       {avatar()}
       <strong>{user.name}</strong>
       <span>@{user.discord} · Discord</span>
-      <div className="detail-card"><p className="muted">Pessoa das mensagens importadas do Discord. Quando ela vincular a conta do Discord ao noxxie, as mensagens passam a mostrar o perfil dela.</p></div>
+      <div className="detail-card"><p className="muted">{t("discordOnly")}</p></div>
     </>;
   }
   return <>
@@ -86,8 +112,11 @@ export function ProfileSummary({ user, subtitle, onAvatarClick }: { user: User; 
     {avatar("online")}
     <strong>{user.name}</strong>
     {(subtitle ?? user.pronouns) && <span>{subtitle ?? user.pronouns}</span>}
-    {activity && <div className="detail-card"><h3 className="eyebrow">Agora</h3><ActivityLine activity={activity} /></div>}
-    <div className="detail-card"><h3 className="eyebrow">Sobre mim</h3><p className="profile-bio">{user.bio || "Ainda não escreveu nada por aqui."}</p></div>
+    {(activity || room) && <div className="detail-card"><h3 className="eyebrow">{t("now")}</h3>
+      {activity && <ActivityLine activity={activity} />}
+      {room && <RoomLine room={room} />}
+    </div>}
+    <div className="detail-card"><h3 className="eyebrow">{t("aboutMe")}</h3><p className="profile-bio">{user.bio || t("emptyBio")}</p></div>
   </>;
 }
 
@@ -119,10 +148,12 @@ const UserActionsContext = createContext<UserActions>({});
  * Hosts the profile card. `profiles` holds the latest known version of each
  * user, so a card opened from an old message still shows the current profile.
  */
-export function ProfileCardProvider({ profiles, activities = {}, selfId, onMessage, friends, call, children }: {
+export function ProfileCardProvider({ profiles, activities = {}, rooms = {}, selfId, onMessage, friends, call, children }: {
   profiles: Record<string, User>;
   /** Current activity of each user, by id. */
   activities?: Record<string, Activity>;
+  /** The voice room each user is in, among the rooms the signed-in user can see. */
+  rooms?: RoomPresence;
   /** The signed-in user, who cannot message themselves. */
   selfId?: string;
   /** Opens a direct conversation with someone. */
@@ -133,26 +164,28 @@ export function ProfileCardProvider({ profiles, activities = {}, selfId, onMessa
   call?: CallAction;
   children: ReactNode;
 }) {
+  const t = useT(profile);
   const [open, setOpen] = useState<{ user: User; anchor: HTMLElement } | null>(null);
   const [viewing, setViewing] = useState<Media | null>(null);
-  const reduced = useReducedMotion();
+  const reduced = useStillGifs();
   const close = useCallback(() => setOpen(null), []);
   const user = open && (profiles[open.user.id] || open.user);
   const canMessage = !!onMessage && !!user && user.id !== selfId && !user.discord && !user.plugin;
   const canCall = !!call && !!user && user.id !== selfId && !user.discord && !user.plugin && call.canCall(user);
   const show = useCallback<Open>((user, anchor) => setOpen({ user, anchor }), []);
-  return <ActivityContext.Provider value={activities}><ProfileContext.Provider value={show}><UserActionsContext.Provider value={{ selfId, friends, onMessage, call }}>
+  const actions = useMemo(() => ({ selfId, friends, onMessage, call }), [selfId, friends, onMessage, call]);
+  return <ActivityContext.Provider value={activities}><RoomContext.Provider value={rooms}><ProfileContext.Provider value={show}><UserActionsContext.Provider value={actions}>
     {children}
     {open && user && <ProfilePopover user={user} anchor={open.anchor} onClose={close}
       onAvatarClick={() => {
         if (!user.avatar) return;
-        setViewing({ url: mediaUrl(motionSrc(user.avatar, user.avatarStill, reduced)), name: `Foto de perfil de ${user.name}`, kind: "image" });
+        setViewing({ url: mediaUrl(motionSrc(user.avatar, user.avatarStill, reduced)), name: t("avatarOf", { name: user.name }), kind: "image" });
         close();
       }}
       onMessage={canMessage ? () => { close(); onMessage(user); } : undefined}
-      call={canCall ? { label: `Chamar para ${call.roomName}`, onCall: () => { close(); call.onCall(user); } } : undefined} />}
+      call={canCall ? { label: t("callTo", { room: call.roomName }), onCall: () => { close(); call.onCall(user); } } : undefined} />}
     {viewing && <MediaViewer media={viewing} onClose={() => setViewing(null)} />}
-  </UserActionsContext.Provider></ProfileContext.Provider></ActivityContext.Provider>;
+  </UserActionsContext.Provider></ProfileContext.Provider></RoomContext.Provider></ActivityContext.Provider>;
 }
 
 /**
@@ -162,6 +195,7 @@ export function ProfileCardProvider({ profiles, activities = {}, selfId, onMessa
  * `open` is called.
  */
 export function useUserMenu() {
+  const t = useT(profile);
   const openProfile = useProfileCard();
   const { selfId, friends, onMessage, call } = useContext(UserActionsContext);
   const roles = useServerRoles();
@@ -174,27 +208,32 @@ export function useUserMenu() {
     return () => clearTimeout(timer);
   }, [error]);
 
-  /** `where`: where the person is, shown under their name above the items. */
-  const open = useCallback((event: ReactMouseEvent, user: User, { where }: { where?: string } = {}) => {
+  /**
+   * `where`: where the person is, shown under their name above the items.
+   * `actions`: of where the person shows up (a call), before the ban.
+   */
+  const open = useCallback((event: ReactMouseEvent, user: User, { where, actions = [] }: { where?: string; actions?: MenuEntry[] } = {}) => {
     const anchor = event.currentTarget as HTMLElement;
     // Authors known only from imported Discord messages, and plugins, have just a profile.
     const person = user.id !== selfId && !user.discord && !user.plugin;
     const friendship = friends && person ? friendshipWith(friends, user.id) : null;
     const run = (change: () => Promise<unknown>) => { setError(""); void change().catch(cause => setError(message(cause))); };
-    menu.open(event, `Ações de ${user.name}`, [
-      { label: "Exibir perfil", icon: UserRound, onSelect: () => openProfile(user, anchor) },
-      friendship === "none" && { label: "Enviar pedido de amizade", icon: UserPlus, onSelect: () => run(() => friends!.add(user.id)) },
-      friendship === "outgoing" && { label: "Desfazer pedido", icon: UserX, onSelect: () => run(() => friends!.remove(user.id)) },
-      friendship === "incoming" && { label: "Aceitar pedido de amizade", icon: UserCheck, onSelect: () => run(() => friends!.accept(user.id)) },
-      person && onMessage && { label: "Enviar mensagem direta", icon: MessageCircle, onSelect: () => onMessage(user) },
-      person && call?.canCall(user) && { label: `Chamar para ${call.roomName}`, icon: PhoneCall, onSelect: () => call.onCall(user) },
+    menu.open(event, t("actionsOf", { name: user.name }), [
+      { label: t("viewProfile"), icon: UserRound, onSelect: () => openProfile(user, anchor) },
+      friendship === "none" && { label: t("sendFriendRequest"), icon: UserPlus, onSelect: () => run(() => friends!.add(user.id)) },
+      friendship === "outgoing" && { label: t("cancelFriendRequest"), icon: UserX, onSelect: () => run(() => friends!.remove(user.id)) },
+      friendship === "incoming" && { label: t("acceptFriendRequest"), icon: UserCheck, onSelect: () => run(() => friends!.accept(user.id)) },
+      person && onMessage && { label: t("sendDirectMessage"), icon: MessageCircle, onSelect: () => onMessage(user) },
+      person && call?.canCall(user) && { label: t("callTo", { room: call.roomName }), icon: PhoneCall, onSelect: () => call.onCall(user) },
       SEPARATOR,
-      canBanUser(roles, user.id) && { label: "Banir usuário", icon: Ban, danger: true, onSelect: () => setBanning(user) },
+      ...actions,
+      SEPARATOR,
+      canBanUser(roles, user.id) && { label: t("banUser"), icon: Ban, danger: true, onSelect: () => setBanning(user) },
     ], where === undefined ? undefined : <>
       <Avatar name={user.name} src={user.avatar} still={user.avatarStill} size="md" />
       <span><strong>{user.name}</strong>{where && <small>{where}</small>}</span>
     </>);
-  }, [selfId, friends, onMessage, call, roles, openProfile, menu.open]);
+  }, [selfId, friends, onMessage, call, roles, openProfile, menu.open, t]);
 
   const element = <>
     {menu.element}
@@ -212,6 +251,7 @@ function ProfilePopover({ user, anchor, onClose, onMessage, call, onAvatarClick 
   call?: { label: string; onCall: () => void };
   onAvatarClick: () => void;
 }) {
+  const t = useT(profile);
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const { serverId, serverName, badges } = useServerRoles();
@@ -254,13 +294,13 @@ function ProfilePopover({ user, anchor, onClose, onMessage, call, onAvatarClick 
 
   // A modal dialog sits in the top layer and makes the rest of the page inert,
   // so a card opened from inside one has to live in it to show above it.
-  return createPortal(<div ref={ref} className={`profile-preview ${styles.profileCard}`} role="dialog" aria-label={`Perfil de ${user.name}`} tabIndex={-1}
+  return createPortal(<div ref={ref} className={`profile-preview ${styles.profileCard}`} role="dialog" aria-label={t("profileOf", { name: user.name })} tabIndex={-1}
     style={position ? { left: position.left, top: position.top } : { visibility: "hidden" }}>
     <ProfileSummary user={user} onAvatarClick={onAvatarClick} />
-    {badge && (badge.owner || badge.roles.length > 0) && <div className="detail-card"><h3 className="eyebrow">Cargos em {serverName}</h3><RoleBadges badge={badge} /></div>}
-    {onMessage && <button type="button" className="button primary small full" onClick={onMessage}><MessageCircle size={16} />Enviar mensagem</button>}
+    {badge && (badge.owner || badge.roles.length > 0) && <div className="detail-card"><h3 className="eyebrow">{t("rolesIn", { server: serverName })}</h3><RoleBadges badge={badge} /></div>}
+    {onMessage && <button type="button" className="button primary small full" onClick={onMessage}><MessageCircle size={16} />{t("sendMessage")}</button>}
     {call && <button type="button" className="button soft small full" onClick={call.onCall}><PhoneCall size={16} />{call.label}</button>}
-    {canBan && serverId && <button type="button" className="button danger-soft small full" onClick={() => setBanning(true)}><Ban size={16} />Banir de {serverName}</button>}
+    {canBan && serverId && <button type="button" className="button danger-soft small full" onClick={() => setBanning(true)}><Ban size={16} />{t("banFrom", { server: serverName })}</button>}
     {banning && serverId && <BanDialog serverId={serverId} serverName={serverName} user={user} onClose={() => setBanning(false)} onBanned={onClose} />}
   </div>, anchor.closest("dialog[open]") ?? document.body);
 }

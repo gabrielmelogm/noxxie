@@ -1,5 +1,5 @@
 //! The S3 bucket that holds files sent in chats (a Lightsail bucket, created
-//! by infra/terraform). Requests are signed with AWS Signature Version 4 as
+//! by the noxxie-infra repository). Requests are signed with AWS Signature Version 4 as
 //! presigned URLs, so the API needs no AWS SDK: the same signer makes the
 //! links the app opens and the requests the API sends.
 //!
@@ -94,6 +94,32 @@ impl Bucket {
             return Err(format!("S3 DELETE {}", response.status()));
         }
         Ok(())
+    }
+
+    /// The file's bytes, refused when larger than `max_bytes`.
+    pub(crate) async fn get(&self, id: Uuid, max_bytes: usize) -> Result<Vec<u8>, String> {
+        let url = self.presign("GET", &Self::key(id), Utc::now(), REQUEST_EXPIRY, &[]);
+        let response = self
+            .http
+            .get(url)
+            .timeout(std::time::Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("S3 GET {}", response.status()));
+        }
+        if response
+            .content_length()
+            .is_some_and(|length| length > max_bytes as u64)
+        {
+            return Err("S3 GET: file larger than allowed".into());
+        }
+        let bytes = response.bytes().await.map_err(|e| e.to_string())?;
+        if bytes.len() > max_bytes {
+            return Err("S3 GET: file larger than allowed".into());
+        }
+        Ok(bytes.to_vec())
     }
 
     /// A link that opens the file with these response headers.

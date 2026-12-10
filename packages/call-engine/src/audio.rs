@@ -8,6 +8,8 @@
 use crate::{
     engine::{CallEvent, Shared},
     hub::{EncodedFrame, Kind},
+    input::Microphone,
+    processing::Processor,
 };
 use bytes::Bytes;
 use libpulse_binding::{
@@ -30,8 +32,9 @@ use tokio::sync::mpsc::UnboundedSender;
 pub(crate) const RATE: u32 = 48_000;
 /// One Opus packet: 20 ms, what browsers send.
 pub(crate) const PACKET: usize = RATE as usize / 50;
-/// Pulse reads and writes in 10 ms steps.
-const CHUNK: usize = RATE as usize / 100;
+/// Pulse reads and writes in 10 ms steps, the block size of the audio
+/// processing.
+pub(crate) const CHUNK: usize = RATE as usize / 100;
 const SAMPLE_BYTES: usize = std::mem::size_of::<f32>();
 /// Voice at this rate is clear; the browsers default to about the same.
 const OPUS_BITRATE: i32 = 40_000;
@@ -153,9 +156,10 @@ impl Capture {
         let _ = encoder.set_inband_fec(true);
         let worker = Worker::spawn("disc-call-mic", move |stop| {
             let mut bytes = vec![0_u8; CHUNK * SAMPLE_BYTES];
-            let mut pending: Vec<f32> = Vec::with_capacity(PACKET);
+            let mut chunk = vec![0.0_f32; CHUNK];
             let mut packet = vec![0_u8; 1500];
             let silence = [0.0_f32; PACKET];
+            let mut mic = Microphone::new(Processor::new(), RATE, PACKET);
             while !stop.load(Ordering::Relaxed) {
                 if let Err(error) = simple.read(&mut bytes) {
                     if !stop.load(Ordering::Relaxed) {
@@ -167,24 +171,34 @@ impl Capture {
                     }
                     return;
                 }
-                pending.extend(bytes.chunks_exact(SAMPLE_BYTES).map(|sample| {
-                    let value = f32::from_ne_bytes(sample.try_into().expect("4-byte chunk"));
-                    if value.is_finite() {
-                        value.clamp(-1.0, 1.0)
+                for (value, sample) in chunk.iter_mut().zip(bytes.as_chunks::<SAMPLE_BYTES>().0) {
+                    let sample = f32::from_ne_bytes(*sample);
+                    *value = if sample.is_finite() {
+                        sample.clamp(-1.0, 1.0)
                     } else {
                         0.0
-                    }
-                }));
-                if pending.len() < PACKET {
-                    continue;
+                    };
                 }
+                // Echo, noise and gain, then the volume and the voice gate
+                // or push-to-talk: what stays under the threshold (or while
+                // released) goes out silent.
+                let settings = shared.input.settings();
+                let Some(peak) = mic.push(
+                    &mut chunk,
+                    &shared.processing,
+                    &settings,
+                    shared.input.held(),
+                ) else {
+                    continue;
+                };
+                shared.input.record_level(peak);
                 // Muted still sends (silence, a few bytes per packet) so
                 // the stream and its timestamps stay continuous.
                 let samples = if shared.muted.load(Ordering::Relaxed) {
                     &silence[..]
                 } else {
-                    shared.levels.feed_local(rms(&pending));
-                    &pending[..]
+                    shared.levels.feed_local(rms(mic.packet()));
+                    mic.packet()
                 };
                 if let Ok(size) = encoder.encode_float(samples, &mut packet) {
                     let _ = out.send(EncodedFrame {
@@ -193,7 +207,6 @@ impl Capture {
                         duration: Duration::from_millis(20),
                     });
                 }
-                pending.clear();
             }
         })?;
         Ok(Self { _worker: worker })
@@ -226,7 +239,14 @@ impl Playback {
                 shared.screen_mixer.mix(&mut chunk);
                 if shared.deafened.load(Ordering::Relaxed) {
                     chunk.fill(0.0);
+                } else {
+                    let volume = shared.output_volume();
+                    if volume < 1.0 {
+                        chunk.iter_mut().for_each(|sample| *sample *= volume);
+                    }
                 }
+                // What the room will hear, for the echo canceller.
+                shared.processing.push_render(&chunk);
                 bytes.clear();
                 for sample in chunk {
                     bytes.extend_from_slice(&sample.to_ne_bytes());
@@ -285,14 +305,21 @@ impl Mixer {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The local volume of one peer, from 0 (muted) to 1.
-    pub fn set_gain(&self, peer: &str, gain: f32) {
+    /// The local volume of one peer, from 0 (muted) to `max` (1 keeps the
+    /// original level; above it amplifies, and the mix still clips at full scale).
+    pub fn set_gain(&self, peer: &str, gain: f32, max: f32) {
         let gain = if gain.is_finite() {
-            gain.clamp(0.0, 1.0)
+            gain.clamp(0.0, max)
         } else {
             1.0
         };
         self.gains().insert(peer.to_owned(), gain);
+    }
+
+    /// Whether a peer is silenced here (gain 0), so its audio need not even
+    /// be decoded.
+    pub fn silent(&self, peer: &str) -> bool {
+        self.gains().get(peer).is_some_and(|gain| *gain == 0.0)
     }
 
     /// Adds every playing peer's next samples to `out`.
@@ -494,15 +521,29 @@ mod tests {
     #[test]
     fn mixer_applies_each_peers_volume() {
         let mixer = Mixer::default();
-        mixer.set_gain("a", 0.5);
-        mixer.set_gain("muted", 0.0);
-        mixer.set_gain("loud", 7.0);
+        mixer.set_gain("a", 0.5, 1.0);
+        mixer.set_gain("muted", 0.0, 1.0);
+        mixer.set_gain("loud", 7.0, 1.0);
         mixer.push("a", &[0.4; PRIME]);
         mixer.push("muted", &[0.4; PRIME]);
         let mut out = [0.0; CHUNK];
         mixer.mix(&mut out);
         assert!(out.iter().all(|&sample| (sample - 0.2).abs() < 1e-6));
-        assert_eq!(mixer.gains()["loud"], 1.0, "never above the original");
+        assert_eq!(mixer.gains()["loud"], 1.0, "never above the cap");
+        // Silenced (and so not worth decoding) only at volume 0; unknown peers play.
+        assert!(mixer.silent("muted"));
+        assert!(!mixer.silent("a"));
+        assert!(!mixer.silent("unknown"));
+
+        // A voice can be amplified up to its cap.
+        let voices = Mixer::default();
+        voices.set_gain("quiet", 2.0, 2.0);
+        voices.set_gain("too loud", 9.0, 2.0);
+        voices.push("quiet", &[0.2; PRIME]);
+        let mut out = [0.0; CHUNK];
+        voices.mix(&mut out);
+        assert!(out.iter().all(|&sample| (sample - 0.4).abs() < 1e-6));
+        assert_eq!(voices.gains()["too loud"], 2.0);
 
         // The volume outlives the peer's audio, not the peer.
         mixer.remove("a");

@@ -25,6 +25,7 @@ impl DiscordAuthor {
         UserView {
             id: Uuid::from_u64_pair(DISCORD_AUTHOR_PREFIX, self.id.parse().unwrap_or_default()),
             email: String::new(),
+            language: None,
             name: self.name.clone(),
             pronouns: String::new(),
             bio: String::new(),
@@ -450,7 +451,11 @@ impl Authors {
         if let Some(id) = plugin {
             return self.plugins.get(&id).cloned();
         }
-        let author: DiscordAuthor = serde_json::from_value(discord?.clone()).ok()?;
+        // Neither a noxxie nor a Discord author: the account was deleted.
+        let Some(discord) = discord else {
+            return Some(UserView::removed());
+        };
+        let author: DiscordAuthor = serde_json::from_value(discord.clone()).ok()?;
         Some(
             self.linked
                 .get(&author.id)

@@ -1,3 +1,4 @@
+mod account;
 mod activity;
 pub mod discord;
 mod dms;
@@ -22,6 +23,7 @@ mod search;
 mod servers;
 pub mod storage;
 pub mod turn;
+mod voice;
 
 use axum::{
     extract::{DefaultBodyLimit, Path, Request, State},
@@ -101,7 +103,28 @@ impl AppState {
         self
     }
 
+    /// Closes every realtime connection with 1012 (Service Restart), without
+    /// telling anyone that people left the calls or went offline, and waits
+    /// up to `limit` for them to end. The apps reconnect to the next process
+    /// (the deploy already points Caddy at it) and resume their calls there.
+    pub async fn shutdown_realtime(&self, limit: std::time::Duration) {
+        self.realtime.shutdown();
+        let start = std::time::Instant::now();
+        while self.realtime.connections() > 0 && start.elapsed() < limit {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
     /// Limits how often each client may call the costly routes.
+    /// Loads the secrets kept in the database (see `ServerSecrets` in
+    /// [`migration`]), so that what they sign holds across restarts and
+    /// instances. Without it each process uses keys of its own.
+    pub async fn with_stored_secrets(mut self) -> Result<Self, DbErr> {
+        let key = realtime::stored_resume_key(&self.db).await?;
+        self.realtime = Arc::new(realtime::Hub::with_resume_key(key));
+        Ok(self)
+    }
+
     pub fn with_rate_limits(mut self) -> Self {
         self.limits = Some(Arc::new(rate_limit::Limiter::new()));
         self
@@ -161,7 +184,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         None => router,
     };
     let protected = Router::new()
-        .route("/me", get(me).patch(profile::update))
+        .route(
+            "/me",
+            get(me).patch(profile::update).delete(account::remove),
+        )
+        .route("/me/export", get(account::export))
         .route("/search", get(search::search))
         .route("/auth/logout", post(logout))
         .route("/servers", get(list_servers).post(create_server))
@@ -224,6 +251,15 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             axum::routing::put(messages::pin).delete(messages::pin),
         )
         .route("/channels/{id}/pins", get(messages::pins))
+        .route(
+            "/channels/{id}/voice/{user}",
+            axum::routing::delete(voice::disconnect),
+        )
+        .route(
+            "/channels/{id}/voice/{user}/mute",
+            axum::routing::put(voice::mute).delete(voice::mute),
+        )
+        .route("/channels/{id}/voice/{user}/move", post(voice::move_member))
         .route("/channels/{id}/read", post(reads::mark))
         .route("/reads", get(reads::list))
         .route("/dms", get(dms::list).post(dms::open))
@@ -328,6 +364,8 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
                 get(discord::routes::callback).post(discord::routes::confirm),
             )
             .route("/releases/notify", post(releases::notify))
+            // The bytes of an image instead of the redirect to the bucket, which has no CORS.
+            .route("/files/{id}/{name}/raw", get(files::serve_raw))
             .route(
                 "/realtime",
                 get(move |state, headers, ws| {
@@ -453,6 +491,9 @@ pub struct UserView {
     /// account itself sees it, through [`OwnUserView`].
     #[serde(skip)]
     pub email: String,
+    /// Interface language; private like the e-mail address.
+    #[serde(skip)]
+    pub language: Option<String>,
     pub name: String,
     pub pronouns: String,
     pub bio: String,
@@ -476,6 +517,22 @@ pub struct UserView {
     /// A plugin installed on the server, not a person: it has no profile.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plugin: bool,
+    /// Author of messages whose account was deleted ("Usuário removido").
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+impl UserView {
+    /// Stands for a deleted account on the messages it left in servers.
+    pub(crate) fn removed() -> Self {
+        Self {
+            id: Uuid::nil(),
+            name: "Usuário removido".into(),
+            banner: profile::DEFAULT_BANNER.into(),
+            removed: true,
+            ..Default::default()
+        }
+    }
 }
 
 impl From<user::Model> for UserView {
@@ -483,6 +540,7 @@ impl From<user::Model> for UserView {
         Self {
             id: user.id,
             email: user.email,
+            language: user.language,
             name: user.name,
             pronouns: user.pronouns,
             bio: user.bio,
@@ -494,6 +552,7 @@ impl From<user::Model> for UserView {
             banner_still: user.banner_still,
             discord: None,
             plugin: false,
+            removed: false,
         }
     }
 }
@@ -504,12 +563,15 @@ pub(crate) struct OwnUserView {
     #[serde(flatten)]
     user: UserView,
     email: String,
+    /// Interface language, or null to follow the operating system.
+    language: Option<String>,
 }
 
 impl From<UserView> for OwnUserView {
     fn from(user: UserView) -> Self {
         Self {
             email: user.email.clone(),
+            language: user.language.clone(),
             user,
         }
     }
@@ -894,6 +956,7 @@ async fn insert_server(
         server_id: Set(server.id),
         user_id: Set(owner),
         joined_at: Set(Utc::now()),
+        voice_muted: Set(false),
     }
     .insert(&tx)
     .await?;
@@ -918,6 +981,7 @@ async fn join_invite(
         server_id: Set(server.id),
         user_id: Set(user.id),
         joined_at: Set(Utc::now()),
+        voice_muted: Set(false),
     };
     let tx = state.db.begin().await?;
     let inserted = member::Entity::insert(member)
@@ -1013,7 +1077,7 @@ async fn create_channel(
         server_id: Set(Some(id)),
         name: Set(name),
         kind: Set(input.kind.as_str().into()),
-        created_by: Set(user.id),
+        created_by: Set(Some(user.id)),
         created_at: Set(Utc::now()),
         source: Set("local".into()),
     }
@@ -1170,6 +1234,7 @@ mod tests {
         let user = UserView {
             id: Uuid::nil(),
             email: "ana@example.com".into(),
+            language: None,
             name: "Ana".into(),
             ..Default::default()
         };

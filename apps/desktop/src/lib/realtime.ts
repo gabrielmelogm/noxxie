@@ -1,10 +1,43 @@
 import type { RealtimeCommand, RealtimeEvent } from "@noxxie/shared";
+import { notifications } from "@/locales/notifications";
 import { realtimeUrl, sessionToken } from "./api";
 
 export type RealtimeStatus = "connecting" | "connected" | "reconnecting" | "offline";
 
+export interface RealtimeSnapshot {
+  status: RealtimeStatus;
+  /** Goes up each time a server subscription is acknowledged (`server.snapshot`), on every connection and server switch. */
+  revision: number;
+  /** Goes up on each (re)connection only. */
+  connection: number;
+  /** The server the last `server.snapshot` of this connection acknowledged; `undefined` before it arrives. */
+  watched?: string | null;
+}
+
+/**
+ * When to (re)fetch data that live events then keep current: a number that changes
+ * whenever the data must be fetched again, or `0` to wait.
+ *
+ * With a `serverId`, the server's data (channels' history, members, roles, pins):
+ * connected, it is fetched once the subscription to that server is acknowledged,
+ * closing the gap between the HTTP answer and live events, and so only once per switch.
+ * Without one, the account's own data (DMs, friends): once per connection.
+ * Without a connection (still being made, or lost), it is read from the API right away
+ * (`-1` before any): the chat must not wait on a slow socket.
+ */
+export function synced(state: RealtimeSnapshot, serverId?: string | null): number {
+  const key = serverId === undefined ? state.connection : state.revision;
+  if (state.status === "connected") return serverId === undefined || state.watched === serverId ? key : 0;
+  return key || -1;
+}
+
+/** Close code the API sends when it restarts (a deploy): the next process is already up. */
+const SERVICE_RESTART = 1012;
+
 export class Realtime {
   private socket?: WebSocket;
+  /** The last connection's id and its proof: after the API restarts, the new process keeps the id, so a call resumes without starting over. */
+  private resume?: { peerId: string; proof: string };
   private retry?: ReturnType<typeof setTimeout>;
   private heartbeat?: ReturnType<typeof setInterval>;
   private stopped = true;
@@ -13,7 +46,8 @@ export class Realtime {
   private lastSeen = 0;
   private listeners = new Set<(event: RealtimeEvent) => void>();
   private changes = new Set<() => void>();
-  private snapshot = { status: "connecting" as RealtimeStatus, revision: 0 };
+  /** See `synced` for what each counter syncs. */
+  private snapshot: RealtimeSnapshot = { status: "connecting", revision: 0, connection: 0 };
   /** When the unanswered ping left; 0 when none is out. */
   private pingSent = 0;
   private latencyMs: number | null = null;
@@ -53,7 +87,8 @@ export class Realtime {
       this.pingSent = 0;
       this.setLatency(null);
     }
-    this.snapshot = { status, revision: this.snapshot.revision + (status === "connected" ? 1 : 0) };
+    // A new connection waits for its own `server.snapshot`.
+    this.snapshot = { status, revision: this.snapshot.revision, connection: this.snapshot.connection + (status === "connected" ? 1 : 0) };
     this.changes.forEach(listener => listener());
   }
 
@@ -65,6 +100,7 @@ export class Realtime {
 
   stop() {
     this.stopped = true;
+    this.resume = undefined;
     clearTimeout(this.retry);
     clearInterval(this.heartbeat);
     const socket = this.socket;
@@ -80,7 +116,7 @@ export class Realtime {
 
   send(command: RealtimeCommand) {
     if (this.socket?.readyState !== WebSocket.OPEN || this.snapshot.status !== "connected") {
-      throw new Error("A conexão em tempo real está indisponível. Aguarde a reconexão.");
+      throw new Error(notifications.t("realtimeUnavailable"));
     }
     this.socket.send(JSON.stringify(command));
   }
@@ -93,7 +129,7 @@ export class Realtime {
     this.lastSeen = Date.now();
     socket.onopen = () => {
       if (this.socket !== socket) return;
-      socket.send(JSON.stringify({ type: "authenticate", token: sessionToken.get() }));
+      socket.send(JSON.stringify({ type: "authenticate", token: sessionToken.get(), ...(this.resume ? { resume: this.resume } : {}) }));
     };
     socket.onmessage = event => {
       if (this.socket !== socket) return;
@@ -112,6 +148,7 @@ export class Realtime {
       }
       if (data.type === "ready") {
         this.attempts = 0;
+        this.resume = data.resume ? { peerId: data.peerId, proof: data.resume } : undefined;
         this.status("connected");
         this.watch(this.watching);
         // Measure right away instead of after the first heartbeat.
@@ -120,18 +157,23 @@ export class Realtime {
       if (data.type === "server.snapshot" && data.serverId === this.watching) {
         // Synchronize history after the subscription is acknowledged, closing
         // the gap between an HTTP snapshot and the server starting live events.
-        this.snapshot = { ...this.snapshot, revision: this.snapshot.revision + 1 };
+        this.snapshot = { ...this.snapshot, revision: this.snapshot.revision + 1, watched: data.serverId };
         this.changes.forEach(listener => listener());
       }
       this.listeners.forEach(listener => listener(data));
     };
     socket.onerror = () => socket.close();
-    socket.onclose = () => {
+    socket.onclose = event => {
       if (this.socket !== socket || this.stopped) return;
       this.socket = undefined;
       clearInterval(this.heartbeat);
       this.status("reconnecting");
-      this.retry = setTimeout(() => this.connect(), Math.min(10_000, 500 * 2 ** this.attempts++));
+      // A deploy: the new API is already answering, so come back at once,
+      // spread over a second so every app doesn't arrive at the same instant.
+      const delay = event?.code === SERVICE_RESTART
+        ? Math.random() * 1_000
+        : Math.min(10_000, 500 * 2 ** this.attempts++);
+      this.retry = setTimeout(() => this.connect(), delay);
     };
     clearInterval(this.heartbeat);
     this.heartbeat = setInterval(() => {

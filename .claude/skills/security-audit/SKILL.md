@@ -26,7 +26,8 @@ para citar no comentário.
 - `apps/api` — API Rust (axum 0.8, WebSocket, SeaORM/sqlx com Postgres, migrations).
 - `apps/desktop` — app Tauri (frontend Vite/TS em `src`, backend Rust em `src-tauri`).
 - `apps/website` — site Next.js (deploy na Vercel).
-- `infra/docker`, `infra/terraform` — infraestrutura (compose, Dockerfiles, AWS via Terraform).
+- `infra/docker` — infraestrutura (compose, Dockerfiles, stack de produção). O Terraform da AWS fica
+  no repositório privado `gabrielmelogm/noxxie-infra`.
 - `.github/workflows` — CI/CD (segredos, permissões dos tokens, `pull_request_target` etc.).
 
 Ignore `node_modules`, `target`, `dist`, `.next`, `.terraform` e `.claude/worktrees`.

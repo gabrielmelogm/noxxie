@@ -290,7 +290,7 @@ O **+** do campo de mensagem (canais de texto, mensagens diretas e chat das sala
 - Tipos bloqueados: programas, scripts, atalhos, instaladores, documentos do Office com macros, páginas HTML, SVG e imagens de disco (lista em `apps/api/src/files.rs`). A API também olha o começo do arquivo: um programa renomeado para `foto.png` é recusado. Só imagens confirmadas pelos bytes aparecem como prévia; o resto é baixado.
 - Quem recebe vê a prévia das imagens (e dos links que apontam para imagens), assiste vídeos e áudios no chat e baixa qualquer arquivo pelo botão **Baixar**.
 - O botão de nuvem na barra do app abre **Seus arquivos**: tudo o que a pessoa enviou, o espaço usado e os botões para baixar e apagar. Apagar libera o espaço e deixa só o nome do arquivo nas conversas.
-- Com `FILES_BUCKET`, `FILES_REGION`, `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`, os arquivos novos vão para o bucket S3 (em produção, o bucket do Lightsail de `infra/terraform`), e o link do arquivo redireciona para um link assinado que vale por pelo menos uma hora. Sem elas, ficam em `UPLOADS_DIR`.
+- Com `FILES_BUCKET`, `FILES_REGION`, `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`, os arquivos novos vão para o bucket S3 (em produção, o bucket do Lightsail do repositório `noxxie-infra`), e o link do arquivo redireciona para um link assinado que vale por pelo menos uma hora. Sem elas, ficam em `UPLOADS_DIR`.
 
 Canais de texto e de voz podem ter o mesmo nome (ex.: `geral` de texto e `geral` de voz); dois canais do mesmo tipo, não.
 
@@ -373,7 +373,7 @@ public/                 Identidade visual e ícone da aplicação
 
 - npm workspaces organizam os pacotes JavaScript; Cargo workspace organiza os crates Rust.
 - A marca do noxxie (dois sinais `>` `<` que se encontram formando o “x”) está em `public/brand/noxxie-mark.svg` (fundo escuro) e `noxxie-mark-light.svg` (fundo claro). Na interface, `NoxxieMark` e `Wordmark` (`apps/desktop/src/shared/ui/ui.tsx`) desenham a marca e o nome com as cores do tema. O ícone do app é `apps/desktop/src-tauri/icons/source.svg`; `npm run icons --workspace @noxxie/desktop` gera a partir dele os PNG/ICO do Tauri e o `public/app-icon.png` (favicon), e o ícone do site fica em `apps/website/src/app/icon.png` (256 px).
-- Domínios: o site fica em `noxxie.io` (download e atualizações), a API do app desktop em `api.noxxie.io` e o cliente web em `app.noxxie.io` (veja `infra/docker/prod/README.md`). Os endereços antigos `discvoice.devgabrielmelo.shop` (API) e `get-discvoice.devgabrielmelo.shop` (site) continuam respondendo para os apps instalados antes da mudança.
+- Domínios: o site fica em `noxxie.io` (download e atualizações), a API do app desktop em `api.noxxie.io` e o cliente web em `app.noxxie.io`. Os endereços antigos `discvoice.devgabrielmelo.shop` (API) e `get-discvoice.devgabrielmelo.shop` (site) continuam respondendo para os apps instalados antes da mudança.
 - Nomes antigos mantidos de propósito: o bucket `disc-voice-files-*`, o banco `discvoice`, o projeto `disc-voice` do Docker Compose e os recursos da AWS já estão em produção. O sal da criptografia dos tokens do Discord e o id de cliente da Klipy também continuam com `disc-voice`, porque trocá-los invalida os dados salvos. Quem atualiza do Disc Voice tem os dados copiados de `dev.discvoice.desktop` (`src-tauri/src/migrate.rs`) e as preferências `discvoice.*` renomeadas para `noxxie.*` (`src/lib/storageMigration.ts`); no Windows, o instalador remove o “Disc Voice” antigo (`src-tauri/windows/hooks.nsh`). O Flatpak tem um id novo e é instalado como outro app.
 - Áudio usa **CPAL/WASAPI**, inclusive a reprodução na saída selecionada. Não depende de `HTMLMediaElement.setSinkId`.
 - O motor mantém os dispositivos em uma thread dedicada. A identidade dos endpoints WASAPI preserva seleções mesmo com nomes iguais ou mudanças na ordem da enumeração.
@@ -441,5 +441,26 @@ Na chamada, o botão de tela (ao lado do microfone) abre o seletor do sistema e 
 - Cancelar o seletor; parar o compartilhamento; fechar a janela compartilhada (deve aparecer “O compartilhamento de tela foi encerrado.”).
 - Entrar no canal com a tela já sendo compartilhada: o novo participante deve recebê-la.
 - Sair do canal compartilhando: o indicador/borda do sistema deve sumir.
+
+#### Apontar e desenhar na tela
+
+Acima da tela em destaque, o botão **Apontar** mostra o seu cursor para todos na sala; a seta ao lado troca para **Desenhar** (caneta ou marca-texto, cinco cores, desfazer com Ctrl+Z, apagar). Esc solta a ferramenta. Quem compartilha escolhe em **Quem pode desenhar** entre *Todos* (padrão), *Escolher* (as outras pessoas podem pedir) e *Só eu*, e pode apagar só os próprios desenhos ou os de todos.
+
+A mesma escolha aparece antes de compartilhar, na seção **Desenho na tela** do diálogo de compartilhamento: *Permitir que outras pessoas desenhem* (desligado vale *Só eu*), *Todos* ou *Escolher* (com a lista de quem está na sala) e, nos apps do Linux e do Windows, *Mostrar cursores e desenhos na minha tela* (a sobreposição descrita abaixo). O modo e a sobreposição ficam salvos para a próxima vez; as pessoas escolhidas valem só durante a sessão. Como a API começa todo compartilhamento com *Todos*, o app manda `screen.policy` logo depois do `voice.state` que liga a tela e repete a escolha a cada `voice.state` enquanto compartilha, para que ela volte depois de uma reconexão (a API ignora quando nada mudou).
+
+Tudo passa pelo `/api/realtime` (`screen.point`, `screen.draw`, `screen.erase`, `screen.policy` e `screen.ask`), não pelo WebRTC, então funciona igual no navegador, no Windows e no motor nativo do Linux. A API confere se quem desenha está na mesma sala e tem a permissão de quem compartilha, guarda os traços na memória enquanto a tela é compartilhada (quem entra depois recebe tudo em `voice.joined`) e os descarta quando o compartilhamento termina. As coordenadas vão de 0 a 10 000 na largura e na altura da tela. Limites: 64 pontos por mensagem, 2 000 por traço, 300 traços e 40 000 pontos por tela, 32 pessoas escolhidas e 25 eventos por segundo por conexão (movimentos de cursor além disso são descartados).
+
+- Com duas contas na mesma sala, apontar e desenhar na tela da outra pessoa; o traço aparece ao vivo para quem compartilha e para quem assiste.
+- Mudar para *Só eu*: o outro lado vê “Desenhar” bloqueado; em *Escolher*, “Pedir para desenhar” chega como pedido no painel de quem compartilha.
+- Entrar na sala com desenhos já feitos: eles aparecem; parar de compartilhar: eles somem.
+
+No app do Linux, quem compartilha a tela inteira também vê os cursores e os desenhos na própria área de trabalho. Para isso, o app abre uma janela transparente sobre o monitor compartilhado, que deixa os cliques passarem (`src-tauri/src/overlay.rs` e a página `index.html#overlay`). O monitor certo vem da posição que o portal ScreenCast informa. Como essa janela entra na captura, quem assiste também vê os desenhos no vídeo.
+
+- **Wayland:** uma janela comum não fica sempre por cima, então a janela vira uma superfície layer-shell, pela `libgtk-layer-shell`, carregada em tempo de execução. Funciona no KDE, no Sway, no Hyprland e em outros compositores wlroots. O Flatpak já traz a biblioteca. No `.deb` e no `.rpm` ela vem do sistema (`libgtk-layer-shell0` ou `gtk-layer-shell`). O GNOME não tem layer-shell, então a janela pode ficar atrás das outras.
+- **X11:** basta manter a janela por cima.
+- **Desenhar na própria tela:** quando quem compartilha escolhe "Desenhar" na própria tela, a sobreposição passa a receber o mouse e mostra a barra de desenho no topo do monitor. Os traços seguem para a chamada pela janela principal (`overlay-input`). "Concluir" devolve os cliques às janelas de baixo.
+- **Repintura no Linux:** a página da sobreposição se repinta inteira a cada atualização e a cada hover, clique ou foco nos botões da barra, e não tem transições nem animações. O WebKitGTK só repinta o que mudou, e numa janela transparente o resto some.
+- **Janela compartilhada:** com uma janela compartilhada (em vez da tela inteira) nada é desenhado, porque a janela se move.
+- **Windows:** a janela fica por cima das outras e deixa os cliques passarem. O seletor do sistema não diz o que foi escolhido, então uma captura exatamente do tamanho de um monitor é tratada como esse monitor. Com dois monitores do mesmo tamanho, vale o primeiro; qualquer outro tamanho é tratado como janela, e nada é desenhado. A sobreposição fica fora da captura (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004 ou mais novo), e quem assiste vê os desenhos só pela camada do próprio app, sem duplicar.
 
 Os testes automatizados não substituem essa verificação com drivers e hardware reais.

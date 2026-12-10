@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { LogIn, Maximize2, MessageSquareText, Minimize2, Plus, RefreshCw, WifiOff, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ArrowLeft, LogIn, Maximize2, MessageSquareText, Minimize2, Plus, RefreshCw, WifiOff, X } from "lucide-react";
 import type { Channel, DiscordAccount, Server, User, VoiceParticipant } from "@noxxie/shared";
 import { api, message } from "@/lib/api";
 import { accessOf, can, rolesOf, type Access, type MemberBadge } from "@/lib/roles";
 import { usePictureInPicture } from "@/lib/pip";
-import { onTrayAction, recentServers, rememberServer, syncTray } from "@/lib/tray";
+import { onTrayAction, recentServers, rememberServer, syncTray, syncTrayLabels } from "@/lib/tray";
+import { onNotificationClick, type NotificationTarget } from "@/lib/notifications";
+import { SLEEPS_IN_TRAY, useTraySleep } from "@/lib/traySleep";
+import { useT } from "@/i18n";
+import { common } from "@/locales/common";
+import { workspace } from "@/locales/workspace";
 import { useDiscordCallPresence } from "@/lib/discordPresence";
 import { useUpdateChecks } from "@/lib/updater";
 import { useActivities } from "@/hooks/useActivities";
@@ -16,35 +21,49 @@ import { useRoles } from "@/hooks/useRoles";
 import { usePresenceStatus } from "@/hooks/usePresenceStatus";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useRealtime } from "@/hooks/useRealtime";
+import { useStableCallback } from "@/hooks/useStableCallback";
+import { isCompact, useCompact } from "@/hooks/useCompact";
+import { synced } from "@/lib/realtime";
 import { useUnread } from "@/hooks/useUnread";
 import { useVoice } from "@/hooks/useVoice";
+import { GameOverlayHost } from "@/hooks/useGameOverlay";
 import { useVoiceRings, type IncomingRing } from "@/hooks/useVoiceRings";
-import { AppBar } from "@/features/workspace/AppBar";
+import { AppBar, ScreenAskDialog } from "@/features/workspace/AppBar";
+import { useShortcut } from "@/lib/shortcuts";
 import { ChannelDetails, ChannelHeader, DETAILS_MAX, DETAILS_MIN, roomPresence, voiceOccupants } from "@/features/workspace/ChannelDetails";
 import { usePanelWidth } from "@/shared/FloatingPanel";
 import { MembersDialog } from "@/features/servers/Members";
 import { LeaveServerDialog } from "@/features/servers/LeaveServerDialog";
 import { ChannelSidebar, DeleteChannelDialog } from "@/features/workspace/ChannelSidebar";
 import { DirectMessages, DirectMessagesSidebar, DirectProfilePanel, NewMessageDialog } from "@/features/dms/DirectMessages";
-import { FilesDrawer } from "@/features/chat/FilesDrawer";
 import { PipView } from "@/features/voice/PipView";
+import { useDesktopOverlay } from "@/features/voice/ScreenAnnotations";
 import { FriendsPage, friendshipWith } from "@/features/dms/Friends";
-import { DiscordImportDialog } from "@/features/discord/DiscordImportDialog";
 import { DiscordOnboarding } from "@/features/discord/DiscordOnboarding";
 import { ProfileCardProvider, useProfileCard, type CallAction } from "@/features/profile/ProfileCard";
 import { IncomingCall, RingNoticeToast } from "@/features/voice/IncomingCall";
-import { SearchDialog, type CommandContext, type SearchPick } from "@/features/workspace/SearchDialog";
+import type { CommandContext, SearchDialog as SearchDialogType, SearchPick } from "@/features/workspace/SearchDialog";
 import { ServerRolesProvider, type ServerRoles } from "@/features/servers/ServerRoles";
-import { ServerSettings, settingsPages } from "@/features/servers/ServerSettings";
+import { settingsPages } from "@/lib/serverSettingsPages";
 import { ServerDialog, type DialogMode } from "@/features/servers/ServerDialog";
 import { ServersDialog } from "@/features/servers/ServersDialog";
-import { Settings, type SettingsPage } from "@/features/settings/Settings";
+import type { SettingsPage } from "@/features/settings/Settings";
+import { revealVideoSettings } from "@/lib/settingsSections";
+
+// Opened on demand: each loads the first time it opens, not with the app.
+const Settings = lazy(() => import("@/features/settings/Settings").then(m => ({ default: m.Settings })));
+const ServerSettings = lazy(() => import("@/features/servers/ServerSettings").then(m => ({ default: m.ServerSettings })));
+const DiscordImportDialog = lazy(() => import("@/features/discord/DiscordImportDialog").then(m => ({ default: m.DiscordImportDialog })));
+const SearchDialog = lazy(() => import("@/features/workspace/SearchDialog").then(m => ({ default: m.SearchDialog })));
+const FilesDrawer = lazy(() => import("@/features/chat/FilesDrawer").then(m => ({ default: m.FilesDrawer })));
 import { TextChannel } from "@/features/chat/TextChannel";
 import { PinnedMessages } from "@/features/chat/PinnedMessages";
 import { CallStatus, VoiceChannel, VoiceDevices } from "@/features/voice/VoiceChannel";
 import styles from "./ServerWorkspace.module.css";
 
 type View = "server" | "dms";
+/** On a phone only one shows at a time: the list (channels or conversations) or what is open from it. */
+type Pane = "list" | "open";
 
 const LAST_CHANNELS_KEY = "noxxie.lastChannels";
 
@@ -61,9 +80,13 @@ function rememberChannel(serverId: string, channelId: string) {
   catch { /* storage unavailable */ }
 }
 
-export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: {
+export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted, onUserChange }: {
   user: User; joinedServer: Server | null; onLogout: () => Promise<void>; onUserChange: (user: User) => void;
+  /** The account is gone: back to the sign-in screen. */
+  onAccountDeleted: () => void;
 }) {
+  const t = useT(workspace);
+  const tc = useT(common);
   const [servers, setServers] = useState<Server[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useState<View>("server");
@@ -89,33 +112,46 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
   // Channel to open once another server's channel list arrives (e.g. returning to a call).
   const pendingChannel = useRef<string | null>(null);
   const realtime = useRealtime(selected);
-  const activities = useActivities(realtime.client, realtime.revision);
+  // When to fetch what live events then keep current (see `synced`): the server's data once its
+  // subscription is acknowledged, so once per switch; a conversation once per connection.
+  const serverSync = synced(realtime, selected);
+  const accountSync = synced(realtime);
+  // Members, roles and pins wait for a first connection, as they always did.
+  const liveSync = Math.max(serverSync, 0);
+  const activities = useActivities(realtime.client, realtime.connection);
   const [discordOpen, setDiscordOpen] = useState(false);
   const { voice, state: voiceState } = useVoice(realtime.client);
   const pip = usePictureInPicture(voiceState);
+  // Pointers and drawings on the monitor we share, wherever we are in the app, unless turned off when sharing.
+  useDesktopOverlay(voice.annotations, voiceState.peerId, voiceState.screenInfo,
+    voiceState.screen === "live" && !!voiceState.channel && voiceState.screenOverlay, voiceState.participants);
   const [participants, setParticipants] = useState<Record<string, VoiceParticipant[]>>({});
   // Latest profile of each user seen in a profile update, for the profile cards.
   const [profiles, setProfiles] = useState<Record<string, User>>({});
-  const dms = useDirectMessages(realtime.client, realtime.revision);
-  const friends = useFriends(realtime.client, realtime.revision);
-  const members = useMembers(realtime.client, realtime.revision, selected);
-  const serverRoles = useRoles(realtime.client, realtime.revision, selected);
+  const dms = useDirectMessages(realtime.client, realtime.connection);
+  const friends = useFriends(realtime.client, realtime.connection);
+  const members = useMembers(realtime.client, liveSync, selected);
+  const serverRoles = useRoles(realtime.client, liveSync, selected);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
   // "Sair de …": the confirmation to leave the open server.
   const [leavingServer, setLeavingServer] = useState(false);
   // Why a server disappeared (deleted by its owner, or the user was banned).
   const [notice, setNotice] = useState("");
-  const myStatus = usePresenceStatus(realtime.client, realtime.revision);
+  const myStatus = usePresenceStatus(realtime.client, realtime.connection);
   const [membersOpen, setMembersOpen] = useState(false);
   const presence = Object.fromEntries(friends.friends.map(f => [f.user.id, f.status]));
-  const people = members.members.map(m => m.user);
+  const people = useMemo(() => members.members.map(m => m.user), [members.members]);
   // The open conversation; none shows the friends page.
   const [dmId, setDmId] = useState<string | null>(null);
   const [newDm, setNewDm] = useState(false);
   const [dmError, setDmError] = useState("");
-  const [detailsOpen, setDetailsOpen] = useState(true);
+  const compact = useCompact();
+  const [pane, setPane] = useState<Pane>("list");
+  const [dmPane, setDmPane] = useState<Pane>("list");
+  // On a phone the panel would cover the whole chat: it opens only when asked.
+  const [detailsOpen, setDetailsOpen] = useState(() => !isCompact());
   const [detailsWidth, setDetailsWidth] = usePanelWidth("noxxie.detailsWidth", 320, DETAILS_MIN, DETAILS_MAX);
-  const [profileOpen, setProfileOpen] = useState(true);
+  const [profileOpen, setProfileOpen] = useState(() => !isCompact());
   /** Width of the call chat panel while it is open. */
   const [roomPanel, setRoomPanel] = useState<number | null>(null);
   const dmDialog = useRef<HTMLDivElement>(null);
@@ -125,7 +161,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
     if (view === "dms" && dialog && !dialog.contains(document.activeElement)) dialog.focus();
   }, [view]);
   const [dmExpanded, setDmExpanded] = useState(false);
-  const unread = useUnread(realtime.client, realtime.revision, { userId: user.id, serverId: selected });
+  const unread = useUnread(realtime.client, serverSync, { userId: user.id });
   const server = servers.find(s => s.id === selected);
   const rolesValue = useMemo<ServerRoles | null>(() => {
     if (!server) return null;
@@ -164,20 +200,34 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
     setDialog(current => current?.kind === "edit-channel" && current.channel.id === id ? null : current);
   }, []);
   const channel = channels.find(c => c.id === channelId);
-  const pins = usePins(realtime.client, realtime.revision, channel?.type === "text" ? channel.id : null);
+  const pins = usePins(realtime.client, liveSync, channel?.type === "text" ? channel.id : null);
   // The text channel whose "Fixadas" tab is open: another channel opens on its conversation.
   const [pinsOpen, setPinsOpen] = useState<string | null>(null);
   const conversation = dms.conversations.find(c => c.channel.id === dmId);
   const inCall = !!voiceState.channel && voiceState.status !== "error";
+  const asleep = useTraySleep(inCall || pip.active);
   const voiceChannels = channels.filter(c => c.type === "voice");
+  // Only the rooms we can see: the list and the profile card never name a private room.
+  const rooms = useMemo(() => roomPresence(channels.filter(c => c.type === "voice"), voiceOccupants(participants, voiceState)), [channels, participants, voiceState]);
   const rings = useVoiceRings({ realtime: realtime.client, connected: realtime.status === "connected", user, status: myStatus.status });
+  // Moved to another room by the moderation: the screen follows the call if it showed the old room.
+  const lastCallRoom = useRef<string | null>(null);
+  useEffect(() => {
+    const room = voiceState.channel;
+    if (!room) return;
+    const previous = lastCallRoom.current;
+    lastCallRoom.current = room.id;
+    if (previous && previous !== room.id && channelId === previous && room.serverId === selected) setChannelId(room.id);
+  }, [voiceState.channel, channelId, selected]);
   useUpdateChecks(realtime.client);
   useNotifications({
     realtime: realtime.client,
     user,
     status: myStatus.status,
     voiceState,
-    viewingChannelId: view === "dms" ? conversation?.channel.id ?? null : view === "server" && channel && channel.type !== "dm" ? channel.id : null,
+    // On a phone, a list on screen hides the channel or conversation behind it.
+    viewingChannelId: compact && (view === "dms" ? dmPane : pane) === "list" ? null
+      : view === "dms" ? conversation?.channel.id ?? null : view === "server" && channel && channel.type !== "dm" ? channel.id : null,
     channels,
   });
 
@@ -211,8 +261,8 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
       setServers(current => current.map(s => s.id === event.server.id ? { ...s, ...event.server } : s));
     }
     if (event.type === "server.deleted" || event.type === "server.banned" || event.type === "server.left") {
-      removeServer(event.serverId, event.type === "server.deleted" ? `O servidor ${event.serverName} foi excluído.`
-        : event.type === "server.banned" ? `Você foi banido de ${event.serverName}.` : `Você saiu de ${event.serverName}.`);
+      removeServer(event.serverId, workspace.t(event.type === "server.deleted" ? "serverDeleted"
+        : event.type === "server.banned" ? "serverBanned" : "serverLeft", { name: event.serverName }));
     }
   }), [realtime.client, selected, user.id, onUserChange, removeServer, dropChannel]);
 
@@ -237,6 +287,8 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
   }, [callName, voiceState.muted, servers, selected]);
   // Logged out: back to the plain icon, with no servers in the menu.
   useEffect(() => () => syncTray({ call: null, muted: false, recent: [] }), []);
+  // The tray menu's texts follow the app's language.
+  useEffect(() => syncTrayLabels(), [t]);
   // Discord shows "noxxie · Em um canal de voz" while the user is in a call.
   const callChannel = inCall ? voiceState.channel : null;
   useDiscordCallPresence(callChannel ? {
@@ -263,17 +315,60 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
     toggleMute: () => trayActions.current.toggleMute(),
   }), []);
 
-  // Ctrl+K (⌘K on macOS) opens the search from anywhere in the app.
+  // A click on a message's OS notification opens where it was sent, at that message. A
+  // conversation, server or channel the user no longer has only leaves the app open.
+  const openNotification = useRef((_target: NotificationTarget) => {});
   useEffect(() => {
-    const open = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearching(true);
+    openNotification.current = target => {
+      if (target.kind === "dm") {
+        if (!dms.conversations.some(c => c.channel.id === target.channelId)) return;
+        setSettingsOpen(false);
+        setSearching(false);
+        setFocusMessage({ channelId: target.channelId, messageId: target.messageId, nonce: Date.now() });
+        setDmError("");
+        setDmId(target.channelId);
+        setDmPane("open");
+        show("dms");
+        return;
       }
+      if (!servers.some(s => s.id === target.serverId)) return;
+      if (target.serverId === selected && !channels.some(c => c.id === target.channelId && c.type === "text")) return;
+      setSettingsOpen(false);
+      setSearching(false);
+      setPinsOpen(null);
+      setFocusMessage({ channelId: target.channelId, messageId: target.messageId, nonce: Date.now() });
+      goToChannel(target.serverId, target.channelId);
     };
-    window.addEventListener("keydown", open);
-    return () => window.removeEventListener("keydown", open);
-  }, []);
+  });
+  useEffect(() => onNotificationClick(target => openNotification.current(target)), []);
+
+  // Keyboard shortcuts (Configurações → Atalhos). The call ones do nothing outside a call,
+  // nor where the button is unavailable.
+  const [askingScreen, setAskingScreen] = useState(false);
+  const callLive = inCall && voiceState.status === "connected";
+  useShortcut("search", () => setSearching(true));
+  // Going somewhere closes what is open over the screen first.
+  const leaveOverlays = () => { setSettingsOpen(false); setSearching(false); setServersOpen(false); setFilesOpen(false); };
+  useShortcut("settings", () => {
+    if (settingsOpen) { setSettingsOpen(false); return; }
+    leaveOverlays();
+    openSettings("overview");
+  });
+  useShortcut("servers", () => { leaveOverlays(); setServersOpen(true); });
+  useShortcut("friends", () => { leaveOverlays(); setDmId(null); show("dms"); });
+  useShortcut("mute", () => { if (inCall) voice.toggleMute(); });
+  useShortcut("deafen", () => { if (inCall) voice.toggleDeafen(); });
+  useShortcut("camera", () => {
+    if (!inCall || !voiceState.cameraSupported) return;
+    if (voiceState.camera !== "idle") voice.stopCamera();
+    else if (callLive) void voice.startCamera();
+  });
+  useShortcut("screen", () => {
+    if (!inCall || !voiceState.screenSupported) return;
+    if (voiceState.screen !== "idle") voice.stopScreen();
+    else if (callLive) setAskingScreen(true);
+  });
+  useEffect(() => { if (!inCall) setAskingScreen(false); }, [inCall]);
   useEffect(() => { setParticipants({}); setChannels([]); setChannelId(null); setDiscordOpen(false); setMembersOpen(false); setServerSettingsOpen(false); setLeavingServer(false); }, [selected]);
 
   useEffect(() => {
@@ -294,6 +389,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
   useEffect(() => {
     setChannelError("");
     if (!selected) { setChannels([]); setChannelId(null); setChannelLoading(false); return; }
+    if (!serverSync) return;
     const controller = new AbortController();
     setChannelLoading(true);
     void api.channels(selected, controller.signal).then(result => {
@@ -306,7 +402,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
     }).catch(cause => { if (!controller.signal.aborted) setChannelError(message(cause)); })
       .finally(() => { if (!controller.signal.aborted) setChannelLoading(false); });
     return () => controller.abort();
-  }, [selected, channelReload, realtime.revision]);
+  }, [selected, channelReload, serverSync]);
 
   function show(next: View) {
     setView(next);
@@ -315,6 +411,12 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
   function openSettings(page: SettingsPage) {
     setSettingsPage(page);
     setSettingsOpen(true);
+  }
+
+  /** "Voz e vídeo", scrolled to the camera. */
+  function openCameraSettings() {
+    openSettings("voice");
+    revealVideoSettings();
   }
 
   function acceptServer(next: Server) {
@@ -327,12 +429,15 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
   function selectServer(next: Server) {
     setFocusMessage(null);
     setSelected(next.id);
+    // On a phone, another server starts on its channel list.
+    if (next.id !== selected) setPane("list");
     show("server");
   }
 
   function openChannel(next: Channel) {
     setFocusMessage(null);
     if (next.serverId === selected) setChannelId(next.id);
+    setPane("open");
     show("server");
   }
 
@@ -342,6 +447,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
       pendingChannel.current = id;
       setSelected(serverId);
     } else setChannelId(id);
+    setPane("open");
     show("server");
   }
 
@@ -353,6 +459,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
       pendingChannel.current = last ?? null;
       setSelected(next.id);
     } else if (last && channels.some(c => c.id === last)) setChannelId(last);
+    setPane("open");
     show("server");
   }
 
@@ -372,7 +479,9 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
     // An existing conversation opens without asking the API (POST /dms is rate limited).
     const opened = dms.conversations.find(c => c.user.id === person.id) ?? await dms.open(person.id);
     setDmError("");
+    setFocusMessage(null);
     setDmId(opened.channel.id);
+    setDmPane("open");
     setSettingsOpen(false);
     show("dms");
   }
@@ -399,6 +508,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
         pendingChannel.current = voiceState.channel.id;
         setSelected(voiceState.channel.serverId);
       } else setChannelId(voiceState.channel.id);
+      setPane("open");
       show("server");
       return;
     }
@@ -412,6 +522,16 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
     try { voice.leave(); realtime.client.stop(); await onLogout(); }
     catch (cause) { setLogoutError(message(cause)); realtime.client.start(); }
     finally { setLeaving(false); }
+  }
+
+  /** Throws the API's reason (e.g. a server still to hand over) for the dialog to show. */
+  async function deleteAccount() {
+    // Stopped first, so the API ending this session isn't taken for an expired one.
+    realtime.client.stop();
+    try { await api.deleteAccount(); }
+    catch (cause) { realtime.client.start(); throw cause; }
+    voice.leave();
+    onAccountDeleted();
   }
 
   async function deleteChannel(target: Channel) {
@@ -429,7 +549,11 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
   const loadChannels = useCallback((serverId: string, signal: AbortSignal) => api.channels(serverId, signal), []);
   const managesChannels = !!selfAccess && can(selfAccess, "manageChannels");
   const callDevices = <VoiceDevices voice={voice} state={voiceState} />;
-  const visibleProfiles = { ...profiles, [user.id]: user };
+  const visibleProfiles = useMemo(() => ({ ...profiles, [user.id]: user }), [profiles, user]);
+  // Stable, so the memoized chat does not redraw when the call or the sidebar changes.
+  const readChannel = useStableCallback((messageId: string, remaining: number) => { if (channel) unread.markRead(channel.id, messageId, remaining); });
+  const openInvite = useStableCallback((code: string) => setDialog({ kind: "join", code }));
+  const onServerJoined = useStableCallback((next: Server) => acceptServer(next));
   const commandContext: CommandContext = {
     server: server ?? null,
     servers,
@@ -460,15 +584,22 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
   const showDetails = channel?.type === "text" && detailsOpen;
   const showProfile = dmsOpen && !!conversation && profileOpen;
   const panelWidth = showDetails ? detailsWidth : viewingRoom ? roomPanel : null;
+  // Without a server there is no list to go back to: the welcome screen shows.
+  const serverPane: Pane = server && !loading ? pane : "open";
+  const listHidden = compact && serverPane === "list";
+  const backToChannels = compact ? <button type="button" className="icon-button back-button" aria-label={t("backToChannels")} title={t("backToChannels")}
+    onClick={() => setPane("list")}><ArrowLeft size={20} /></button> : undefined;
 
   const profileMessage = (person: User) => {
     void messagePerson(person).catch(cause => { setDmError(message(cause)); show("dms"); });
   };
 
-  // Calling people into the room needs to be in one; who can be called is
-  // known for the server on screen (its members), and checked again by the API.
+  // Calling people into the room needs to be in one and a role allowing it;
+  // who can be called is known for the server on screen (its members), and
+  // both are checked again by the API.
   const joinedCall = inCall && voiceState.participants.some(p => p.user.id === user.id);
-  const callRoom = joinedCall && voiceState.channel?.serverId === selected ? voiceState.channel : null;
+  const mayCall = !!selfAccess && can(selfAccess, "callMembers");
+  const callRoom = joinedCall && mayCall && voiceState.channel?.serverId === selected ? voiceState.channel : null;
   const callAction: CallAction | undefined = callRoom ? {
     roomName: callRoom.name,
     canCall: person => person.id !== user.id
@@ -477,77 +608,84 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
     onCall: rings.call,
   } : undefined;
 
-  return <ServerRolesProvider value={rolesValue}><ProfileCardProvider profiles={visibleProfiles} activities={activities} selfId={user.id} onMessage={profileMessage} friends={friends} call={callAction}><div className={`${styles.appShell} ${styles.workspaceShell}`}
+  return <ServerRolesProvider value={rolesValue}><ProfileCardProvider profiles={visibleProfiles} activities={activities} rooms={rooms} selfId={user.id} onMessage={profileMessage} friends={friends} call={callAction}><div className={`${styles.appShell} ${styles.workspaceShell}`}
     style={panelWidth !== null ? { "--panel-width": `${panelWidth}px` } as CSSProperties : undefined}>
-    <div className={styles.workspaceBody} inert={dmsOpen}>
+    {/* Who is in the room and who speaks, over the game being played. */}
+    <GameOverlayHost state={voiceState} voice={voice} />
+    {/* In the tray for a while: nothing drawn, so its memory goes back (see useTraySleep). */}
+    {!asleep && <>
+    <div className={styles.workspaceBody} data-pane={serverPane} inert={dmsOpen} {...SLEEPS_IN_TRAY}>
     {server ? <ChannelSidebar server={server} channels={channels} channelId={channelId} unread={unread.counts}
-      participants={participants} voiceState={voiceState} selfId={user.id} loading={channelLoading} error={channelError}
+      participants={participants} voiceState={voiceState} calls={voice} selfId={user.id} loading={channelLoading} error={channelError}
       onSelect={openChannel} onJoin={joinVoice}
       onCreate={managesChannels ? type => setDialog({ kind: "channel", server, channelType: type }) : undefined}
       onEdit={managesChannels ? next => setDialog({ kind: "edit-channel", server, channel: next }) : undefined}
       onDelete={managesChannels ? next => setDeletingChannel({ channel: next, busy: false, error: "" }) : undefined}
       onInvite={selfAccess && can(selfAccess, "createInvite") ? () => setDialog({ kind: "invite", server }) : undefined} onReload={() => setChannelReload(n => n + 1)}
       onSettings={selfAccess && settingsPages(selfAccess).length ? () => setServerSettingsOpen(true) : undefined} /> : <aside className="sidebar">
-      <div className="sidebar-title"><h2>Seu espaço</h2></div>
-      <p className="sidebar-status">{loading ? "Carregando…" : "Crie um servidor ou entre pelo link de um amigo."}</p>
+      <div className="sidebar-title"><h2>{t("yourSpace")}</h2></div>
+      <p className="sidebar-status">{loading ? tc("loading") : t("noServersHint")}</p>
     </aside>}
 
     <div className={`stage ${viewingRoom ? "dark-stage" : ""} ${panelWidth !== null ? "has-panel" : ""}`}>
-      {realtime.status !== "connected" && !loading && <p className={styles.connectionBanner} role="status"><WifiOff size={15} />{realtime.status === "reconnecting" ? "Reconectando ao servidor…" : "Conectando ao servidor…"}</p>}
-      {notice && <p className={styles.noticeBanner} role="status">{notice}<button type="button" className="icon-button small" aria-label="Fechar aviso" onClick={() => setNotice("")}><X size={15} /></button></p>}
-      {error && <div className={styles.workspaceError}><p className="error-banner" role="alert">{error}</p><button className="button secondary" onClick={() => setReload(n => n + 1)} disabled={loading}>Tentar novamente</button></div>}
+      {realtime.status !== "connected" && !loading && <p className={styles.connectionBanner} role="status"><WifiOff size={15} />{realtime.status === "reconnecting" ? t("reconnecting") : t("connecting")}</p>}
+      {notice && <p className={styles.noticeBanner} role="status">{notice}<button type="button" className="icon-button small" aria-label={t("closeNotice")} onClick={() => setNotice("")}><X size={15} /></button></p>}
+      {error && <div className={styles.workspaceError}><p className="error-banner" role="alert">{error}</p><button className="button secondary" onClick={() => setReload(n => n + 1)} disabled={loading}>{tc("retry")}</button></div>}
 
-      {loading ? <div className="empty-state" role="status"><RefreshCw size={30} className="spin" /><h1>Carregando seus servidores…</h1></div> : server ? (
-        channelError && !channel ? <div className="empty-state"><p role="alert">{channelError}</p><button className="button secondary" onClick={() => setChannelReload(n => n + 1)}>Tentar novamente</button></div>
-        : channelLoading && !channel ? <div className="empty-state" role="status">Carregando canais…</div>
+      {loading ? <div className="empty-state" role="status"><RefreshCw size={30} className="spin" /><h1>{t("loadingServers")}</h1></div> : server ? (
+        channelError && !channel ? <div className="empty-state"><p role="alert">{channelError}</p><button className="button secondary" onClick={() => setChannelReload(n => n + 1)}>{tc("retry")}</button></div>
+        : channelLoading && !channel ? <div className="empty-state" role="status">{t("loadingChannels")}</div>
         : channel?.type === "text" ? <main className="channel-main"><ChannelHeader channel={channel} memberCount={members.members.length}
           tab={pinsOpen === channel.id ? "pins" : "chat"} onTab={tab => setPinsOpen(tab === "pins" ? channel.id : null)} pinCount={pins.pins.length}
-          detailsOpen={detailsOpen} onDetails={() => setDetailsOpen(open => !open)} />
+          detailsOpen={detailsOpen} onDetails={() => setDetailsOpen(open => !open)} back={backToChannels} />
           {pinsOpen === channel.id ? <PinnedMessages channel={channel} pins={pins} self={user}
             onJump={messageId => { setFocusMessage({ channelId: channel.id, messageId, nonce: Date.now() }); setPinsOpen(null); }} />
-          : <TextChannel key={`${channel.id}:${focusMessage?.channelId === channel.id ? focusMessage.nonce : ""}`} channel={channel} realtime={realtime.client} revision={realtime.revision} self={user}
+          : <TextChannel key={`${channel.id}:${focusMessage?.channelId === channel.id ? focusMessage.nonce : ""}`} channel={channel} realtime={realtime.client} revision={serverSync} self={user}
           members={people} focusId={focusMessage?.channelId === channel.id ? focusMessage.messageId : undefined} readState={unread.loaded ? unread.reads[channel.id] ?? null : undefined}
-          covered={dmsOpen} servers={servers} onJoined={acceptServer} onInviteOpen={code => setDialog({ kind: "join", code })}
-          onRead={(messageId, remaining) => unread.markRead(channel.id, messageId, remaining)} />}
+          covered={dmsOpen || listHidden} servers={servers} onJoined={onServerJoined} onInviteOpen={openInvite}
+          onRead={readChannel} />}
           {showDetails && <ChannelDetails user={user} selfStatus={myStatus.status} members={members} voiceChannels={voiceChannels} participants={participants}
             voiceState={voiceState} onShowMembers={() => setMembersOpen(true)} width={detailsWidth} onResize={setDetailsWidth} onClose={() => setDetailsOpen(false)} />}
         </main>
         : channel?.type === "voice" ? <VoiceChannel channel={channel} voice={voice} state={voiceState} online={realtime.status === "connected"} pip={pip.active}
-          realtime={realtime.client} revision={realtime.revision} self={user} members={people} onPanel={setRoomPanel}
+          realtime={realtime.client} revision={serverSync} self={user} members={people} rooms={voiceChannels} onPanel={setRoomPanel} back={backToChannels}
           onBack={() => { const text = channels.find(c => c.type === "text"); if (text) openChannel(text); }}
           participants={voiceState.channel?.id === channel.id && inCall ? voiceState.participants : participants[channel.id] || []} />
         : <div className="empty-state">
           <span className="empty-icon"><MessageSquareText size={34} /></span>
-          <h2>{`Bem-vindo a ${server.name}`}</h2>
-          <p>{server.description || "Organize sua comunidade criando uma conversa de texto ou uma sala de voz."}</p>
-          {managesChannels && <button className="button primary" onClick={() => setDialog({ kind: "channel", server })}><Plus size={16} />Criar primeiro canal</button>}
+          <h2>{t("welcomeServer", { name: server.name })}</h2>
+          <p>{server.description || t("emptyServerHint")}</p>
+          {managesChannels && <button className="button primary" onClick={() => setDialog({ kind: "channel", server })}><Plus size={16} />{t("createFirstChannel")}</button>}
         </div>
       ) : <div className={`empty-state ${styles.welcomeState}`}>
-        <span className="eyebrow">Seu próximo encontro começa aqui</span>
-        <h1>Um lugar para chamar de seu.</h1>
-        <p>Crie um servidor para seus amigos ou entre em uma comunidade com um convite.</p>
-        <div className="button-row"><button className="button primary large" onClick={() => setDialog({ kind: "create" })}><Plus size={18} />Criar meu servidor</button><button className="button secondary large" onClick={() => setDialog({ kind: "join" })}><LogIn size={18} />Tenho um convite</button></div>
+        <span className="eyebrow">{t("welcomeEyebrow")}</span>
+        <h1>{t("welcomeTitle")}</h1>
+        <p>{t("welcomeText")}</p>
+        <div className="button-row"><button className="button primary large" onClick={() => setDialog({ kind: "create" })}><Plus size={18} />{t("createMyServer")}</button><button className="button secondary large" onClick={() => setDialog({ kind: "join" })}><LogIn size={18} />{t("haveInvite")}</button></div>
       </div>}
     </div>
     </div>
 
-    {dmsOpen && <ServerRolesProvider value={null}><div className={`${styles.dmBackdrop} ${dmExpanded ? styles.expanded : ""}`} onClick={event => { if (event.target === event.currentTarget) show("server"); }}>
-      <div className={styles.dmDialog} role="dialog" aria-modal="true" aria-label="Mensagens diretas" ref={dmDialog} tabIndex={-1}
+    {dmsOpen && <ServerRolesProvider value={null}><div className={`${styles.dmBackdrop} ${dmExpanded ? styles.expanded : ""}`} {...SLEEPS_IN_TRAY} onClick={event => { if (event.target === event.currentTarget) show("server"); }}>
+      <div className={styles.dmDialog} data-pane={dmPane} role="dialog" aria-modal="true" aria-label={t("directMessages")} ref={dmDialog} tabIndex={-1}
         onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); show("server"); } }}>
         <DirectMessagesSidebar conversations={dms.conversations} selectedId={dmId} selfId={user.id} unread={unread.counts} presence={presence}
           friendsOpen={!dmId} requests={friends.incoming.length} loading={dms.loading}
-          error={dmError || dms.error} onSelect={next => { setDmError(""); setDmId(next.channel.id); }} onFriends={() => { setDmError(""); setDmId(null); }}
+          error={dmError || dms.error} onSelect={next => { setDmError(""); setFocusMessage(null); setDmId(next.channel.id); setDmPane("open"); }} onFriends={() => { setDmError(""); setDmId(null); setDmPane("open"); }}
           onNew={() => setNewDm(true)} onRetry={() => { setDmError(""); dms.retry(); }} />
         <div className={styles.dmStage}>
+          {compact && <button type="button" className={`icon-button ${styles.dmBack}`} aria-label={t("backToConversations")} title={t("backToConversations")}
+            onClick={() => setDmPane("list")}><ArrowLeft size={18} /></button>}
           {dmId
-            ? <DirectMessages conversation={conversation} realtime={realtime.client} revision={realtime.revision} self={user}
+            ? <DirectMessages conversation={conversation} realtime={realtime.client} revision={accountSync} self={user}
+              focusId={focusMessage?.channelId === dmId ? focusMessage.messageId : undefined} focusKey={focusMessage?.nonce}
               servers={servers} onJoined={acceptServer} onInviteOpen={code => setDialog({ kind: "join", code })}
               readState={conversation && unread.loaded ? unread.reads[conversation.channel.id] ?? null : undefined}
-              onRead={unread.markRead} onNew={() => setNewDm(true)} profileOpen={profileOpen} onProfile={() => setProfileOpen(open => !open)} />
+              onRead={unread.markRead} onNew={() => setNewDm(true)} covered={compact && dmPane === "list"} profileOpen={profileOpen} onProfile={() => setProfileOpen(open => !open)} />
             : <FriendsPage friends={friends} selfId={user.id} onMessage={messagePerson} />}
-          <button type="button" className={`icon-button ${styles.dmClose}`} aria-label="Fechar mensagens" title="Fechar mensagens" onClick={() => show("server")}><X size={18} /></button>
+          <button type="button" className={`icon-button ${styles.dmClose}`} aria-label={t("closeMessages")} title={t("closeMessages")} onClick={() => show("server")}><X size={18} /></button>
           <button type="button" className={`icon-button ${styles.dmExpand}`} aria-pressed={dmExpanded}
-            aria-label={dmExpanded ? "Restaurar janela" : "Expandir janela"} title={dmExpanded ? "Restaurar janela" : "Expandir janela"}
+            aria-label={dmExpanded ? t("restoreWindow") : t("expandWindow")} title={dmExpanded ? t("restoreWindow") : t("expandWindow")}
             onClick={() => setDmExpanded(expanded => !expanded)}>{dmExpanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</button>
         </div>
         {showProfile && conversation && <DirectProfilePanel key={conversation.user.id} user={visibleProfiles[conversation.user.id] || conversation.user}
@@ -556,34 +694,38 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
       </div>
     </div></ServerRolesProvider>}
 
-      <div className={styles.barDock}>
-        <CallStatus voice={voice} state={voiceState} serverName={callServerName} onOpen={goToVoice} />
+      <div className={styles.barDock} {...SLEEPS_IN_TRAY}>
+        <CallStatus voice={voice} state={voiceState} serverName={callServerName} viewing={viewingCall} onOpen={goToVoice} />
         <AppBar user={user} status={myStatus.status} chosenStatus={myStatus.chosen} onStatus={myStatus.choose} servers={servers} server={server} view={view} voice={voice} voiceState={voiceState}
           viewingCall={viewingCall} onOpenCall={goToVoice} dmUnread={unread.dmUnread} onSelectServer={selectServer}
           onCreateServer={() => setDialog({ kind: "create" })} onJoinServer={() => setDialog({ kind: "join" })}
           onManageServers={() => setServersOpen(true)} onLeaveServer={() => setLeavingServer(true)}
-          onDms={() => show(view === "dms" ? "server" : "dms")} onVoice={goToVoice}
-          onSettings={() => openSettings("overview")} onVoiceSettings={() => openSettings("voice")} onSearch={() => setSearching(true)} onFiles={() => setFilesOpen(true)} />
+          onDms={() => { if (view !== "dms") setDmPane("list"); show(view === "dms" ? "server" : "dms"); }} onVoice={goToVoice} compact={compact}
+          onSettings={() => openSettings("overview")} onVoiceSettings={() => openSettings("voice")} onCameraSettings={openCameraSettings} onSearch={() => setSearching(true)} onFiles={() => setFilesOpen(true)}
+          onAskScreen={() => setAskingScreen(true)} />
       </div>
-    {serverSettingsOpen && server && <ServerSettings server={server} members={members.members} onClose={closeServerSettings}
-      onDiscord={server.ownerId === user.id ? () => { setServerSettingsOpen(false); setDiscordOpen(true); } : undefined} />}
+    </>}
+    {askingScreen && <ScreenAskDialog voice={voice} state={voiceState} onClose={() => setAskingScreen(false)} />}
+    {serverSettingsOpen && server && <Suspense fallback={null}><ServerSettings server={server} members={members.members} onClose={closeServerSettings}
+      onDiscord={server.ownerId === user.id ? () => { setServerSettingsOpen(false); setDiscordOpen(true); } : undefined} /></Suspense>}
     {leavingServer && server && <LeaveServerDialog key={server.id} server={server} self={user} members={members.members} voice={voice} voiceState={voiceState}
       onClose={() => setLeavingServer(false)}
-      onLeft={() => { setLeavingServer(false); removeServer(server.id, `Você saiu de ${server.name}.`); }} />}
+      onLeft={() => { setLeavingServer(false); removeServer(server.id, t("serverLeft", { name: server.name })); }} />}
     {membersOpen && server && <MembersDialog server={server} self={user} selfStatus={myStatus.status} members={members.members}
-      rooms={roomPresence(voiceChannels, voiceOccupants(participants, voiceState))} onClose={() => setMembersOpen(false)} />}
+      rooms={rooms} onClose={() => setMembersOpen(false)} />}
 
-    {settingsOpen && <Settings user={user} page={settingsPage} onPage={setSettingsPage} onClose={() => setSettingsOpen(false)} onLogout={() => void logout()}
-      leaving={leaving} error={logoutError} inCall={inCall} callDevices={callDevices} onUserChange={onUserChange} realtime={realtime.client} />}
+    {settingsOpen && <Suspense fallback={null}><Settings user={user} page={settingsPage} onPage={setSettingsPage} onClose={() => setSettingsOpen(false)} onLogout={() => void logout()} onDeleteAccount={deleteAccount}
+      leaving={leaving} error={logoutError} inCall={inCall} callDevices={callDevices} onUserChange={onUserChange} realtime={realtime.client}
+      voice={voice} voiceState={voiceState} /></Suspense>}
     {search}
     {serversOpen && <ServersDialog servers={servers} currentId={view === "server" ? server?.id : undefined}
       callServerId={inCall ? voiceState.channel?.serverId ?? undefined : undefined} unread={unread.serverUnread} onClose={() => setServersOpen(false)}
       onOpen={selectServer} onCreate={() => setDialog({ kind: "create" })} onJoin={() => setDialog({ kind: "join" })}
       onImport={() => setDialog({ kind: "create", step: "discord" })} />}
-    {filesOpen && <FilesDrawer onClose={() => setFilesOpen(false)} />}
+    {filesOpen && <Suspense fallback={null}><FilesDrawer onClose={() => setFilesOpen(false)} /></Suspense>}
     {newDm && <NewMessageDialog selfId={user.id} onClose={() => setNewDm(false)} onPick={async person => { await messagePerson(person); setNewDm(false); }} />}
-    {discordOpen && server && <DiscordImportDialog server={server} realtime={realtime.client} onClose={() => setDiscordOpen(false)}
-      onOpenChannel={id => { setDiscordOpen(false); goToChannel(server.id, id); }} />}
+    {discordOpen && server && <Suspense fallback={null}><DiscordImportDialog server={server} realtime={realtime.client} onClose={() => setDiscordOpen(false)}
+      onOpenChannel={id => { setDiscordOpen(false); goToChannel(server.id, id); }} /></Suspense>}
     {onboarding && <DiscordOnboarding account={onboarding} user={user} realtime={realtime.client} onServer={acceptServer} onUserChange={onUserChange}
       onOpen={id => { setSelected(id); show("server"); }} onDone={() => setOnboarding(null)} />}
     {dialog && !loading && <ServerDialog mode={dialog} realtime={realtime.client} onClose={() => setDialog(null)} onServer={acceptServer}
@@ -607,12 +749,12 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onUserChange }: 
 }
 
 /** The search dialog, inside the profile card host so people results open their card. */
-function SearchResultsHost({ onClose, onPick, ...props }: Parameters<typeof SearchDialog>[0]) {
+function SearchResultsHost({ onClose, onPick, ...props }: Parameters<typeof SearchDialogType>[0]) {
   const openProfile = useProfileCard();
   // Focus returns where it was, which also anchors a person's profile card.
   const [opener] = useState(() => document.activeElement instanceof HTMLElement ? document.activeElement : document.body);
-  return <SearchDialog {...props} onClose={() => { onClose(); opener.focus(); }} onPick={pick => {
+  return <Suspense fallback={null}><SearchDialog {...props} onClose={() => { onClose(); opener.focus(); }} onPick={pick => {
     if (pick.kind === "profile") openProfile(pick.user, opener);
     else onPick(pick);
-  }} />;
+  }} /></Suspense>;
 }

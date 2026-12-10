@@ -1,4 +1,6 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import type { GateSettings } from "./micGate";
+import type { AudioProcessing } from "./voice";
 
 /** Which of a participant's videos. */
 export type VideoSource = "screen" | "camera";
@@ -18,9 +20,12 @@ export type CallEvent =
   | { type: "signal"; peerId: string; data: SignalData }
   | { type: "peerState"; peerId: string; state: RTCPeerConnectionState }
   | { type: "latency"; peerId: string; ms: number | null }
+  | { type: "route"; peerId: string; route: { family: "ipv4" | "ipv6" | null; relay: boolean } | null }
   | { type: "speaking"; peerIds: string[] }
   | { type: "video"; peerId: string; source: VideoSource; active: boolean }
   | { type: "videoEnded"; source: VideoSource; message: string }
+  /** The microphone's loudest moment (dBFS, after its volume), while the meter is on. */
+  | { type: "inputLevel"; db: number }
   | { type: "error"; message: string };
 
 export interface CallDevice {
@@ -36,6 +41,11 @@ export interface CallConfig {
   outputId: string;
   muted: boolean;
   deafened: boolean;
+  input: GateSettings;
+  /** Echo cancellation, noise suppression (WebRTC's or RNNoise) and automatic gain on the microphone. */
+  processing: AudioProcessing;
+  /** From 0 to 1. */
+  outputVolume: number;
 }
 
 /**
@@ -71,8 +81,26 @@ export const nativeCall = {
   stopScreenAudio: () => invoke<void>("call_screen_audio_stop"),
   /** Our local volume (0 to 1) for the audio of a peer's screen. */
   setScreenVolume: (peerId: string, volume: number) => invoke<void>("call_screen_volume", { peerId, volume }),
-  /** Sends what the camera engine captures (after `startForCall`) to the call. */
-  startCamera: (frameRate: number, bitrate: number) => invoke<void>("call_camera_start", { frameRate, bitrate }),
+  /** Microphone volume, voice activity threshold and push-to-talk mode. */
+  setInputSettings: (settings: GateSettings) => invoke<void>("call_input_settings", { settings }),
+  /** Echo cancellation, noise suppression and automatic gain, from the next 10 ms. */
+  setProcessing: (settings: AudioProcessing) => invoke<void>("call_processing", { settings }),
+  /** The push-to-talk shortcut is held. */
+  pushToTalk: (held: boolean) => invoke<void>("call_push_to_talk", { held }),
+  /** Volume (0 to 1) of everything the call plays. */
+  setOutputVolume: (volume: number) => invoke<void>("call_output_volume", { volume }),
+  /** Our volume (0 to 2) for a peer's voice. */
+  setVoiceVolume: (peerId: string, volume: number) => invoke<void>("call_voice_volume", { peerId, volume }),
+  /** `inputLevel` events while on, for the settings meter. */
+  meter: (on: boolean) => invoke<void>("call_meter", { on }),
+  /**
+   * Sends what the camera engine captures (after `startForCall`) to the call,
+   * or with `pushed` the frames given to `pushCameraFrame` (background effects).
+   */
+  startCamera: (frameRate: number, bitrate: number, pushed = false) => invoke<void>("call_camera_start", { frameRate, bitrate, pushed }),
+  /** One I420 camera frame drawn by the page, for a camera started with `pushed`. */
+  pushCameraFrame: (i420: Uint8Array, width: number, height: number) =>
+    invoke<void>("call_camera_push", i420, { headers: { "x-width": String(width), "x-height": String(height) } }),
   stopCamera: () => invoke<void>("call_camera_stop"),
   /** Next JPEG of a peer's screen or camera; empty when none arrived in time. */
   frame: (peerId: string, source: VideoSource) => invoke<ArrayBuffer>("call_video_frame", { peerId, source }),

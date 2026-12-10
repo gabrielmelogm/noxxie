@@ -23,8 +23,9 @@ Analise o checkout da branch da PR e anote o SHA (`git rev-parse HEAD`) para os 
 
 Confirme lendo os arquivos, porque isso pode ter mudado:
 
-- **API** (`apps/api`, Rust/axum + WebSocket, Postgres): instância AWS Lightsail criada por
-  `infra/terraform/main.tf` (IP estático, portas públicas, bucket), rodando
+- **API** (`apps/api`, Rust/axum + WebSocket, Postgres): instância AWS Lightsail criada pelo
+  Terraform do repositório privado `gabrielmelogm/noxxie-infra` (IP estático, portas públicas,
+  bucket; leia com `gh api` se tiver acesso), rodando
   `infra/docker/prod/compose.yaml` atrás do **Caddy** (`infra/docker/prod/Caddyfile`), que
   termina o TLS. Deploy por `.github/workflows/api.yml`.
 - **Site** (`apps/website`, Next.js): Vercel (`apps/website/vercel.json`, `next.config.ts`).

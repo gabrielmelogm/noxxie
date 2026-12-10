@@ -1,6 +1,7 @@
 import type { CloudFile } from "@noxxie/shared";
 import { apiUrl, ApiError, sessionToken } from "./api";
 import { openExternal } from "./external";
+import { errors } from "@/locales/errors";
 
 /** Largest file anyone can send; the API refuses larger ones too. */
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
@@ -28,10 +29,10 @@ const BLOCKED = new Set([
 export function fileProblem(file: { name: string; size: number }): string | null {
   const name = file.name.replace(/[. ]+$/, "");
   if (name.split(".").slice(1).some(part => BLOCKED.has(part.trim().toLowerCase()))) {
-    return `“${file.name}” não pode ser enviado: este tipo de arquivo pode executar programas no computador de quem abrir.`;
+    return errors.t("fileBlocked", { name: file.name });
   }
-  if (file.size > MAX_FILE_BYTES) return `“${file.name}” tem mais de 15 MB, o limite por arquivo.`;
-  if (file.size === 0) return `“${file.name}” está vazio.`;
+  if (file.size > MAX_FILE_BYTES) return errors.t("fileTooLarge", { name: file.name });
+  if (file.size === 0) return errors.t("fileEmpty", { name: file.name });
   return null;
 }
 
@@ -52,10 +53,10 @@ export function uploadFile(file: File, onProgress?: (fraction: number) => void, 
       if (request.status >= 200 && request.status < 300) return resolve(request.response as CloudFile);
       const error = (request.response as { error?: string } | null)?.error;
       if (request.status === 401) window.dispatchEvent(new Event("noxxie:session-expired"));
-      reject(new ApiError(error || (request.status === 413 ? "O arquivo passa do limite de 15 MB." : "Não foi possível enviar o arquivo. Tente novamente."), request.status));
+      reject(new ApiError(error || (request.status === 413 ? errors.t("uploadTooLarge") : errors.t("uploadFailed")), request.status));
     };
-    request.onerror = () => reject(new Error("Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente."));
-    request.onabort = () => reject(new DOMException("Envio cancelado.", "AbortError"));
+    request.onerror = () => reject(new Error(errors.t("connectionFailed")));
+    request.onabort = () => reject(new DOMException(errors.t("uploadCanceled"), "AbortError"));
     signal?.addEventListener("abort", () => request.abort(), { once: true });
     request.send(file);
   });
@@ -64,7 +65,7 @@ export function uploadFile(file: File, onProgress?: (fraction: number) => void, 
 /** The name to save media under, with an extension that matches its type. */
 export function mediaFileName(name: string, type: string) {
   const extension = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif", "video/mp4": "mp4", "video/webm": "webm" }[type.split(";")[0].trim().toLowerCase()];
-  const base = name.replace(/\.(png|jpe?g|gif|webp|avif|mp4|webm)$/i, "").trim() || "imagem";
+  const base = name.replace(/\.(png|jpe?g|gif|webp|avif|mp4|webm)$/i, "").trim() || errors.t("defaultImageName");
   return extension ? `${base}.${extension}` : name;
 }
 
@@ -77,7 +78,8 @@ export function mediaFileName(name: string, type: string) {
 export async function saveMedia(url: string, name: string): Promise<string | null> {
   let blob: Blob;
   try {
-    const response = await fetch(url, { referrerPolicy: "no-referrer" });
+    // Images we host come from /raw; videos and other sites' files fall back below.
+    const response = await fetch(canCopyImage(url) ? rawFileUrl(url) : url, { referrerPolicy: "no-referrer" });
     if (!response.ok) throw new Error(String(response.status));
     blob = await response.blob();
   } catch {
@@ -95,6 +97,65 @@ export async function saveMedia(url: string, name: string): Promise<string | nul
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
   return null;
+}
+
+/** Whether "Copiar imagem" can fetch the image: only files from our API (the web client's CSP allows nothing else). */
+export function canCopyImage(url: string) {
+  return url.includes("/api/files/");
+}
+
+/**
+ * The API's `/raw` address of one of its files: the bytes themselves rather
+ * than a redirect to the bucket, which the app and the web client can't read
+ * (the bucket has no CORS). Only images, up to the upload limit.
+ */
+export function rawFileUrl(url: string) {
+  const target = new URL(url, window.location.href);
+  target.pathname = `${target.pathname.replace(/\/+$/, "")}/raw`;
+  target.search = "";
+  return target.href;
+}
+
+/** Largest image "Copiar imagem" decodes, so a huge one doesn't freeze the app. */
+const MAX_COPY_PIXELS = 40_000_000;
+
+/** The image at `url` as a PNG, the one image type every clipboard takes. GIFs give their first frame. */
+async function imagePng(url: string): Promise<Blob> {
+  const response = await fetch(rawFileUrl(url), { referrerPolicy: "no-referrer" });
+  if (!response.ok) throw new Error(`fetch ${response.status}`);
+  const blob = await response.blob();
+  if (!blob.size || blob.size > MAX_FILE_BYTES) throw new Error("image too large");
+  const bitmap = await createImageBitmap(blob);
+  try {
+    if (bitmap.width * bitmap.height > MAX_COPY_PIXELS) throw new Error("image too large");
+    if (blob.type === "image/png") return blob;
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no canvas");
+    context.drawImage(bitmap, 0, 0);
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(png => png ? resolve(png) : reject(new Error("png encode")), "image/png"));
+  } finally {
+    bitmap.close();
+  }
+}
+
+/**
+ * "Copiar imagem" of an image in the chat. The app writes it to the system
+ * clipboard natively (the webviews differ in what `ClipboardItem` takes); the
+ * browser gets a `ClipboardItem` holding the PNG while it is still loading,
+ * so the click still counts as the user's gesture.
+ */
+export async function copyImage(url: string): Promise<void> {
+  if ("__TAURI_INTERNALS__" in window) {
+    const png = await imagePng(url);
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("copy_image", new Uint8Array(await png.arrayBuffer()));
+    return;
+  }
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": imagePng(url) })]);
 }
 
 /** Saves a file to the computer: the browser downloads it from the API. */

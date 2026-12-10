@@ -54,6 +54,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         // Renaming or deleting a channel reaches every member of the server.
         ("PATCH" | "DELETE", "/channels/{id}") => per(10, 60),
         ("POST", "/files") => per(20, 60),
+        // Public, and each one reads the image from the bucket through the API.
+        ("GET", "/files/{id}/{name}/raw") => per(30, 60),
         // Each search spends the paid Klipy quota.
         ("GET", "/gifs") => per(30, 60),
         ("GET", "/search") => per(30, 60),
@@ -87,6 +89,9 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("GET", "/voice/config") => per(30, 60),
         // These reach every member of a server (or everyone who sees the user).
         ("PATCH", "/me" | "/servers/{id}") => per(10, 60),
+        // Deleting the account erases stored files and reaches every server
+        // and friend; the export reads everything the person ever wrote.
+        ("DELETE", "/me") | ("GET", "/me/export") => per(3, 60),
         // Leaving may post a notice and hand the server to someone else.
         ("POST", "/servers/{id}/leave") => per(10, 60),
         ("POST" | "PUT", "/servers/{id}/roles") => per(10, 60),
@@ -95,6 +100,10 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
             "PUT" | "DELETE",
             "/servers/{id}/members/{user}/roles/{role}" | "/servers/{id}/bans/{user}",
         ) => per(30, 60),
+        // Voice moderation reaches everyone in the room.
+        ("PUT" | "DELETE", "/channels/{id}/voice/{user}/mute") => per(30, 60),
+        ("POST", "/channels/{id}/voice/{user}/move")
+        | ("DELETE", "/channels/{id}/voice/{user}") => per(20, 60),
         ("DELETE", "/channels/{id}/messages/{message}") => per(30, 60),
         ("PUT" | "DELETE", "/channels/{id}/messages/{message}/pin") => per(20, 10),
         ("POST", "/channels/{id}/read") => per(120, 60),
@@ -349,17 +358,24 @@ mod tests {
             (Method::POST, "/api/discord/imports/{channel}/retry"),
             (Method::GET, "/api/discord/callback"),
             (Method::GET, "/api/voice/config"),
+            (Method::GET, "/api/files/{id}/{name}/raw"),
             (Method::GET, "/api/invites/{code}"),
             (Method::GET, "/api/servers/{id}/invite"),
             (Method::POST, "/api/servers/{id}/invites"),
             (Method::DELETE, "/api/servers/{id}/invites/{code}"),
             (Method::PATCH, "/api/me"),
+            (Method::DELETE, "/api/me"),
+            (Method::GET, "/api/me/export"),
             (Method::POST, "/api/servers/{id}/roles"),
             (Method::PUT, "/api/servers/{id}/bans/{user}"),
             (Method::POST, "/api/servers/{id}/leave"),
             (Method::DELETE, "/api/channels/{id}/messages/{message}"),
             (Method::PUT, "/api/channels/{id}/messages/{message}/pin"),
             (Method::POST, "/api/channels/{id}/read"),
+            (Method::PUT, "/api/channels/{id}/voice/{user}/mute"),
+            (Method::DELETE, "/api/channels/{id}/voice/{user}/mute"),
+            (Method::POST, "/api/channels/{id}/voice/{user}/move"),
+            (Method::DELETE, "/api/channels/{id}/voice/{user}"),
             (Method::POST, "/api/releases/notify"),
             (Method::GET, "/api/realtime"),
             (Method::POST, "/api/plugins"),
