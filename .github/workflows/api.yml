@@ -11,6 +11,7 @@ on:
       - Cargo.lock
       - infra/docker/api.Dockerfile
       - infra/docker/prod/**
+      - "!infra/docker/prod/README.md"
       - .github/workflows/api.yml
   workflow_dispatch:
 
@@ -86,7 +87,7 @@ jobs:
           load: true
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
-      # SSH to the host is closed to the internet (infra/terraform/main.tf):
+      # SSH to the host is closed to the internet (main.tf in noxxie-infra):
       # open it to this runner only, after the image is built.
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -141,7 +142,7 @@ jobs:
           RELEASE_NOTIFY_TOKEN: ${{ secrets.RELEASE_NOTIFY_TOKEN }}
           FILES_ACCESS_KEY_ID: ${{ secrets.FILES_ACCESS_KEY_ID }}
           FILES_SECRET_ACCESS_KEY: ${{ secrets.FILES_SECRET_ACCESS_KEY }}
-          # The Lightsail bucket from infra/terraform (aws_lightsail_bucket.files).
+          # The Lightsail bucket from noxxie-infra (aws_lightsail_bucket.files).
           FILES_BUCKET: disc-voice-files-481116707314
           FILES_REGION: sa-east-1
           # Public age key the daily database backup is encrypted to (backup.sh).

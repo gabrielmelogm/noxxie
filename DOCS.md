@@ -290,7 +290,7 @@ O **+** do campo de mensagem (canais de texto, mensagens diretas e chat das sala
 - Tipos bloqueados: programas, scripts, atalhos, instaladores, documentos do Office com macros, páginas HTML, SVG e imagens de disco (lista em `apps/api/src/files.rs`). A API também olha o começo do arquivo: um programa renomeado para `foto.png` é recusado. Só imagens confirmadas pelos bytes aparecem como prévia; o resto é baixado.
 - Quem recebe vê a prévia das imagens (e dos links que apontam para imagens), assiste vídeos e áudios no chat e baixa qualquer arquivo pelo botão **Baixar**.
 - O botão de nuvem na barra do app abre **Seus arquivos**: tudo o que a pessoa enviou, o espaço usado e os botões para baixar e apagar. Apagar libera o espaço e deixa só o nome do arquivo nas conversas.
-- Com `FILES_BUCKET`, `FILES_REGION`, `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`, os arquivos novos vão para o bucket S3 (em produção, o bucket do Lightsail de `infra/terraform`), e o link do arquivo redireciona para um link assinado que vale por pelo menos uma hora. Sem elas, ficam em `UPLOADS_DIR`.
+- Com `FILES_BUCKET`, `FILES_REGION`, `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`, os arquivos novos vão para o bucket S3 (em produção, o bucket do Lightsail do repositório `noxxie-infra`), e o link do arquivo redireciona para um link assinado que vale por pelo menos uma hora. Sem elas, ficam em `UPLOADS_DIR`.
 
 Canais de texto e de voz podem ter o mesmo nome (ex.: `geral` de texto e `geral` de voz); dois canais do mesmo tipo, não.
 

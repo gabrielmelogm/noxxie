@@ -11,7 +11,7 @@
 # entrada. O script recusa uma cópia maior que MAX_MB para não estourar o plano.
 #
 # Roda todo dia pelo cron (/etc/cron.d/noxxie-backup), que o deploy da API
-# instala. Para restaurar, veja infra/terraform/README.md, "Backup do banco".
+# instala. Para restaurar, veja infra/docker/prod/README.md, "Backup do banco".
 set -euo pipefail
 cd "$(dirname "$0")"
 
