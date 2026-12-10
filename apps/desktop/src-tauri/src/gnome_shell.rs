@@ -20,7 +20,7 @@ use std::path::PathBuf;
 pub const UUID: &str = "noxxie-overlay@noxxie.dev";
 /// The extension's `VERSION` (and `version` in its metadata): an older one
 /// running is updated.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 const NAME: &str = "dev.noxxie.GnomeOverlay";
 const PATH: &str = "/dev/noxxie/GnomeOverlay";

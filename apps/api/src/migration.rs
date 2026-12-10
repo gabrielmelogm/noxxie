@@ -30,7 +30,50 @@ impl MigratorTrait for Migrator {
             Box::new(VoiceModeration),
             Box::new(UserLanguage),
             Box::new(AccountDeletion),
+            Box::new(ServerSecrets),
         ]
+    }
+}
+
+struct ServerSecrets;
+
+impl MigrationName for ServerSecrets {
+    fn name(&self) -> &str {
+        "m20261212_000025_server_secrets"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ServerSecrets {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // Secrets the API makes for itself, the same in every process and
+        // instance (the deploy runs two side by side) and never sent to the
+        // apps. `realtime_resume` signs the connection ids an app may resume
+        // after a restart (realtime.rs, `resume_mac`): 256 random bits.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            CREATE TABLE server_secrets (
+                name text PRIMARY KEY,
+                value bytea NOT NULL
+            );
+            INSERT INTO server_secrets (name, value)
+            VALUES ('realtime_resume', sha256(
+                convert_to(gen_random_uuid()::text || gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')
+            ));
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("DROP TABLE server_secrets;")
+            .await?;
+        Ok(())
     }
 }
 

@@ -17,10 +17,14 @@
 //   the game behind the transparent overlay. Whoever called `Track` is the only
 //   one who may drive the overlay, and when it leaves the bus all is undone.
 //
-// Nothing else is exposed: no code runs on request.
+// Only the noxxie app may ask for the windows or track one (`isNoxxie`):
+// GNOME hides the other apps' windows from each app, and this extension must
+// not undo that for every program on the session bus. Nothing else is
+// exposed: no code runs on request.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -31,9 +35,13 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 const BUS_NAME = 'dev.noxxie.GnomeOverlay';
 const OBJECT_PATH = '/dev/noxxie/GnomeOverlay';
 /** Raised whenever the app needs something new from the extension. */
-const VERSION = 2;
+const VERSION = 3;
 const MAX_TITLE = 256;
 const MAX_WINDOWS = 200;
+/** The app's id (tauri.conf.json `identifier`), also its Flatpak's. */
+const APP_ID = 'dev.noxxie.desktop';
+/** The app's binary, outside the Flatpak (deb, rpm, AppImage, a build). */
+const APP_BINARY = 'noxxie';
 
 const INTERFACE = `<node>
   <interface name="dev.noxxie.GnomeOverlay">
@@ -64,6 +72,39 @@ function desktopFile(win) {
     const id = app?.get_id() ?? '';
     // Windows of no known app get a made-up "window:<n>" id.
     return id.startsWith('window:') ? '' : id.replace(/\.desktop$/, '');
+}
+
+/**
+ * Whether the process is the noxxie app. In a Flatpak, by the app id its
+ * sandbox declares, read as the desktop portals read it (the bus proxy of a
+ * Flatpak carries the same file); outside one, by its binary. Other
+ * Flatpaks are refused; a program of the person's own that names itself
+ * noxxie could pass, but such a program already has all of the person's
+ * rights.
+ */
+function isNoxxie(pid) {
+    if (!Number.isInteger(pid) || pid <= 0)
+        return false;
+    const sandbox = new GLib.KeyFile();
+    try {
+        sandbox.load_from_file(`/proc/${pid}/root/.flatpak-info`, GLib.KeyFileFlags.NONE);
+    } catch {
+        // Not in a Flatpak: the binary says what it is.
+        try {
+            const target = Gio.File.new_for_path(`/proc/${pid}/exe`)
+                .query_info('standard::symlink-target', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null)
+                .get_symlink_target();
+            // An updated binary reads "<path> (deleted)" while it still runs.
+            return GLib.path_get_basename(target.replace(/ \(deleted\)$/, '')) === APP_BINARY;
+        } catch {
+            return false;
+        }
+    }
+    try {
+        return sandbox.get_string('Application', 'name') === APP_ID;
+    } catch {
+        return false;
+    }
 }
 
 function alive(win) {
@@ -97,6 +138,8 @@ export default class NoxxieOverlayExtension extends Extension {
         this._unredirectOff = false;
         this._interactive = false;
         this._lastFocus = null;
+        /** Bus names already checked by `_fromNoxxie` (unique names are never reused). */
+        this._callers = new Map();
         this._displaySignals = [
             global.display.connect('notify::focus-window', () => this._focusChanged()),
             global.display.connect('window-created', (_display, win) => this._consider(win)),
@@ -131,11 +174,15 @@ export default class NoxxieOverlayExtension extends Extension {
         return VERSION;
     }
 
-    Active() {
-        return JSON.stringify(this._describe(global.display.focus_window));
+    ActiveAsync(_params, invocation) {
+        this._fromNoxxie(invocation, () => JSON.stringify(this._describe(global.display.focus_window)));
     }
 
-    Windows() {
+    WindowsAsync(_params, invocation) {
+        this._fromNoxxie(invocation, () => this._windows());
+    }
+
+    _windows() {
         const apps = [];
         for (const actor of global.get_window_actors()) {
             const win = actor.meta_window;
@@ -149,6 +196,10 @@ export default class NoxxieOverlayExtension extends Extension {
     }
 
     TrackAsync([title], invocation) {
+        this._fromNoxxie(invocation, () => this._track(title, invocation), false);
+    }
+
+    _track(title, invocation) {
         const sender = invocation.get_sender();
         if (this._owner && this._owner !== sender) {
             invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', 'tracked by another client');
@@ -202,6 +253,52 @@ export default class NoxxieOverlayExtension extends Extension {
         }
         this._syncClone();
         invocation.return_value(null);
+    }
+
+    /**
+     * Only for the noxxie app: answers `invocation` with the string `answer`
+     * returns, or lets `answer` reply by itself when `reply` is false. Any
+     * other caller gets AccessDenied.
+     */
+    _fromNoxxie(invocation, answer, reply = true) {
+        const sender = invocation.get_sender();
+        const respond = allowed => {
+            if (!allowed) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', 'only the noxxie app may ask');
+                return;
+            }
+            if (reply)
+                invocation.return_value(new GLib.Variant('(s)', [answer()]));
+            else
+                answer();
+        };
+        const known = this._callers.get(sender);
+        if (known !== undefined) {
+            respond(known);
+            return;
+        }
+        Gio.DBus.session.call(
+            'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+            'GetConnectionUnixProcessID', new GLib.Variant('(s)', [sender]), new GLib.VariantType('(u)'),
+            Gio.DBusCallFlags.NONE, -1, null,
+            (bus, result) => {
+                let allowed = false;
+                try {
+                    const [pid] = bus.call_finish(result).deepUnpack();
+                    allowed = isNoxxie(pid);
+                } catch {
+                    allowed = false;
+                }
+                // Turned off meanwhile.
+                if (!this._dbus) {
+                    invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', 'disabled');
+                    return;
+                }
+                if (this._callers.size >= 64)
+                    this._callers.clear();
+                this._callers.set(sender, allowed);
+                respond(allowed);
+            });
     }
 
     // The window in front.

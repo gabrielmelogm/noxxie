@@ -178,7 +178,11 @@ async fn accounts_invites_channels_and_authorization() {
             db.clone(),
             "https://noxxie.example".into(),
             fake_google().await,
-        ),
+        )
+        // The key the migrations stored for the realtime resume proofs.
+        .with_stored_secrets()
+        .await
+        .unwrap(),
         vec![],
     );
     let suffix = Uuid::new_v4().simple().to_string();
