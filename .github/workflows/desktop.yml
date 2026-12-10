@@ -392,7 +392,7 @@ jobs:
           }
           "UPDATE_LATEST=$($latest.ToString().ToLower())" >> $env:GITHUB_ENV
 
-      # Same access key the API uses (see infra/terraform/README.md, "Releases").
+      # Same access key the API uses (see infra/docker/prod/README.md, "Releases").
       # The object names are fixed: the website's /download/* routes sign them
       # (apps/website/src/lib/releases.ts).
       - name: Upload installers to the bucket

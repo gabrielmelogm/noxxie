@@ -8,6 +8,10 @@ apps - Aplicações desenvolvidas
 
 infra - Pasta que contém parte de infraestrutura do projeto
   infra/docker - Dockerfile, dockercompose, etc.
+  infra/docker/prod - Stack do servidor de produção e deploy da API (README.md)
+
+Os recursos da AWS (Lightsail, bucket, roles do GitHub) ficam no Terraform do repositório
+privado `gabrielmelogm/noxxie-infra`, que tem a própria CI de plan e apply.
 
 ## Segurança em toda feature ou correção
 Antes de dar uma feature ou um bug por terminado, confira os itens abaixo. Eles saíram das
@@ -81,7 +85,7 @@ auditorias de novo e aponta o que faltar.
 ## Deploy sem queda
 O deploy da API é blue/green na mesma máquina (`infra/docker/prod/deploy.sh`): a versão nova sobe
 ao lado da antiga, o Caddy passa para ela e a antiga fecha os WebSockets com 1012. Detalhes em
-`infra/terraform/README.md`, "Deploy da API". Para não quebrar isso:
+`infra/docker/prod/README.md`, "Deploy da API". Para não quebrar isso:
 
 - **Migrações:** rodam enquanto a versão anterior ainda atende. Só adicione colunas nullable ou
   com default, e nunca renomeie nem apague no mesmo deploy o que a versão no ar usa. Para remover

@@ -1,5 +1,5 @@
 //! The S3 bucket that holds files sent in chats (a Lightsail bucket, created
-//! by infra/terraform). Requests are signed with AWS Signature Version 4 as
+//! by the noxxie-infra repository). Requests are signed with AWS Signature Version 4 as
 //! presigned URLs, so the API needs no AWS SDK: the same signer makes the
 //! links the app opens and the requests the API sends.
 //!
