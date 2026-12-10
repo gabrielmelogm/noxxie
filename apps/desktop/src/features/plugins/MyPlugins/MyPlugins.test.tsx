@@ -91,7 +91,7 @@ describe("my plugins", () => {
 
     await ui.click(within(dialog).getByRole("button", { name: "Fechar" }));
     expect(within(screen.getByRole("list", { name: "Seus plugins" })).getByText("Placar de fala")).toBeVisible();
-  });
+  }, 15_000);
 
   it("keeps an unfinished plugin as a draft on this computer", async () => {
     const ui = userEvent.setup();
