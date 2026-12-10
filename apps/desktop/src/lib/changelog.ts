@@ -24,6 +24,56 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.1.0-beta.7",
+    date: "2026-12-10",
+    added: [
+      {
+        "pt-BR": "Agora você pode reagir durante a chamada com emojis animados, que aparecem para todos na sala.",
+        en: "You can now react during a call with animated emojis that everyone in the room can see.",
+        es: "Ahora puedes reaccionar durante la llamada con emojis animados que todos en la sala pueden ver.",
+      },
+      {
+        "pt-BR": "Agora você pode desfocar o fundo da câmera ou trocá-lo por uma imagem, em Configurações → Voz e vídeo.",
+        en: "You can now blur your camera background or replace it with an image, in Settings → Voice & video.",
+        es: "Ahora puedes desenfocar el fondo de la cámara o cambiarlo por una imagen, en Configuración → Voz y video.",
+      },
+      {
+        "pt-BR": "Nova opção de supressão de ruído avançada, que também tira o som do teclado, de cliques e de outros barulhos que vão e vêm.",
+        en: "New advanced noise suppression option, which also removes keyboard sounds, clicks and other noises that come and go.",
+        es: "Nueva opción de supresión de ruido avanzada, que también quita el sonido del teclado, los clics y otros ruidos que van y vienen.",
+      },
+      {
+        "pt-BR": "No Linux, o overlay agora aparece sobre os jogos também no GNOME (sem instalar nada) e em sessões X11.",
+        en: "On Linux, the overlay now appears over your games on GNOME too (no install needed) and in X11 sessions.",
+        es: "En Linux, el overlay ahora aparece sobre los juegos también en GNOME (sin instalar nada) y en sesiones X11.",
+      },
+      {
+        "pt-BR": "Agora você pode copiar uma imagem do chat clicando nela com o botão direito.",
+        en: "You can now copy an image from the chat by right-clicking it.",
+        es: "Ahora puedes copiar una imagen del chat haciendo clic derecho sobre ella.",
+      },
+    ],
+    improved: [
+      {
+        "pt-BR": "Os servidores ficam numa fileira acima da barra, e os controles da chamada e o botão da câmera ficam sempre à mão, mesmo fora da sala da chamada.",
+        en: "Servers now sit in a row above the bar, and the call controls and camera button are always at hand, even outside the call room.",
+        es: "Los servidores ahora están en una fila sobre la barra, y los controles de la llamada y el botón de la cámara están siempre a mano, incluso fuera de la sala de la llamada.",
+      },
+      {
+        "pt-BR": "Quando o noxxie é atualizado, sua chamada continua e o app se reconecta sozinho em instantes.",
+        en: "When noxxie gets updated, your call keeps going and the app reconnects on its own in moments.",
+        es: "Cuando noxxie se actualiza, tu llamada continúa y la app se reconecta sola en un instante.",
+      },
+    ],
+    fixed: [
+      {
+        "pt-BR": "No Linux, o overlay no GNOME não mostra mais imagens cortadas pela metade.",
+        en: "On Linux, the overlay on GNOME no longer shows images cut in half.",
+        es: "En Linux, el overlay en GNOME ya no muestra imágenes cortadas por la mitad.",
+      },
+    ],
+  },
+  {
     version: "0.1.0-beta.6",
     date: "2026-12-04",
     added: [
