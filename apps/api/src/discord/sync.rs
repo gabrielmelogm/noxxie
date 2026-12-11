@@ -7,7 +7,7 @@
 //! channel then belongs to noxxie and Discord is not read again.
 use super::{Discord, DiscordError};
 use crate::{
-    entities::discord_import,
+    entities::{channel, discord_import},
     files,
     messages::{lock_channel, Attachment, DiscordAuthor},
     ApiResult, AppState,
@@ -68,12 +68,22 @@ impl From<&discord_import::Model> for ImportView {
 }
 
 /// Tells the server's members how an import is going; clients showing the
-/// channel fetch the new messages, and unlock it when it is done.
-pub(crate) fn publish(state: &AppState, import: &discord_import::Model) {
-    state.realtime.publish_server(
+/// channel fetch the new messages, and unlock it when it is done. A private
+/// channel's import (its name included) reaches only who sees the channel.
+pub(crate) async fn publish(state: &AppState, import: &discord_import::Model) -> ApiResult<()> {
+    let Some(channel) = channel::Entity::find_by_id(import.channel_id)
+        .one(&state.db)
+        .await?
+    else {
+        return Ok(());
+    };
+    crate::privacy::publish(
+        state,
         import.server_id,
+        &channel,
         json!({ "type": "discord.import", "serverId": import.server_id, "import": ImportView::from(import) }),
-    );
+    )
+    .await
 }
 
 pub(super) async fn run(state: AppState) {
@@ -133,7 +143,7 @@ async fn save(
     import: discord_import::ActiveModel,
 ) -> ApiResult<discord_import::Model> {
     let row = import.update(&state.db).await?;
-    publish(state, &row);
+    publish(state, &row).await?;
     Ok(row)
 }
 
