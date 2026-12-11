@@ -47,6 +47,11 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("PUT" | "DELETE", "/channels/{id}/messages/{message}/reactions/{emoji}") => per(30, 10),
         // Renaming or deleting a channel reaches every member of the server.
         ("PATCH" | "DELETE", "/channels/{id}") => per(10, 60),
+        // Who sees a private channel: every member reloads their channel
+        // list, and whoever lost access leaves its call.
+        ("PUT", "/channels/{id}/access") => per(10, 60),
+        // Silencing reaches the user's other devices.
+        ("PUT" | "DELETE", "/channels/{id}/mute") => per(20, 10),
         ("POST", "/files") => per(20, 60),
         // Public, and each one reads the image from the bucket through the API.
         ("GET", "/files/{id}/{name}/raw") => per(30, 60),
@@ -352,6 +357,9 @@ mod tests {
             (Method::DELETE, "/api/channels/{id}/messages/{message}"),
             (Method::PUT, "/api/channels/{id}/messages/{message}/pin"),
             (Method::POST, "/api/channels/{id}/read"),
+            (Method::PUT, "/api/channels/{id}/access"),
+            (Method::PUT, "/api/channels/{id}/mute"),
+            (Method::DELETE, "/api/channels/{id}/mute"),
             (Method::PUT, "/api/channels/{id}/voice/{user}/mute"),
             (Method::DELETE, "/api/channels/{id}/voice/{user}/mute"),
             (Method::POST, "/api/channels/{id}/voice/{user}/move"),

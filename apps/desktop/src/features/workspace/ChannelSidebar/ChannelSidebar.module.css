@@ -31,3 +31,8 @@
 .room-card.is-here { --avatar-cutout: var(--success-soft); border-color: var(--speaking); background: var(--success-soft); }
 .room-card.is-here :global(.avatar-stack) :global(.avatar) { box-shadow: 0 0 0 2px var(--success-soft); }
 .room-card.is-here .room-toggle, .room-card.is-here .room-person:hover, .room-card.is-here .room-join { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.mark { flex: none; color: var(--ink-subtle); }
+/* Silenced: still there, quieter. */
+.muted:not(:global(.selected)) { opacity: .5; }
+.muted:not(:global(.selected)):hover, .muted:not(:global(.selected)):focus-within, .muted:not(:global(.selected)):focus-visible { opacity: .85; }
+.menu-muted { display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font-size: 13px; font-weight: 600; }

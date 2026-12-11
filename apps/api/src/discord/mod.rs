@@ -702,9 +702,9 @@ impl Discord {
     pub(crate) async fn guild_structure(
         &self,
         guild: &str,
-    ) -> Result<Vec<(&'static str, String)>, DiscordError> {
+    ) -> Result<Vec<(&'static str, String, bool)>, DiscordError> {
         let channels: Vec<ChannelInfo> = self.bot_get(&format!("/guilds/{guild}/channels")).await?;
-        Ok(structure(&channels))
+        Ok(structure(guild, &channels))
     }
 
     /// Reloads the linked accounts from the database.
@@ -904,7 +904,17 @@ fn is_voice(kind: u8) -> bool {
 }
 
 /// See [`Discord::guild_structure`].
-fn structure(channels: &[ChannelInfo]) -> Vec<(&'static str, String)> {
+/// Whether a Discord channel is hidden from @everyone (an overwrite of the
+/// guild's own id denies View Channel): it becomes a private channel here,
+/// seen only by the owner until they choose who else may.
+fn hidden_from_everyone(guild: &str, overwrites: &[Overwrite]) -> bool {
+    overwrites.iter().any(|o| {
+        o.kind == 0 && o.id == guild && o.deny.parse::<u64>().unwrap_or(0) & VIEW_CHANNEL != 0
+    })
+}
+
+/// `(kind, name, private)` of each text and voice channel.
+fn structure(guild: &str, channels: &[ChannelInfo]) -> Vec<(&'static str, String, bool)> {
     let categories: HashMap<&str, i64> = channels
         .iter()
         .filter(|c| c.kind == 4)
@@ -925,6 +935,7 @@ fn structure(channels: &[ChannelInfo]) -> Vec<(&'static str, String)> {
                 (
                     if voice { "voice" } else { "text" },
                     c.name.clone().unwrap_or_default(),
+                    hidden_from_everyone(guild, &c.permission_overwrites),
                 ),
             )
         })
@@ -1147,6 +1158,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn channels_hidden_from_everyone_become_private() {
+        assert!(hidden_from_everyone(
+            "g",
+            &[overwrite("g", 0, 0, VIEW_CHANNEL)]
+        ));
+        assert!(!hidden_from_everyone(
+            "g",
+            &[overwrite("g", 0, VIEW_CHANNEL, 0)]
+        ));
+        // Hiding it from a role (or a person) keeps it open to everyone else.
+        assert!(!hidden_from_everyone(
+            "g",
+            &[overwrite("mod", 0, 0, VIEW_CHANNEL)]
+        ));
+        assert!(!hidden_from_everyone(
+            "g",
+            &[overwrite("g", 1, 0, VIEW_CHANNEL)]
+        ));
+        assert!(!hidden_from_everyone("g", &[]));
+    }
+
     fn with_secret(secret: &str) -> Discord {
         Discord::new(
             DiscordConfig {
@@ -1346,9 +1379,9 @@ mod tests {
             channel("7", 5, "avisos", Some("2"), 0),
             channel("8", 15, "forum", Some("2"), 2),
         ];
-        let names: Vec<_> = structure(&channels)
+        let names: Vec<_> = structure("g", &channels)
             .into_iter()
-            .map(|(kind, name)| format!("{kind}:{name}"))
+            .map(|(kind, name, _)| format!("{kind}:{name}"))
             .collect();
         assert_eq!(
             names,

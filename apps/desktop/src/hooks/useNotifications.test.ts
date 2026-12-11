@@ -39,11 +39,11 @@ const elsewhere = (author: User): RealtimeEvent => ({
   type: "message.created", message: chat(author, "text-9"), serverId: "server-2", serverName: "Outro", channelName: "geral",
 });
 
-function setup({ viewing = text.id as string | null, inCall = false, deafened = false, status = "online" as ChosenStatus } = {}) {
+function setup({ viewing = text.id as string | null, inCall = false, deafened = false, status = "online" as ChosenStatus, muted = new Set<string>() } = {}) {
   let listener: (event: RealtimeEvent) => void = () => {};
   const realtime = { onEvent: (fn: typeof listener) => { listener = fn; return () => {}; } } as unknown as Realtime;
   const voiceState = { channel: inCall ? call : null, deafened };
-  renderHook(() => useNotifications({ realtime, user: me, status, voiceState, viewingChannelId: viewing, channels: [text, other, call] }));
+  renderHook(() => useNotifications({ realtime, user: me, status, voiceState, viewingChannelId: viewing, channels: [text, other, call], muted }));
   return (event: RealtimeEvent) => act(() => listener(event));
 }
 
@@ -204,5 +204,24 @@ describe("useNotifications", () => {
     const emit = setup();
     emit({ type: "voice.participants", serverId: call.serverId, channelId: call.id, participants: [peer("p-1", friend)] });
     expect(lib.playNotificationSound).not.toHaveBeenCalled();
+  });
+});
+
+describe("silenced channels", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("stay quiet unless a message names the user (not @everyone)", () => {
+    const emit = setup({ viewing: null, muted: new Set([other.id, call.id]) });
+    emit({ type: "message.created", message: chat(friend, other.id) });
+    emit({ type: "message.created", message: { ...chat(friend, other.id), content: "<@everyone> reunião" } });
+    expect(lib.playNotificationSound).not.toHaveBeenCalled();
+    emit({ type: "message.created", message: { ...chat(friend, other.id), content: `<@${me.id}> olha isso`, mentions: [me] } });
+    expect(lib.playNotificationSound).toHaveBeenCalledTimes(1);
+    // Nor does someone entering a silenced room call for attention.
+    emit(arrival(friend));
+    expect(lib.playNotificationSound).toHaveBeenCalledTimes(1);
+    // Other channels notify as before.
+    emit({ type: "message.created", message: chat(friend, text.id) });
+    expect(lib.playNotificationSound).toHaveBeenCalledTimes(2);
   });
 });

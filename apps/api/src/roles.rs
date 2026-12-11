@@ -453,6 +453,8 @@ pub(crate) async fn remove(
         .await?;
     tx.commit().await?;
     publish(&state, id).await?;
+    // Its members lose the private channels it gave them.
+    crate::privacy::resync_if_private(&state, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -583,6 +585,8 @@ pub(crate) async fn assign(
         id,
         serde_json::json!({ "type": "member.updated", "serverId": id, "member": view }),
     );
+    // A role may open or close private channels to the person.
+    crate::privacy::resync_if_private(&state, id).await?;
     Ok(Json(view))
 }
 

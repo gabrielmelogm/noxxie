@@ -607,13 +607,11 @@ pub(crate) async fn publish_to_members(
         .await?
         .map(|s| s.name)
         .unwrap_or_default();
-    let members: std::collections::HashSet<Uuid> = member::Entity::find()
-        .filter(member::Column::ServerId.eq(server))
-        .all(&state.db)
-        .await?
-        .into_iter()
-        .map(|m| m.user_id)
-        .collect();
+    // Only who sees a private channel hears about its messages.
+    let members = match crate::privacy::audience(&state.db, channel).await? {
+        Some(audience) => audience,
+        None => crate::servers::member_ids(&state.db, server).await?,
+    };
     state.realtime.publish_users(
         &members,
         serde_json::json!({
@@ -667,6 +665,13 @@ async fn check_mentions(
     }
     let allowed = ids.len() <= MAX_MENTIONS
         && match channel.server_id {
+            // In a private channel, only who sees it.
+            Some(_) if channel.private => {
+                let audience = crate::privacy::audience(db, channel)
+                    .await?
+                    .unwrap_or_default();
+                ids.iter().all(|id| audience.contains(id))
+            }
             Some(server) => {
                 member::Entity::find()
                     .filter(member::Column::ServerId.eq(server))

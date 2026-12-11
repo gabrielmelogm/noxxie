@@ -571,6 +571,11 @@ pub(crate) async fn create_import(
                 created_by: Set(Some(user.id)),
                 created_at: Set(Utc::now()),
                 source: Set("discord".into()),
+                // Hidden from @everyone on Discord: only the owner sees it here.
+                private: Set(super::hidden_from_everyone(
+                    guild,
+                    &info.permission_overwrites,
+                )),
             }
             .insert(&tx)
             .await?
@@ -597,10 +602,17 @@ pub(crate) async fn create_import(
     tx.commit().await?;
     // An existing channel turns read-only through the import event below.
     if created {
-        state.realtime.publish_server(
+        let view = crate::ChannelView {
+            read_only: true,
+            ..channel.clone().into()
+        };
+        crate::privacy::publish(
+            &state,
             id,
-            json!({ "type": "channel.created", "channel": crate::ChannelView { read_only: true, ..channel.into() } }),
-        );
+            &channel,
+            json!({ "type": "channel.created", "channel": view }),
+        )
+        .await?;
     }
     super::sync::publish(&state, &import);
     discord.wake();
@@ -1236,7 +1248,7 @@ async fn build_structure(
     let base = Utc::now();
     let tx = state.db.begin().await?;
     let mut created = Vec::new();
-    for (i, (kind, name)) in list.into_iter().take(MAX_CHANNELS).enumerate() {
+    for (i, (kind, name, private)) in list.into_iter().take(MAX_CHANNELS).enumerate() {
         let names = taken.entry(kind.to_owned()).or_default();
         let Ok(name) = mirror_name(&name, names) else {
             continue;
@@ -1250,6 +1262,8 @@ async fn build_structure(
             created_by: Set(Some(user)),
             created_at: Set(base + chrono::Duration::milliseconds(i as i64)),
             source: Set("local".into()),
+            // Hidden from @everyone on Discord: only the owner sees it here.
+            private: Set(private),
         }
         .insert(&tx)
         .await?;
@@ -1258,10 +1272,14 @@ async fn build_structure(
     tx.commit().await?;
     let count = created.len();
     for channel in created {
-        state.realtime.publish_server(
+        let view = crate::ChannelView::from(channel.clone());
+        crate::privacy::publish(
+            state,
             server,
-            json!({ "type": "channel.created", "channel": crate::ChannelView::from(channel) }),
-        );
+            &channel,
+            json!({ "type": "channel.created", "channel": view }),
+        )
+        .await?;
     }
     changed(state, user, Some(server));
     Ok(count)

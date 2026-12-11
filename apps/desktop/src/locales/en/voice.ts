@@ -182,6 +182,7 @@ export default {
   callReplaced: "Your call was opened in another tab or device.",
   movedYou: "{name} moved you to {room}.",
   disconnectedYou: "{name} disconnected you from the call.",
+  lostRoomAccess: "You left {room}: your access to this private room was removed.",
   screenTakenByTest: "The screen sharing test took over the capture.",
   screenTakenByCall: "Screen sharing in the call took over the capture.",
   screenSendUnsupported: "This environment can't send the screen through the call.",

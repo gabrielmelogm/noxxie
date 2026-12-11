@@ -1,6 +1,6 @@
 import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
-  Activity, AuthSession, Ban, Channel, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
+  Activity, AuthSession, Ban, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
   Friends, MessagePage, ProfileUpdate, Reaction, ReadState, InviteOptions, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
@@ -201,7 +201,20 @@ export const api = {
     request<void>(`/servers/${serverId}/bans/${userId}`, { method: "PUT", body: { reason } }),
   unban: (serverId: string, userId: string) => request<void>(`/servers/${serverId}/bans/${userId}`, { method: "DELETE" }),
   channels: (serverId: string, signal?: AbortSignal) => request<Channel[]>(`/servers/${serverId}/channels`, { signal }),
-  createChannel: (serverId: string, name: string, type: Channel["type"] = "text") => request<Channel>(`/servers/${serverId}/channels`, { method: "POST", body: { name, type } }),
+  /** `access`: a private channel, seen by the owner, these roles and people (and whoever creates it). */
+  createChannel: (serverId: string, name: string, type: Channel["type"] = "text", access?: Omit<ChannelAccess, "private">) =>
+    request<Channel>(`/servers/${serverId}/channels`, { method: "POST", body: { name, type, ...(access ? { private: true, ...access } : {}) } }),
+  /** Who sees the channel; anyone who sees it may ask. */
+  channelAccess: (channelId: string, signal?: AbortSignal) => request<ChannelAccess>(`/channels/${channelId}/access`, { signal }),
+  /** Makes the channel private or public and chooses who sees it (Gerenciar canais). */
+  setChannelAccess: (channelId: string, access: ChannelAccess) =>
+    request<ChannelAccess>(`/channels/${channelId}/access`, { method: "PUT", body: access }),
+  /** Silences the channel's notifications for the user, on every device. */
+  muteChannel: (channelId: string, duration: MuteDuration) =>
+    request<ChannelMuteEntry>(`/channels/${channelId}/mute`, { method: "PUT", body: { duration } }),
+  unmuteChannel: (channelId: string) => request<void>(`/channels/${channelId}/mute`, { method: "DELETE" }),
+  /** The channels the user silenced, in all their servers. */
+  mutes: (signal?: AbortSignal) => request<ChannelMuteEntry[]>("/mutes", { signal }),
   renameChannel: (channelId: string, name: string) => request<Channel>(`/channels/${channelId}`, { method: "PATCH", body: { name } }),
   deleteChannel: (channelId: string) => request<void>(`/channels/${channelId}`, { method: "DELETE" }),
   messages: (channelId: string, cursor: { before?: string; after?: string } = {}, signal?: AbortSignal) =>

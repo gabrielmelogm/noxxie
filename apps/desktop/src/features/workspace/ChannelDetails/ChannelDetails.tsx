@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { MoreHorizontal, MessageSquareText, Users } from "lucide-react";
-import type { Channel, ChosenStatus, ServerMember, User, VoiceParticipant } from "@noxxie/shared";
+import { BellOff, Lock, MoreHorizontal, MessageSquareText, Users } from "lucide-react";
+import type { Channel, ChannelMute, ChosenStatus, ServerMember, User, VoiceParticipant } from "@noxxie/shared";
 import type { VoiceState } from "@/lib/voice";
+import { mutedLabel } from "@/lib/mutes";
 import { peopleCount } from "@/lib/presence";
 import { PeoplePanel, type RoomPresence } from "@/features/servers/Members";
 import { FloatingPanel } from "@/shared/FloatingPanel";
@@ -17,9 +18,11 @@ export const DETAILS_MAX = 480;
  * `tab`/`onTab`: the section shown; `pinCount`: how many messages are pinned; `detailsOpen`/`onDetails`: the details panel.
  * `back`: on a phone, the way back to the channel list, in place of the channel's icon.
  */
-export function ChannelHeader({ channel, memberCount, tab = "chat", onTab, pinCount = 0, detailsOpen, onDetails, back }: {
+export function ChannelHeader({ channel, memberCount, tab = "chat", onTab, pinCount = 0, detailsOpen, onDetails, back, mute, onUnmute }: {
   channel: Channel; memberCount?: number; tab?: ChannelTab; onTab?: (tab: ChannelTab) => void; pinCount?: number;
   detailsOpen?: boolean; onDetails?: () => void; back?: ReactNode;
+  /** The user silenced the channel: a pill that turns it back on. */
+  mute?: ChannelMute; onUnmute?: () => void;
 }) {
   const t = useT(workspace);
   const kind = channel.readOnly ? t("importingFromDiscord") : channel.source === "discord" ? t("textChannelImported") : t("textChannel");
@@ -27,6 +30,9 @@ export function ChannelHeader({ channel, memberCount, tab = "chat", onTab, pinCo
     {back ?? <span className="channel-icon"><MessageSquareText size={20} /></span>}
     <div><h1>{channel.name}</h1><p>{kind}{!!memberCount && ` · ${peopleCount(memberCount)}`}</p></div>
     <div className="channel-header-actions">
+    {channel.private && <span className="channel-pill"><Lock size={13} aria-hidden="true" />{t("privateHint")}</span>}
+    {mute && <button type="button" className="channel-pill" title={t("unmuteChannel")} aria-label={`${mutedLabel(mute)}. ${t("unmuteChannel")}`} onClick={onUnmute}>
+      <BellOff size={13} aria-hidden="true" />{mutedLabel(mute)}</button>}
     {onDetails && <button className={`icon-button ${detailsOpen ? "active" : ""}`} aria-pressed={detailsOpen} aria-label={detailsOpen ? t("hideDetails") : t("showDetails")}
       title={detailsOpen ? t("hideDetails") : t("showDetails")} onClick={onDetails}><Users size={20} /></button>}
     {/* Channel options are designed but not implemented yet. */}

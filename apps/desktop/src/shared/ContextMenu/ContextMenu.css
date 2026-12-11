@@ -18,3 +18,6 @@
 .context-menu-header > span:last-child { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .context-menu-header strong { font-size: 15px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .context-menu-header small { color: var(--ink-subtle); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.context-menu [role="menuitem"] .context-menu-hint { flex: none; color: var(--ink-subtle); font-size: 12px; font-weight: 500; }
+.context-menu-heading { padding: 6px 10px 2px; color: var(--ink-subtle); font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
+.context-menu-note { padding: 4px 10px 6px; color: var(--ink-subtle); font-size: 12px; line-height: 16px; }

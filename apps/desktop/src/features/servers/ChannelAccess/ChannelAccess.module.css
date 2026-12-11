@@ -1,0 +1,24 @@
+.visibility { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.visibility legend { margin-bottom: 8px; }
+.visibility label { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
+.visibility label:global(.checked) { border-color: var(--brand); background: var(--brand-soft); }
+.visibility label svg { flex: none; color: var(--ink-muted); }
+.visibility label:global(.checked) svg { color: var(--brand-text); }
+.visibility label span { display: flex; flex-direction: column; min-width: 0; }
+.visibility small, .people small { color: var(--ink-muted); font-size: 13px; }
+.visibility input { order: 3; margin: 0 0 0 auto; }
+.roles { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; }
+.roles legend { margin-bottom: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.chip.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-text); }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.people { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.people legend { margin-bottom: 8px; }
+.people ul { display: grid; gap: 2px; max-height: 200px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.people label { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: var(--radius-md); cursor: pointer; }
+.people label:hover { background: var(--fill); }
+.people label.locked { cursor: default; }
+.people label span { display: flex; flex-direction: column; min-width: 0; }
+.people strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.audience { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-sunken); color: var(--ink-muted); font-size: 13px; }
+.audience svg { flex: none; }

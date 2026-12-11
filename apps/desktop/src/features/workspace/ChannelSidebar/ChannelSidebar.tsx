@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { ChevronDown, ChevronUp, HeadphoneOff, History, MessageSquareText, MicOff, Pencil, Plus, RefreshCw, Settings, ShieldOff, Trash2, UserPlus, Volume2, VolumeOff } from "lucide-react";
-import type { Channel, Server, VoiceParticipant } from "@noxxie/shared";
+import { Bell, BellOff, ChevronDown, ChevronUp, HeadphoneOff, History, Lock, MessageSquareText, MicOff, Pencil, Plus, RefreshCw, Settings, ShieldOff, Trash2, UserPlus, Volume2, VolumeOff } from "lucide-react";
+import type { Channel, ChannelMute, MuteDuration, Server, VoiceParticipant } from "@noxxie/shared";
+import { muteEnd, mutedLabel, MUTE_DURATIONS, untilText } from "@/lib/mutes";
 import type { SpeakingSource, Voice, VoiceState } from "@/lib/voice";
 import { useSpeaking } from "@/hooks/useVoice";
 import { useUserMenu } from "@/features/profile/ProfileCard";
@@ -46,7 +47,9 @@ export function DeleteChannelDialog({ channel, busy, error, onConfirm, onClose }
 /** At most this many faces show on a closed room; the rest is a "+N". */
 const ROOM_FACES = 4;
 
-export function ChannelSidebar({ server, channels, channelId, unread = {}, participants, voiceState, calls, selfId, loading, error, onSelect, onJoin, onCreate, onEdit, onDelete, onInvite, onReload, onSettings }: {
+const MUTE_LABELS = { "8h": "muteFor8h", "1d": "muteFor1d", "7d": "muteFor7d", forever: "muteForever" } as const;
+
+export function ChannelSidebar({ server, channels, channelId, unread = {}, participants, voiceState, calls, selfId, loading, error, onSelect, onJoin, onCreate, onEdit, onDelete, onInvite, onReload, onSettings, mutes = {}, onMute, onUnmute }: {
   server: Server;
   channels: Channel[];
   channelId: string | null;
@@ -73,6 +76,10 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
   onReload: () => void;
   /** Opens the server settings; only for who manages something there. */
   onSettings?: () => void;
+  /** Channels the user silenced, by id. */
+  mutes?: Record<string, ChannelMute>;
+  onMute?: (channel: Channel, duration: MuteDuration) => Promise<void>;
+  onUnmute?: (channel: Channel) => Promise<void>;
 }) {
   const t = useT(workspace);
   const tc = useT(common);
@@ -84,11 +91,30 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
   const menu = useContextMenu();
   // Rooms opened to list who is in them, by channel id.
   const [openRooms, setOpenRooms] = useState<Record<string, boolean>>({});
-  const openMenu = (event: ReactMouseEvent, item: Channel) => menu.open(event, t("channelActions", { name: item.name }), [
-    onEdit && { label: t("editChannel"), icon: Pencil, onSelect: () => onEdit(item) },
-    SEPARATOR,
-    onDelete && { label: t("deleteChannel"), icon: Trash2, danger: true, onSelect: () => onDelete(item) },
-  ]);
+  const [muteError, setMuteError] = useState("");
+  const muting = (change: Promise<void>) => { setMuteError(""); void change.catch(() => setMuteError(t("muteFailed"))); };
+  const openMenu = (event: ReactMouseEvent, item: Channel) => {
+    const mute = mutes[item.id];
+    const now = Date.now();
+    menu.open(event, t("channelActions", { name: item.name }), [
+      mute && onUnmute && { label: t("unmuteChannel"), icon: Bell, onSelect: () => muting(onUnmute(item)) },
+      !mute && onMute && { text: t("muteChannel"), kind: "heading" },
+      ...(!mute && onMute ? MUTE_DURATIONS.map(duration => {
+        const end = muteEnd(duration, now);
+        return { label: t(MUTE_LABELS[duration]), icon: BellOff, hint: end ? t("muteUntilHint", { when: untilText(end) }) : undefined, onSelect: () => muting(onMute(item, duration)) };
+      }) : []),
+      !mute && onMute && { text: t("muteMentionsNote"), kind: "note" },
+      SEPARATOR,
+      onEdit && { label: t("editChannel"), icon: Pencil, hint: item.private ? t("privateHint") : undefined, onSelect: () => onEdit(item) },
+      SEPARATOR,
+      onDelete && { label: t("deleteChannel"), icon: Trash2, danger: true, onSelect: () => onDelete(item) },
+    ], mute ? <span className={styles.menuMuted}><BellOff size={14} aria-hidden="true" />{mutedLabel(mute)}</span> : undefined);
+  };
+  /** The marks after a channel's name: private, silenced. */
+  const marks = (item: Channel) => <>
+    {item.private && <Lock size={14} className={styles.mark} aria-label={t("privateChannelLabel")} />}
+    {mutes[item.id] && <BellOff size={14} className={styles.mark} aria-label={mutedLabel(mutes[item.id])} />}
+  </>;
 
   return <aside className="sidebar" aria-label={t("serverChannels", { name: server.name })}>
     {menu.element}
@@ -99,6 +125,7 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
     {loading && <p className="sidebar-status" role="status">{t("loadingChannels")}</p>}
     {error && <div className="sidebar-status"><p role="alert">{error}</p><button className="link-button" onClick={onReload}><RefreshCw size={13} />{tc("retry")}</button></div>}
     {!loading && !error && channels.length === 0 && <p className="sidebar-status">{onCreate ? t("createFirstChannelHint") : t("noChannelsYet")}</p>}
+    {muteError && <p className="sidebar-status" role="alert">{muteError}</p>}
 
     <div className="section-heading"><span>{t("conversations")}</span>{onCreate && <button className="icon-button small" aria-label={t("createTextChannel")} title={t("createTextChannel")} disabled={loading} onClick={() => onCreate("text")}><Plus size={17} /></button>}</div>
     <nav className="channel-list" aria-label={t("textChannels")}>
@@ -106,9 +133,11 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
         const selected = channelId === item.id;
         // The open channel is being read: no badge there.
         const count = selected ? 0 : unread[item.id] || 0;
-        return <button key={item.id} className={`channel-item ${selected ? "selected" : ""} ${count ? "unread" : ""}`} aria-pressed={selected} onClick={() => onSelect(item)}
-          onContextMenu={event => openMenu(event, item)} title={item.readOnly ? t("importingFromDiscord") : undefined}>
+        const muted = !!mutes[item.id];
+        return <button key={item.id} className={`channel-item ${selected ? "selected" : ""} ${count ? "unread" : ""} ${muted ? styles.muted : ""}`} aria-pressed={selected} onClick={() => onSelect(item)}
+          onContextMenu={event => openMenu(event, item)} title={item.readOnly ? t("importingFromDiscord") : muted ? mutedLabel(mutes[item.id]) : undefined}>
           {item.readOnly ? <History size={18} aria-label={t("importingFromDiscordIcon")} /> : <MessageSquareText size={18} />}<span>{item.name}</span>
+          {marks(item)}
           <Badge count={count} label={unreadLabel(count)} />
         </button>;
       })}
@@ -123,10 +152,10 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
         const open = !!openRooms[item.id] && people.length > 0;
         const listId = `room-people-${item.id}`;
         const toggleLabel = open ? t("collapseRoom", { name: item.name }) : t("showRoomPeople", { name: item.name });
-        return <section key={item.id} aria-label={item.name} className={`${styles.roomCard} ${here ? styles.isHere : ""} ${channelId === item.id ? "selected" : ""}`}
+        return <section key={item.id} aria-label={item.name} className={`${styles.roomCard} ${here ? styles.isHere : ""} ${channelId === item.id ? "selected" : ""} ${mutes[item.id] ? styles.muted : ""}`}
           onContextMenu={event => openMenu(event, item)}>
           <div className={styles.roomHead}>
-            <button className={styles.roomTitle} aria-pressed={channelId === item.id} onClick={() => onSelect(item)}><Volume2 size={17} /><span>{item.name}</span></button>
+            <button className={styles.roomTitle} aria-pressed={channelId === item.id} onClick={() => onSelect(item)}><Volume2 size={17} /><span>{item.name}</span>{marks(item)}</button>
             {/* In the user's own room the tag moves to the bottom row, beside the faces. */}
             {live && !here && <LiveTag />}
             {people.length > 0 && <button type="button" className={styles.roomToggle} aria-expanded={open} aria-controls={open ? listId : undefined}
