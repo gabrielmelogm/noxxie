@@ -614,7 +614,7 @@ pub(crate) async fn create_import(
         )
         .await?;
     }
-    super::sync::publish(&state, &import);
+    super::sync::publish(&state, &import).await?;
     discord.wake();
     Ok((StatusCode::CREATED, Json(ImportView::from(&import))))
 }
@@ -651,7 +651,7 @@ pub(crate) async fn retry_import(
     active.status = Set("queued".into());
     active.retry_at = Set(None);
     let import = active.update(&state.db).await?;
-    super::sync::publish(&state, &import);
+    super::sync::publish(&state, &import).await?;
     discord.wake();
     Ok(Json(ImportView::from(&import)))
 }
@@ -670,7 +670,7 @@ pub(crate) async fn finish_import(
     active.status = Set("idle".into());
     active.retry_at = Set(None);
     let import = active.update(&state.db).await?;
-    super::sync::publish(&state, &import);
+    super::sync::publish(&state, &import).await?;
     Ok(Json(ImportView::from(&import)))
 }
 

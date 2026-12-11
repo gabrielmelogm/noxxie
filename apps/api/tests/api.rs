@@ -1650,11 +1650,47 @@ async fn discord_import_and_activity() {
         call(&app, "POST", &finish, Some(&member), None).await.0,
         StatusCode::FORBIDDEN
     );
+    // Made private, how its import goes (and its name) reaches only who sees it.
+    let hidden_id = hidden["channelId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &format!("/channels/{hidden_id}/access"),
+            Some(&owner),
+            Some(json!({ "private": true })),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let early_url = format!("ws://{}/api/realtime", listener.local_addr().unwrap());
+    let early_app = app.clone();
+    let early = tokio::spawn(async move {
+        axum::serve(listener, early_app).await.unwrap();
+    });
+    let (mut owner_early, _) = socket(&early_url, &owner).await;
+    let (mut member_early, _) = socket(&early_url, &member).await;
+    for ws in [&mut owner_early, &mut member_early] {
+        emit(ws, json!({ "type": "server.watch", "serverId": server_id })).await;
+        event(ws, "server.snapshot").await;
+    }
     let finished = call(&app, "POST", &finish, Some(&owner), None).await.1;
     assert_eq!(
         (&finished["phase"], &finished["status"]),
         (&json!("done"), &json!("idle"))
     );
+    assert_eq!(
+        event(&mut owner_early, "discord.import").await["import"]["channelId"],
+        hidden_id.as_str()
+    );
+    let seen = drain(&mut member_early).await;
+    assert!(
+        !seen.iter().any(|e| e["type"] == "discord.import"),
+        "{seen:?}"
+    );
+    early.abort();
     assert_eq!(
         call(
             &app,
