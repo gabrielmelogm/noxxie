@@ -44,6 +44,9 @@ describe("plugin drafts", () => {
     expect(back.grants).toEqual({ "channels.read": { reason: "Listar canais." } });
     expect(toManifest({ ...back, version: "1.0.0" })).toEqual(manifest);
     expect(nextVersion("2.9.9")).toBe("2.9.10");
+    // A new version saved in the editor keeps the commands' translations.
+    const translated = toManifest({ ...draft(), commands: [{ name: "placar", description: "Mostra o placar", descriptionLocalizations: { en: "Shows the scoreboard" } }] });
+    expect(toManifest(fromPlugin({ ...plugin, manifest: translated })).features.commands).toEqual(translated.features.commands);
   });
 
   it("point each problem to its step", () => {

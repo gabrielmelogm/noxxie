@@ -3,7 +3,9 @@
 //! in the catalog, or a field the app does not know, rejects the manifest.
 
 use super::features::Feature;
+use crate::profile::Language;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// The only manifest format so far.
@@ -118,10 +120,14 @@ pub(crate) struct Grant {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Command {
     pub name: String,
     pub description: String,
+    /// `description` in the app's other languages (`en`, `es`); the app falls
+    /// back to `description` for a language missing here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub description_localizations: BTreeMap<Language, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<CommandOption>,
 }
@@ -145,6 +151,9 @@ pub(crate) struct CommandOption {
     pub kind: OptionType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// `description` in the app's other languages, like the command's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub description_localizations: BTreeMap<Language, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
     /// Only for `string`.
@@ -328,6 +337,10 @@ impl PluginManifest {
                     return Err(format!("O comando `{}` aparece duas vezes.", command.name));
                 }
                 text(&command.description, "commands.description", 100)?;
+                localizations(
+                    &command.description_localizations,
+                    "commands.descriptionLocalizations",
+                )?;
                 check_options(&command.options)?;
             }
         }
@@ -349,6 +362,14 @@ impl PluginManifest {
     }
 }
 
+/// Translations of a description: same limit as the description itself.
+fn localizations(values: &BTreeMap<Language, String>, field: &str) -> Result<(), Invalid> {
+    for (language, value) in values {
+        text(value, &format!("{field}.{}", language.code()), 100)?;
+    }
+    Ok(())
+}
+
 fn check_options(options: &[CommandOption]) -> Result<(), Invalid> {
     if options.len() > MAX_OPTIONS {
         return Err(format!("Cada comando aceita até {MAX_OPTIONS} opções."));
@@ -361,6 +382,15 @@ fn check_options(options: &[CommandOption]) -> Result<(), Invalid> {
         if let Some(description) = &option.description {
             text(description, "options.description", 100)?;
         }
+        if !option.description_localizations.is_empty() && option.description.is_none() {
+            return Err(
+                "Uma opção com `descriptionLocalizations` precisa de `description`.".into(),
+            );
+        }
+        localizations(
+            &option.description_localizations,
+            "options.descriptionLocalizations",
+        )?;
         // Required options come first, so the message field can ask in order.
         if option.required && options[..i].iter().any(|o| !o.required) {
             return Err("As opções obrigatórias devem vir antes das opcionais.".into());
@@ -470,6 +500,49 @@ mod tests {
         // Stored and read back unchanged.
         let stored = serde_json::to_value(&manifest).unwrap();
         assert_eq!(stored, example());
+    }
+
+    #[test]
+    fn translates_command_descriptions_into_the_app_languages() {
+        let translated = with(
+            &["features", "commands"],
+            json!([{
+                "name": "agenda",
+                "description": "Mostra os seus eventos",
+                "descriptionLocalizations": { "en": "Shows your events", "es": "Muestra tus eventos" },
+                "options": [{
+                    "name": "dias", "type": "integer", "description": "Quantos dias",
+                    "descriptionLocalizations": { "en": "How many days" }
+                }]
+            }]),
+        );
+        let manifest = check(translated.clone()).unwrap();
+        let command = &manifest.features.commands.as_ref().unwrap()[0];
+        assert_eq!(
+            command.description_localizations[&Language::En],
+            "Shows your events"
+        );
+        // Stored and read back unchanged.
+        assert_eq!(serde_json::to_value(&manifest).unwrap(), translated);
+
+        let command = |localizations: Value| {
+            with(
+                &["features", "commands"],
+                json!([{ "name": "a", "description": "a", "descriptionLocalizations": localizations }]),
+            )
+        };
+        assert!(check(command(json!({ "fr": "x" }))).is_err());
+        assert!(check(command(json!({ "en": "" })))
+            .unwrap_err()
+            .contains("commands.descriptionLocalizations.en"));
+        assert!(check(command(json!({ "en": "x".repeat(101) }))).is_err());
+        let option_without_description = with(
+            &["features", "commands"],
+            json!([{ "name": "a", "description": "a", "options": [
+                { "name": "b", "type": "string", "descriptionLocalizations": { "en": "b" } }
+            ] }]),
+        );
+        assert!(check(option_without_description).is_err());
     }
 
     #[test]

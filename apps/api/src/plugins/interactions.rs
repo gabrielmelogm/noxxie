@@ -7,6 +7,7 @@
 use super::{features::Feature, granted, manifest::OptionType, stored_manifest, Installation};
 use crate::entities::{plugin, plugin_installation};
 use crate::messages::{self, Draft, MessageView, Sender};
+use crate::profile::Language;
 use crate::*;
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, sync::Mutex, time::Instant};
@@ -73,6 +74,10 @@ pub(crate) struct RunCommand {
     command: String,
     #[serde(default)]
     options: HashMap<String, OptionValue>,
+    /// The language the app is shown in, so the plugin answers in it. The app
+    /// sends it because a person who follows the system language has none saved.
+    #[serde(default)]
+    locale: Option<Language>,
 }
 
 /// A command as the message field offers it.
@@ -225,6 +230,14 @@ async fn resolve_options(
     Ok(resolved)
 }
 
+/// The language of an interaction: what the app sent, else the one saved in
+/// the account, else Portuguese, the app's own fallback.
+fn interaction_locale(sent: Option<Language>, saved: Option<&str>) -> &'static str {
+    sent.or_else(|| saved.and_then(|code| serde_json::from_value(json!(code)).ok()))
+        .unwrap_or(Language::PtBr)
+        .code()
+}
+
 #[derive(Serialize)]
 pub(crate) struct Started {
     id: Uuid,
@@ -267,6 +280,7 @@ pub(crate) async fn run(
             "id": interaction, "command": command.name, "options": options,
             "serverId": server, "channelId": channel.id,
             "user": { "id": user.id, "name": user.name, "avatar": user.avatar },
+            "locale": interaction_locale(input.locale, user.language.as_deref()),
             // Where the person is talking, for plugins that play in voice rooms.
             "voiceChannelId": state.realtime.user_room(user.id, server),
         }
@@ -360,6 +374,23 @@ mod tests {
         }
         assert_eq!(interactions.reply(id, installation), None);
         assert_eq!(interactions.reply(Uuid::new_v4(), installation), None);
+    }
+
+    #[test]
+    fn interactions_carry_the_app_language() {
+        assert_eq!(interaction_locale(Some(Language::Es), Some("en")), "es");
+        assert_eq!(interaction_locale(None, Some("en")), "en");
+        assert_eq!(interaction_locale(None, Some("fr")), "pt-BR");
+        assert_eq!(interaction_locale(None, None), "pt-BR");
+        let run: RunCommand = serde_json::from_str(
+            r#"{"pluginId":"00000000-0000-0000-0000-000000000000","command":"a","locale":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(run.locale, Some(Language::En));
+        assert!(serde_json::from_str::<RunCommand>(
+            r#"{"pluginId":"00000000-0000-0000-0000-000000000000","command":"a","locale":"fr"}"#,
+        )
+        .is_err());
     }
 
     #[test]

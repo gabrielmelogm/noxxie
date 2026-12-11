@@ -5,6 +5,7 @@ import type {
   CommandOptionValue, Friends, MessagePage, OwnPlugin, ServerCommand, PluginFeature, PluginFeatureInfo, PluginInstallation, PluginManifest, ProfileUpdate, Reaction, ReadState, InviteOptions, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
 import { errors } from "@/locales/errors";
+import { getLocale } from "@/i18n";
 
 /** Only the fields sent change; a null color goes back to the default. */
 export type RoleChanges = { name?: string; color?: number | null; permissions?: number };
@@ -159,9 +160,12 @@ export const api = {
   servers: (signal?: AbortSignal) => request<Server[]>("/servers", { signal }),
   /** Commands of the plugins installed on a server. */
   serverCommands: (serverId: string, signal?: AbortSignal) => request<ServerCommand[]>(`/servers/${serverId}/commands`, { signal }),
-  /** Uses a plugin's command in a channel; its answer arrives as a message. */
+  /**
+   * Uses a plugin's command in a channel; its answer arrives as a message.
+   * The app's language goes along, so the plugin answers in it.
+   */
   runCommand: (channelId: string, pluginId: string, command: string, options: Record<string, CommandOptionValue>) =>
-    request<{ id: string }>(`/channels/${channelId}/commands`, { method: "POST", body: { pluginId, command, options } }),
+    request<{ id: string }>(`/channels/${channelId}/commands`, { method: "POST", body: { pluginId, command, options, locale: getLocale() } }),
   /** The features a plugin may declare, with labels and risk. */
   pluginFeatures: (signal?: AbortSignal) => request<PluginFeatureInfo[]>("/plugins/features", { signal }),
   /** Plugins the user develops. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerCommand } from "@noxxie/shared";
-import { commandMatches, commandQuery, parseCommand } from "./commands";
+import { commandMatches, commandQuery, localizedDescription, parseCommand } from "./commands";
 
 const plugin = { id: "plugin-1", name: "Música", plugin: true };
 const commands: ServerCommand[] = [
@@ -27,5 +27,17 @@ describe("plugin commands in the message field", () => {
     // Anything else is a message.
     expect(parseCommand("/shrug", commands)).toBeNull();
     expect(parseCommand("tocar lofi", commands)).toBeNull();
+  });
+});
+
+describe("localizedDescription", () => {
+  const command = { description: "Mostra os seus eventos", descriptionLocalizations: { en: "Shows your events", es: "" } };
+
+  it("uses the app's language and falls back to the manifest's description", () => {
+    expect(localizedDescription(command, "en")).toBe("Shows your events");
+    expect(localizedDescription(command, "pt-BR")).toBe("Mostra os seus eventos");
+    expect(localizedDescription(command, "es")).toBe("Mostra os seus eventos");
+    expect(localizedDescription({ description: "Sem tradução" }, "en")).toBe("Sem tradução");
+    expect(localizedDescription({}, "en")).toBe("");
   });
 });

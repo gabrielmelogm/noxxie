@@ -803,10 +803,17 @@ export interface PluginGrant {
 
 export type PluginOptionType = "string" | "integer" | "boolean" | "user" | "channel";
 
+/** The languages the app is translated into, as a plugin's manifest and interactions name them. */
+export type PluginLocale = "pt-BR" | "en" | "es";
+
+/** A description in the app's other languages; the app falls back to `description`. */
+export type PluginLocalizations = Partial<Record<PluginLocale, string>>;
+
 export interface PluginCommandOption {
   name: string;
   type: PluginOptionType;
   description?: string;
+  descriptionLocalizations?: PluginLocalizations;
   required?: boolean;
   /** Only for `string`. */
   maxLength?: number;
@@ -818,6 +825,7 @@ export interface PluginCommandOption {
 export interface PluginCommand {
   name: string;
   description: string;
+  descriptionLocalizations?: PluginLocalizations;
   options?: PluginCommandOption[];
 }
 
@@ -915,6 +923,7 @@ export interface ServerCommand {
   plugin: User;
   name: string;
   description: string;
+  descriptionLocalizations?: PluginLocalizations;
   options?: PluginCommandOption[];
 }
 

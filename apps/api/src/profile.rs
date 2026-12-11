@@ -24,7 +24,7 @@ pub(crate) struct ProfileInput {
 }
 
 /// Languages the app is translated into.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Language {
     #[serde(rename = "pt-BR")]
     PtBr,
@@ -35,7 +35,7 @@ pub(crate) enum Language {
 }
 
 impl Language {
-    fn code(self) -> &'static str {
+    pub(crate) fn code(self) -> &'static str {
         match self {
             Self::PtBr => "pt-BR",
             Self::En => "en",

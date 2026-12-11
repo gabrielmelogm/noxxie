@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import type { CommandOptionValue, ServerCommand } from "@noxxie/shared";
+import type { CommandOptionValue, PluginLocalizations, ServerCommand } from "@noxxie/shared";
+import type { Locale } from "@/i18n";
 import { api } from "./api";
 
 /** The commands of each server, fetched once and shared by its channels until they change. */
@@ -50,6 +51,11 @@ export function commandQuery(text: string): string | null {
 
 export function commandMatches(commands: ServerCommand[], query: string): ServerCommand[] {
   return commands.filter(command => command.name.startsWith(query)).slice(0, 10);
+}
+
+/** A command's (or option's) description in the app's language, or the manifest's own. */
+export function localizedDescription(item: { description?: string; descriptionLocalizations?: PluginLocalizations }, locale: Locale): string {
+  return item.descriptionLocalizations?.[locale] || item.description || "";
 }
 
 export type ParsedCommand =

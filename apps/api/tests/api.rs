@@ -8133,6 +8133,7 @@ async fn plugin_commands_and_voice_rooms() {
             "commands": [
                 {
                     "name": "tocar", "description": "Toca uma música na sua sala de voz",
+                    "descriptionLocalizations": { "en": "Plays a song in your voice room" },
                     "options": [{ "name": "musica", "type": "string", "required": true, "maxLength": 100 }]
                 },
                 { "name": "parar", "description": "Para a música" }
@@ -8231,6 +8232,11 @@ async fn plugin_commands_and_voice_rooms() {
     assert_eq!(commands[0]["pluginId"], plugin_id);
     assert_eq!(commands[0]["plugin"]["plugin"], true);
     assert_eq!(commands[0]["options"][0]["name"], "musica");
+    // The app shows the description in its language.
+    assert_eq!(
+        commands[0]["descriptionLocalizations"]["en"],
+        "Plays a song in your voice room"
+    );
     assert_eq!(
         call(&app, "GET", &commands_path, Some(&edu), None).await.0,
         StatusCode::FORBIDDEN
@@ -8319,6 +8325,22 @@ async fn plugin_commands_and_voice_rooms() {
     assert_eq!(interaction["channelId"], text);
     // Where Bia is talking, so the plugin knows where to play.
     assert_eq!(interaction["voiceChannelId"], room);
+    // Bia follows the system language: without a locale from the app, Portuguese.
+    assert_eq!(interaction["locale"], "pt-BR");
+
+    // The app's language goes along, so the plugin answers in it.
+    let mut in_english = run(json!({}), "parar");
+    in_english["locale"] = json!("en");
+    let (status, body) = call(&app, "POST", &run_path, Some(&bia), Some(in_english)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let english = event(&mut plugin_ws, "interaction.create").await["interaction"].clone();
+    assert_eq!(english["command"], "parar");
+    assert_eq!(english["locale"], "en");
+    let mut unknown_language = run(json!({}), "parar");
+    unknown_language["locale"] = json!("fr");
+    let (status, body) = call(&app, "POST", &run_path, Some(&bia), Some(unknown_language)).await;
+    // A language the app doesn't have is malformed JSON, like any unknown value.
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
     // The answer lands in the channel where the command was used.
     let reply_path = format!(
