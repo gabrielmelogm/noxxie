@@ -1,0 +1,15 @@
+{
+  "name": "noxxie-plugin-google-calendar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plugin de exemplo do noxxie: cada pessoa liga a própria agenda do Google e usa /agenda e /evento.",
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "ws": "8.23.0"
+  }
+}

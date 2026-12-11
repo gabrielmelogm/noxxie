@@ -21,6 +21,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use uuid::Uuid;
 
 /// At most `max` requests per `window` for one client on one route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +29,11 @@ pub struct Rule {
     pub max: u32,
     pub window: Duration,
 }
+
+/// Set by the plugin API's authentication: the request counts against the
+/// installation (each plugin on each server), not a person or an IP.
+#[derive(Clone, Copy, Debug)]
+pub struct PluginInstallation(pub Uuid);
 
 const fn per(max: u32, seconds: u64) -> Option<Rule> {
     Some(Rule {
@@ -105,6 +111,26 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("POST", "/releases/notify") => per(5, 60),
         // Each connection subscribes to every event; reconnecting backs off.
         ("GET", "/realtime") => per(30, 60),
+        // Creating a plugin, a new secret and installing (which calls the
+        // plugin's endpoint); deleting reaches every server it is on.
+        ("POST", "/plugins" | "/plugins/{id}/secret" | "/servers/{id}/plugins/{plugin}") => {
+            per(10, 60)
+        }
+        ("PUT" | "DELETE", "/plugins/{id}") => per(10, 60),
+        ("DELETE", "/servers/{id}/plugins/{plugin}") => per(10, 60),
+        // Plugins, counted per installation.
+        ("POST", "/plugin/v1/channels/{id}/messages") => per(10, 10),
+        ("PATCH", "/plugin/v1/channels/{id}/messages/{message}") => per(20, 60),
+        ("DELETE", "/plugin/v1/channels/{id}/messages/{message}") => per(30, 60),
+        ("GET", "/plugin/v1/channels" | "/plugin/v1/channels/{id}/messages") => per(60, 60),
+        // Each one reaches the plugin's server; replies post in the channel.
+        ("POST", "/channels/{id}/commands") => per(10, 10),
+        ("POST", "/plugin/v1/interactions/{id}/reply") => per(20, 10),
+        ("GET", "/servers/{id}/commands") => per(60, 60),
+        // Each connection subscribes to every event; reconnecting backs off.
+        ("GET", "/plugin/v1/realtime") => per(30, 60),
+        // Each one may ask Cloudflare for TURN credentials.
+        ("GET", "/plugin/v1/voice/config") => per(30, 60),
         _ => None,
     }
 }
@@ -184,9 +210,11 @@ pub async fn limit(State(limiter): State<Arc<Limiter>>, request: Request, next: 
         return next.run(request).await;
     };
     let route = format!("{} {}", request.method(), path.as_str());
-    let client = match request.extensions().get::<UserView>() {
-        Some(user) => format!("user:{}", user.id),
-        None => {
+    let installation = request.extensions().get::<PluginInstallation>();
+    let client = match (installation, request.extensions().get::<UserView>()) {
+        (Some(installation), _) => format!("installation:{}", installation.0),
+        (None, Some(user)) => format!("user:{}", user.id),
+        (None, None) => {
             let peer = request
                 .extensions()
                 .get::<ConnectInfo<SocketAddr>>()
@@ -358,6 +386,28 @@ mod tests {
             (Method::DELETE, "/api/channels/{id}/voice/{user}"),
             (Method::POST, "/api/releases/notify"),
             (Method::GET, "/api/realtime"),
+            (Method::POST, "/api/plugins"),
+            (Method::PUT, "/api/plugins/{id}"),
+            (Method::DELETE, "/api/plugins/{id}"),
+            (Method::POST, "/api/plugins/{id}/secret"),
+            (Method::POST, "/api/servers/{id}/plugins/{plugin}"),
+            (Method::DELETE, "/api/servers/{id}/plugins/{plugin}"),
+            (Method::GET, "/api/plugin/v1/channels"),
+            (Method::GET, "/api/plugin/v1/channels/{id}/messages"),
+            (Method::POST, "/api/plugin/v1/channels/{id}/messages"),
+            (
+                Method::PATCH,
+                "/api/plugin/v1/channels/{id}/messages/{message}",
+            ),
+            (
+                Method::DELETE,
+                "/api/plugin/v1/channels/{id}/messages/{message}",
+            ),
+            (Method::POST, "/api/channels/{id}/commands"),
+            (Method::POST, "/api/plugin/v1/interactions/{id}/reply"),
+            (Method::GET, "/api/servers/{id}/commands"),
+            (Method::GET, "/api/plugin/v1/realtime"),
+            (Method::GET, "/api/plugin/v1/voice/config"),
         ] {
             assert!(rule(&method, path).is_some(), "{method} {path}");
         }

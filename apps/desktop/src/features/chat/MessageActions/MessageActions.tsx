@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { AtSign, CornerUpLeft, Pencil, SmilePlus, Trash2 } from "lucide-react";
-import type { ChatMessage, Reaction, ReplyPreview, User } from "@noxxie/shared";
-import { useT } from "@/i18n";
+import type { ChatMessage, Reaction, ReplyPreview, ServerCommand, User } from "@noxxie/shared";
+import { useLocale, useT } from "@/i18n";
+import { localizedDescription } from "@/lib/commands";
 import { QUICK_REACTIONS } from "@/lib/emoji";
 import { EVERYONE_NAME, mentionText } from "@/lib/mentions";
 import { Avatar } from "@/shared/ui";
@@ -190,5 +191,27 @@ export function MentionSuggestions({ people, everyone = false, active, empty, on
       <strong>{person.name}</strong>
     </>))}
     {!everyone && !people.length && empty && <p className={styles.mentionEmpty}>{empty}</p>}
+  </div>;
+}
+
+/** The plugins' commands matching the `/name` being typed. */
+export function CommandSuggestions({ commands, active, onPick, onHover }: {
+  commands: ServerCommand[];
+  active: number;
+  onPick: (command: ServerCommand) => void;
+  onHover: (index: number) => void;
+}) {
+  const t = useT(chat);
+  const locale = useLocale();
+  return <div className="mention-suggestions" role="listbox" id="command-suggestions" aria-label={t("commands")}>
+    <p className="gif-heading">{t("commands")}</p>
+    {commands.map((command, index) => <div key={`${command.pluginId}:${command.name}`} id={`command-${index}`} role="option"
+      aria-selected={index === active} aria-label={`/${command.name}: ${localizedDescription(command, locale)}`}
+      className={`${styles.mentionOption} ${index === active ? "active" : ""}`}
+      onPointerDown={event => event.preventDefault()} onPointerEnter={() => onHover(index)} onClick={() => onPick(command)}>
+      <Avatar name={command.plugin.name} src={command.plugin.avatar} size="xs" square />
+      <strong>/{command.name}{command.options?.[0] ? ` ${command.options[0].name}` : ""}</strong>
+      <span className={styles.mentionHint}>{localizedDescription(command, locale)} · {command.plugin.name}</span>
+    </div>)}
   </div>;
 }

@@ -11,6 +11,7 @@ pub mod klipy;
 mod members;
 mod messages;
 pub mod migration;
+mod plugins;
 mod presence;
 mod profile;
 pub mod rate_limit;
@@ -68,6 +69,10 @@ pub struct AppState {
     release_token: Option<Arc<str>>,
     /// Present when request limits are on (see [`rate_limit`]).
     limits: Option<Arc<rate_limit::Limiter>>,
+    /// Plugin commands waiting for their answers.
+    interactions: Arc<plugins::interactions::Interactions>,
+    /// Tests only: plugin endpoints are reached on this machine over HTTP.
+    local_plugin_endpoints: bool,
 }
 
 impl AppState {
@@ -89,7 +94,16 @@ impl AppState {
             bucket: None,
             release_token: None,
             limits: None,
+            interactions: Arc::default(),
+            local_plugin_endpoints: false,
         }
+    }
+
+    /// Tests only: delivers to plugin endpoints at `127.0.0.1` over plain
+    /// HTTP, whatever their domain, instead of the public HTTPS address.
+    pub fn with_local_plugin_endpoints(mut self) -> Self {
+        self.local_plugin_endpoints = true;
+        self
     }
 
     /// Closes every realtime connection with 1012 (Service Restart), without
@@ -300,9 +314,57 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route(
             "/discord/imports/{channel}/finish",
             post(discord::routes::finish_import),
+        )
+        .route(
+            "/plugins",
+            get(plugins::mine)
+                .post(plugins::create)
+                .layer(DefaultBodyLimit::max(plugins::MAX_MANIFEST_BYTES)),
+        )
+        .route(
+            "/plugins/{id}",
+            get(plugins::show)
+                .put(plugins::update)
+                .delete(plugins::remove)
+                .layer(DefaultBodyLimit::max(plugins::MAX_MANIFEST_BYTES)),
+        )
+        .route("/plugins/features", get(plugins::catalog))
+        .route("/servers/{id}/commands", get(plugins::interactions::list))
+        .route("/channels/{id}/commands", post(plugins::interactions::run))
+        .route("/plugins/{id}/secret", post(plugins::rotate_secret))
+        .route("/servers/{id}/plugins", get(plugins::installed))
+        .route(
+            "/servers/{id}/plugins/{plugin}",
+            post(plugins::install).delete(plugins::uninstall),
         );
     let protected =
         limited(protected).route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+    // Called by plugins with an installation token instead of a session.
+    let plugin_api = limited(
+        Router::new()
+            .route("/plugin/v1/channels", get(plugins::api::channels))
+            .route("/plugin/v1/realtime", get(plugins::realtime::upgrade))
+            .route(
+                "/plugin/v1/voice/config",
+                get(plugins::realtime::ice_config),
+            )
+            .route(
+                "/plugin/v1/interactions/{id}/reply",
+                post(plugins::interactions::reply),
+            )
+            .route(
+                "/plugin/v1/channels/{id}/messages",
+                get(plugins::api::history).post(plugins::api::send),
+            )
+            .route(
+                "/plugin/v1/channels/{id}/messages/{message}",
+                axum::routing::patch(plugins::api::edit).delete(plugins::api::remove),
+            ),
+    )
+    .route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        plugins::authenticate,
+    ));
     let sign_in = limited(
         Router::new()
             .route("/auth/google", post(google_login))
@@ -341,6 +403,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
                 .merge(public)
                 .route("/files/{id}/{name}", get(files::serve))
                 .merge(protected)
+                .merge(plugin_api)
                 .fallback(|| async {
                     ApiError(StatusCode::NOT_FOUND, "Rota não encontrada.".into())
                 })
@@ -469,6 +532,9 @@ pub struct UserView {
     /// Author of messages whose account was deleted ("Usuário removido").
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// A plugin installed on the server, not a person: it has no profile.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plugin: bool,
 }
 
 impl UserView {
@@ -501,6 +567,7 @@ impl From<user::Model> for UserView {
             banner_still: user.banner_still,
             discord: None,
             removed: false,
+            plugin: false,
         }
     }
 }

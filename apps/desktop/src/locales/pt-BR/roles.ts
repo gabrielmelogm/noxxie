@@ -1,7 +1,7 @@
 /** Roles and permissions: the role badges, the ban dialog and the roles page of the server settings. */
 export default {
   permManageServer: "Gerenciar servidor",
-  permManageServerDescription: "Permite que os membros mudem o nome e a descrição do servidor e revoguem convites de qualquer pessoa.",
+  permManageServerDescription: "Permite que os membros mudem o nome e a descrição do servidor, revoguem convites de qualquer pessoa e instalem ou removam plugins.",
   permManageChannels: "Gerenciar canais",
   permManageChannelsDescription: "Permite que os membros criem, renomeiem e excluam canais de texto e salas de voz.",
   permManageRoles: "Gerenciar cargos",

@@ -131,6 +131,16 @@ describe("text chat", () => {
     expect(screen.getByText("Voltei").closest("article")).not.toHaveClass("grouped");
   });
 
+  it("marks messages from plugins with a Plugin badge", async () => {
+    const poll: ChatMessage = { ...chat("1", "Enquete: pizza ou sushi?"), author: { id: "plugin-1", name: "Enquetes", plugin: true } };
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [poll, { ...chat("2", "Pizza"), createdAt: "2026-11-17T10:01:00Z" }], hasMore: false });
+    render(<TextChannel channel={channel} realtime={realtime().client} revision={1} />);
+    await screen.findByText("Pizza");
+    const plugin = screen.getByText("Enquete: pizza ou sushi?").closest("article")!;
+    expect(within(plugin).getByText("Plugin")).toHaveAttribute("title", "Mensagem de um plugin instalado no servidor");
+    expect(within(screen.getByText("Pizza").closest("article")!).queryByText("Plugin")).not.toBeInTheDocument();
+  });
+
   it("opens at a focused message and catches up to the latest ones", async () => {
     const history = vi.spyOn(api, "messages")
       .mockResolvedValueOnce({ messages: [chat("4", "Antes"), chat("5", "Procurada")], hasMore: true })
@@ -416,6 +426,55 @@ describe("text chat", () => {
     focus.mockReturnValue(true);
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(onRead).toHaveBeenCalledWith("1", 0);
+  });
+
+  it("runs a plugin's command typed in the field instead of sending it", async () => {
+    const ui = userEvent.setup();
+    const plugin = { id: "plugin-1", name: "Música", plugin: true };
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [], hasMore: false });
+    vi.spyOn(api, "serverCommands").mockResolvedValue([
+      { pluginId: "plugin-1", plugin, name: "tocar", description: "Toca uma música", options: [{ name: "musica", type: "string", required: true }] },
+      { pluginId: "plugin-1", plugin, name: "parar", description: "Para a música" },
+    ]);
+    const run = vi.spyOn(api, "runCommand").mockRejectedValueOnce(new Error("O plugin Música está offline agora.")).mockResolvedValue({ id: "i1" });
+    const send = vi.spyOn(api, "sendMessage");
+    render(<TextChannel channel={{ ...channel, serverId: "server-commands" }} realtime={realtime().client} revision={1} />);
+    const field = screen.getByRole("textbox");
+    await ui.type(field, "/to");
+    const list = await screen.findByRole("listbox", { name: "Comandos" });
+    expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual([expect.stringContaining("/tocar musica")]);
+    await ui.keyboard("{Tab}");
+    expect(field).toHaveValue("/tocar ");
+    // The option is required.
+    await ui.keyboard("{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Escreva musica depois de /tocar.");
+    await ui.type(field, "lofi{Enter}");
+    // A failure brings the text back with the reason.
+    expect(await screen.findByText(/está offline/)).toBeVisible();
+    expect(field).toHaveValue("/tocar lofi");
+    await ui.keyboard("{Enter}");
+    await waitFor(() => expect(run).toHaveBeenLastCalledWith("channel-1", "plugin-1", "tocar", { musica: "lofi" }));
+    expect(field).toHaveValue("");
+    // Unknown commands are messages.
+    send.mockResolvedValue({ ...chat("9", "/shrug"), clientId: "x" });
+    await ui.type(field, "/shrug{Enter}");
+    await waitFor(() => expect(send).toHaveBeenCalledWith("channel-1", expect.any(String), "/shrug"));
+  });
+
+  it("offers a plugin's commands as soon as it is installed", async () => {
+    const ui = userEvent.setup();
+    const plugin = { id: "plugin-1", name: "Música", plugin: true };
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [], hasMore: false });
+    const list = vi.spyOn(api, "serverCommands").mockResolvedValueOnce([])
+      .mockResolvedValue([{ pluginId: "plugin-1", plugin, name: "tocar", description: "Toca uma música" }]);
+    const live = realtime();
+    render(<TextChannel channel={{ ...channel, serverId: "server-installed" }} realtime={live.client} revision={1} />);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await ui.type(screen.getByRole("textbox"), "/to");
+    expect(screen.queryByRole("listbox", { name: "Comandos" })).not.toBeInTheDocument();
+    // Installed while the channel was open.
+    live.emit({ type: "commands.updated", serverId: "server-installed" });
+    expect(await screen.findByRole("listbox", { name: "Comandos" })).toHaveTextContent("/tocar");
   });
 
   it("names the other person in a direct conversation", async () => {

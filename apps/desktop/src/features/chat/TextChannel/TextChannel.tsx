@@ -9,11 +9,12 @@ import { fileProblem, MAX_FILES_PER_MESSAGE, uploadFile } from "@/lib/files";
 import { useHoldAwake } from "@/lib/traySleep";
 import type { Realtime } from "@/lib/realtime";
 import { encodeMentions, everyoneMatches, mentionMatches, mentionQuery, mentionsEveryone, mentionText } from "@/lib/mentions";
+import { commandMatches, commandQuery, forgetServerCommands, parseCommand, useServerCommands } from "@/lib/commands";
 import { nameColor, type MemberBadge } from "@/lib/roles";
 import { EmojiPicker } from "@/features/chat/EmojiPicker";
 import { GifImage, GifPicker } from "@/features/chat/GifPicker";
 import { SEPARATOR, useContextMenu } from "@/shared/ContextMenu";
-import { applyReaction, DeleteMessageDialog, MentionSuggestions, MessageToolbar, previewOf, Reactions, ReplyQuote } from "@/features/chat/MessageActions";
+import { applyReaction, CommandSuggestions, DeleteMessageDialog, MentionSuggestions, MessageToolbar, previewOf, Reactions, ReplyQuote } from "@/features/chat/MessageActions";
 import { Attachments, fileSize, ImageThumb, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, type Media } from "@/features/chat/MessageContent";
 import { ProfileButton } from "@/features/profile/ProfileCard";
 import { TopRoleBadge, useCan, useServerRoles } from "@/features/servers/ServerRoles";
@@ -191,7 +192,7 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
       {item.replyTo && <ReplyQuote reply={item.replyTo} onJump={replyKnown ? () => actions.jumpTo(item.replyTo!.id) : undefined} />}
       {grouped ? <span className={styles.messageGutter} /> : <ProfileButton user={item.author} className="avatar-trigger" title={t("profileOf", { name: item.author.name })}><Avatar name={item.author.name} src={item.author.avatar} still={item.author.avatarStill} /></ProfileButton>}
       <div className={styles.messageBody}>
-        {!grouped && <div className={styles.messageMeta}><strong style={{ color: nameColor(badge) }}><ProfileButton user={item.author} /></strong><TopRoleBadge badge={badge} />{item.discordId && <span className={styles.sourceTag} title={t("importedFromDiscord")}>Discord</span>}<time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{messageTime(item.createdAt)}</time>{item.pinnedAt && <PinnedTag at={item.pinnedAt} />}</div>}
+        {!grouped && <div className={styles.messageMeta}><strong style={{ color: nameColor(badge) }}><ProfileButton user={item.author} /></strong><TopRoleBadge badge={badge} />{item.discordId && <span className={styles.sourceTag} title={t("importedFromDiscord")}>Discord</span>}{item.author.plugin && <span className={styles.sourceTag} title={t("pluginMessage")}>Plugin</span>}<time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{messageTime(item.createdAt)}</time>{item.pinnedAt && <PinnedTag at={item.pinnedAt} />}</div>}
         {grouped && item.pinnedAt && <div className={styles.messageMeta}><PinnedTag at={item.pinnedAt} /></div>}
         {editing ? <form className={styles.messageEdit} onSubmit={event => { event.preventDefault(); actions.saveEdit(item); }}>
           <label className="sr-only" htmlFor={`edit-${item.id}`}>{t("editMessage")}</label>
@@ -409,6 +410,15 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   /** The `@` being typed in the composer, and the highlighted suggestion. */
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
+  /** The plugins' `/commands` of the open server, and the highlighted one. */
+  const commands = useServerCommands(peer ? null : channel.serverId);
+  // A plugin installed, removed or updated changes what the field offers.
+  useEffect(() => realtime.onEvent(event => {
+    if (event.type === "commands.updated") forgetServerCommands(event.serverId);
+  }), [realtime]);
+  const [commandIndex, setCommandIndex] = useState(0);
+  /** The `/name` whose suggestions were closed with Esc. */
+  const [commandDismissed, setCommandDismissed] = useState<string | null>(null);
 
   /** Where the composer's caret goes once the inserted text is rendered. */
   const caretAfter = useRef<number | null>(null);
@@ -452,6 +462,9 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   /** The names offered, `everyone` first when it fits. */
   const options = [...(offerEveryone ? ["everyone"] : []), ...suggestions.map(person => person.name)];
   const activeSuggestion = Math.min(mentionIndex, Math.max(0, options.length - 1));
+  const commandTyped = commandQuery(content);
+  const commandOptions = commandTyped !== null && commandTyped !== commandDismissed && !mention ? commandMatches(commands, commandTyped) : [];
+  const activeCommand = Math.min(commandIndex, Math.max(0, commandOptions.length - 1));
   // Nobody fits: say so while a single word is being typed, instead of hiding the list.
   const mentionEmpty = !mention || options.length || /\s/.test(mention.query) ? ""
     : !mentionable.length ? t("mentionNobody")
@@ -843,9 +856,38 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     } finally { inFlight.current.delete(item.clientId); }
   }
 
+  /** Puts `/name ` in the field, ready for the command's option. */
+  function pickCommand(name: string) {
+    const text = `/${name} `;
+    setContent(text);
+    setCommandIndex(0);
+    caretAfter.current = text.length;
+  }
+
+  /** A plugin's command typed in the field: the plugin answers in the channel. */
+  function runCommand(text: string): boolean {
+    if (drafts.length) return false;
+    const parsed = parseCommand(text, commands);
+    if (!parsed) return false;
+    if ("missing" in parsed) {
+      setNotice(t("commandNeedsOption", { option: parsed.missing, command: parsed.command.name }));
+      return true;
+    }
+    setNotice("");
+    setContent("");
+    setMention(null);
+    void api.runCommand(channel.id, parsed.command.pluginId, parsed.command.name, parsed.options).catch(cause => {
+      setNotice(message(cause));
+      // The text comes back so it can be fixed and sent again.
+      setContent(current => current || text);
+    });
+    return true;
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSend) return;
+    if (runCommand(content)) return;
     const files = drafts.flatMap(d => d.uploaded ? [d.uploaded] : []);
     const item: Pending = { clientId: crypto.randomUUID(), content: encodeMentions(content.trim(), [...people.values()], canMentionEveryone),
       ...(files.length ? { files } : {}), ...(replying ? { reply: replying } : {}), sending: true, error: "" };
@@ -899,6 +941,15 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const lastOwn = [...messages].reverse().find(item => item.author.id === self?.id && !item.discordId);
   const enterToSend = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
+    if (commandOptions.length) {
+      const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+      if (move) { event.preventDefault(); setCommandIndex((activeCommand + move + commandOptions.length) % commandOptions.length); return; }
+      const chosen = commandOptions[activeCommand];
+      // Enter on a complete command without options runs it right away.
+      const complete = chosen.name === commandTyped && !chosen.options?.length;
+      if ((event.key === "Enter" && !complete) || event.key === "Tab") { event.preventDefault(); pickCommand(chosen.name); return; }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setCommandDismissed(commandTyped); return; }
+    }
     if (options.length) {
       const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
       if (move) { event.preventDefault(); setMentionIndex((activeSuggestion + move + options.length) % options.length); return; }
@@ -919,10 +970,12 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     onKeyDown: enterToSend,
     onPaste: pasteFiles,
     "aria-autocomplete": "list" as const,
-    "aria-controls": options.length ? "mention-suggestions" : undefined,
-    "aria-activedescendant": options.length
+    "aria-controls": commandOptions.length ? "command-suggestions" : options.length ? "mention-suggestions" : undefined,
+    "aria-activedescendant": commandOptions.length ? `command-${activeCommand}` : options.length
       ? `mention-${offerEveryone && activeSuggestion === 0 ? "everyone" : suggestions[activeSuggestion - (offerEveryone ? 1 : 0)].id}` : undefined,
   };
+  const commandList = commandOptions.length > 0 && <CommandSuggestions commands={commandOptions} active={activeCommand}
+    onPick={command => pickCommand(command.name)} onHover={setCommandIndex} />;
   const mentionList = (options.length > 0 || !!mentionEmpty) && <MentionSuggestions people={suggestions} everyone={offerEveryone}
     active={activeSuggestion} empty={mentionEmpty} onPick={pickMention} onHover={setMentionIndex} />;
   const emojiButton = <button type="button" className={`icon-button ${room ? styles.attachButton : ""} ${emojiOpen ? "active" : ""}`} aria-label={t("insertEmoji")} title={t("emojis")}
@@ -1105,6 +1158,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     {room ? <form className={`${styles.composer} ${styles.roomComposer}`} onSubmit={submit}>
       {gifPicker}
       {emojiPicker}
+      {commandList}
       {mentionList}
       {fileInput}
       {replyBar}
@@ -1124,6 +1178,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     : importing ? <p className={`${styles.composer} ${styles.readOnlyNotice}`} role="note"><History size={16} aria-hidden="true" />{t("importingNotice")}</p> : <form className={`${styles.composer} ${peer ? styles.dmComposer : ""}`} onSubmit={submit}>
       {gifPicker}
       {emojiPicker}
+      {commandList}
       {mentionList}
       {fileInput}
       {replyBar}

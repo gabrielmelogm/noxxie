@@ -1,0 +1,16 @@
+.page { display: flex; flex-direction: column; gap: 16px; }
+.intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.intro :global(.lede) { flex: 1 1 320px; margin: 0; }
+.draft { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; border: 2px dashed var(--line); border-radius: var(--radius-lg); }
+.draft > span { display: flex; flex: 1 1 240px; flex-direction: column; gap: 2px; min-width: 0; }
+.draft small, .info small, .secret small { color: var(--ink-subtle); font-size: 12px; }
+.list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.plugin { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--surface-sunken, var(--fill)); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.info { display: flex; flex: 1 1 200px; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--danger-soft); color: var(--danger-text); font-size: 13px; }
+.confirm p { flex: 1 1 260px; margin: 0; }
+.secret { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface); }
+.secret > span { display: flex; flex: 1 1 260px; flex-direction: column; gap: 2px; min-width: 0; }
+.secret code { font-size: 12px; overflow-wrap: anywhere; }

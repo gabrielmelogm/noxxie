@@ -294,6 +294,28 @@ O **+** do campo de mensagem (canais de texto, mensagens diretas e chat das sala
 
 Canais de texto e de voz podem ter o mesmo nome (ex.: `geral` de texto e `geral` de voz); dois canais do mesmo tipo, não.
 
+### Plugins (em construção, #158)
+
+Um plugin roda na infraestrutura de quem o desenvolve e conversa com a API. Não é um bot: não tem conta, não entra na lista de membros e não recebe cargo. O **manifesto** declara as features que ele usa, e a API recusa tudo o que não foi declarado e aprovado pelo servidor. O catálogo de features fica em `apps/api/src/plugins/features.rs` e em `PLUGIN_FEATURES` (`packages/shared`), e um teste confere que os dois batem.
+
+- **Registrar:** `POST /api/plugins` com o manifesto (formato em `PluginManifest`, `packages/shared`). Campos e features desconhecidos são recusados, o `endpoint` precisa ser `https` com um domínio público, e o `icon` é o id de uma imagem enviada com `POST /files`. A resposta traz o segredo (`nxs_…`) uma única vez; `POST /api/plugins/{id}/secret` gera outro.
+- **Nova versão:** `PUT /api/plugins/{id}` (só quem desenvolve; o `id` do manifesto não muda). Features removidas param na hora. Features novas ficam pendentes em cada servidor até alguém aprovar de novo.
+- **Consentimento:** `GET /api/plugins/{id}` traz as features com texto, risco (`low`, `medium`, `high`) e o `reason` do manifesto, das mais arriscadas para as menos.
+- **Instalar:** `POST /api/servers/{id}/plugins/{plugin}` com `{"features": [...]}`, exatamente a lista mostrada. Exige **Gerenciar servidor**, e features de risco alto (`messages.manage`) só o dono concede. A API entrega o token da instalação (`nxp_…`) ao `endpoint` com `{"type": "installation.created", "installationId", "serverId", "serverName", "features", "token"}`. Se o plugin não responder `2xx` em 10 s, nada é instalado. Chamar de novo numa instalação existente aprova as features pendentes, sem trocar o token. `DELETE` na mesma rota revoga o token e avisa o plugin com `installation.deleted`.
+- **Assinatura:** cada entrega leva `X-Noxxie-Timestamp` e `X-Noxxie-Signature: sha256=<hex>`, o HMAC-SHA256 de `{timestamp}.{corpo}` com a chave igual ao SHA-256 (hex) do segredo do plugin. A API resolve o domínio do `endpoint` e só chama endereços públicos, sem seguir redirecionamentos.
+- **API do plugin** (`Authorization: Bearer nxp_…`, limites por instalação): `GET /api/plugin/v1/channels` (`channels.read`), `GET /api/plugin/v1/channels/{id}/messages` (`messages.read`), `POST` no mesmo caminho com `{"clientId", "content", "replyTo"?}` (`messages.send`), `PATCH` e `DELETE` em `/api/plugin/v1/channels/{id}/messages/{message}` nas próprias mensagens (`messages.send`; apagar as de outras pessoas exige `messages.manage`). O plugin só alcança os canais do servidor da instalação e não menciona `@everyone`.
+- As mensagens do plugin aparecem com o nome e o ícone dele e o selo **Plugin**. Excluir o plugin apaga as mensagens dele.
+
+- **Criar e editar pelo app:** em **Configurações › Meus plugins**. O editor monta o manifesto em cinco etapas e mostra a chave de assinatura uma vez.
+- **Comandos:** quem é membro vê os comandos dos plugins do servidor ao digitar `/` no campo de mensagem (`GET /api/servers/{id}/commands`). Ao enviar `/tocar lofi`, o app chama `POST /api/channels/{id}/commands`, e o texto depois do nome preenche a primeira opção. A API confere as opções pelo manifesto e entrega ao plugin `interaction.create`, com quem usou o comando, a sala de voz em que essa pessoa está e o `locale` do app dela (`pt-BR`, `en` ou `es`). O app manda o idioma em que está aberto, porque quem segue o idioma do sistema não tem um salvo na conta. Sem ele, a API usa o idioma salvo e, por último, `pt-BR`. Se o plugin estiver desconectado, responde `503`. O plugin responde no canal com `POST /api/plugin/v1/interactions/{id}/reply`: até 5 mensagens em 15 minutos, sem precisar de `messages.send`.
+- **Idiomas:** os comandos e as opções aceitam `descriptionLocalizations`, como `{"en": "Shows your events", "es": "Muestra tus eventos"}`. O menu do `/` mostra a descrição no idioma do app e, sem tradução, a `description`. O plugin responde no `locale` da interação. O nome dos comandos não muda com o idioma.
+- **Tempo real do plugin:** `GET /api/plugin/v1/realtime` (WebSocket, com o token da instalação no `Authorization`), no máximo 2 conexões por instalação. Chegam por ali as interações e os eventos da sala de voz em que o plugin está. Remover ou excluir o plugin, ou tirar features numa versão nova, fecha a conexão.
+- **Voz (`voice.speak`):** o plugin entra nas salas do seu servidor com `{"type": "voice.join", "channelId"}` e negocia WebRTC com `voice.signal`, como os apps, usando os servidores ICE de `GET /api/plugin/v1/voice/config`. Ele aparece como participante ensurdecido e só envia áudio. O navegador não anexa microfone, tela nem câmera à conexão com ele, e o motor nativo nunca escreve nossas amostras para ele.
+- **Desenvolvimento:** com `PLUGINS_LOCAL_ENDPOINTS=true`, a API entrega as instalações em `127.0.0.1` por HTTP, qualquer que seja o domínio do manifesto, para testar plugins na própria máquina. Nunca ative em produção.
+- **Exemplos:** `examples/plugins/musica` toca músicas do Audius na sala de voz com `/tocar`, `/pular`, `/fila` e `/parar`. `examples/plugins/google-calendar` liga a agenda do Google de cada pessoa por OAuth, num único comando: `/agenda`, `/agenda hoje`, `/agenda criar` e `/agenda conectar`. Veja o README de cada um.
+
+Ainda faltam o tempo real filtrado de mensagens e membros (`messages.read` e `members.read` por eventos), as ações no menu da mensagem, a tela **Plugins** nas configurações do servidor, a loja e o SDK.
+
 ## Executar no Windows
 
 Instale:

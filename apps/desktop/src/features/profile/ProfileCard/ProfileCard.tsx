@@ -87,6 +87,16 @@ export function ProfileSummary({ user, subtitle, onAvatarClick }: { user: User; 
       ? <button type="button" className={styles.avatarView} aria-label={t("viewAvatar", { name: user.name })} onClick={onAvatarClick}>{image}</button>
       : image;
   };
+  // Plugins installed on the server are not people: they have no profile.
+  if (user.plugin) {
+    return <>
+      <div className="profile-banner" style={{ background: bannerColor("graphite") }} />
+      {avatar()}
+      <strong>{user.name}</strong>
+      <span>Plugin</span>
+      <div className="detail-card"><p className="muted">Plugin instalado neste servidor. Ele envia mensagens com as permissões que o servidor aprovou.</p></div>
+    </>;
+  }
   // Authors known only from imported Discord messages have no noxxie profile.
   if (user.discord) {
     return <>
@@ -160,8 +170,8 @@ export function ProfileCardProvider({ profiles, activities = {}, rooms = {}, sel
   const reduced = useStillGifs();
   const close = useCallback(() => setOpen(null), []);
   const user = open && (profiles[open.user.id] || open.user);
-  const canMessage = !!onMessage && !!user && user.id !== selfId && !user.discord;
-  const canCall = !!call && !!user && user.id !== selfId && !user.discord && call.canCall(user);
+  const canMessage = !!onMessage && !!user && user.id !== selfId && !user.discord && !user.plugin;
+  const canCall = !!call && !!user && user.id !== selfId && !user.discord && !user.plugin && call.canCall(user);
   const show = useCallback<Open>((user, anchor) => setOpen({ user, anchor }), []);
   const actions = useMemo(() => ({ selfId, friends, onMessage, call }), [selfId, friends, onMessage, call]);
   return <ActivityContext.Provider value={activities}><RoomContext.Provider value={rooms}><ProfileContext.Provider value={show}><UserActionsContext.Provider value={actions}>
@@ -204,8 +214,8 @@ export function useUserMenu() {
    */
   const open = useCallback((event: ReactMouseEvent, user: User, { where, actions = [] }: { where?: string; actions?: MenuEntry[] } = {}) => {
     const anchor = event.currentTarget as HTMLElement;
-    // Authors known only from imported Discord messages have just a profile.
-    const person = user.id !== selfId && !user.discord;
+    // Authors known only from imported Discord messages, and plugins, have just a profile.
+    const person = user.id !== selfId && !user.discord && !user.plugin;
     const friendship = friends && person ? friendshipWith(friends, user.id) : null;
     const run = (change: () => Promise<unknown>) => { setError(""); void change().catch(cause => setError(message(cause))); };
     menu.open(event, t("actionsOf", { name: user.name }), [
