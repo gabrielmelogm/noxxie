@@ -160,6 +160,11 @@ pub(crate) struct Hub {
     resumed: Mutex<HashSet<Uuid>>,
     /// Key of the resume proofs (see [`resume_mac`]).
     resume_key: Vec<u8>,
+    /// Who sees each private channel the hub knows of, with its server (see
+    /// [`crate::privacy`]): its call and typing reach only them. Filled when
+    /// someone joins its call or types there, and by `privacy::resync`
+    /// whenever access changes. Locked after `clients`.
+    restricted: Mutex<HashMap<Uuid, (Uuid, HashSet<Uuid>)>>,
     /// The process is shutting down (see [`Hub::shutdown`]): connections end
     /// without telling anyone that people left the calls or went offline.
     draining: AtomicBool,
@@ -235,6 +240,7 @@ impl Hub {
             departed: Mutex::new(HashMap::new()),
             resumed: Mutex::new(HashSet::new()),
             resume_key,
+            restricted: Mutex::new(HashMap::new()),
             draining: AtomicBool::new(false),
             closing: watch::channel(false).0,
             clients: Mutex::new(HashMap::new()),
@@ -268,14 +274,96 @@ impl Hub {
         self.emit(vec![id], payload, false);
     }
 
-    fn audience(clients: &HashMap<Uuid, Client>, server: Uuid) -> Vec<Uuid> {
+    /// The server's audience, limited to these accounts when given.
+    fn audience_of(
+        clients: &HashMap<Uuid, Client>,
+        server: Uuid,
+        allowed: Option<&HashSet<Uuid>>,
+    ) -> Vec<Uuid> {
         clients
             .iter()
             .filter(|(_, c)| {
                 c.watching == Some(server) || c.voice.as_ref().is_some_and(|v| v.server == server)
             })
+            .filter(|(_, c)| allowed.is_none_or(|users| users.contains(&c.user.id)))
             .map(|(id, _)| *id)
             .collect()
+    }
+
+    /// Who of the server's audience sees this channel: everyone, unless it
+    /// is a private one the hub knows of.
+    fn channel_audience(
+        &self,
+        clients: &HashMap<Uuid, Client>,
+        server: Uuid,
+        channel: Uuid,
+    ) -> Vec<Uuid> {
+        let restricted = self.restricted.lock().unwrap();
+        Self::audience_of(
+            clients,
+            server,
+            restricted.get(&channel).map(|(_, users)| users),
+        )
+    }
+
+    /// Whether this account sees the channel, as far as the hub knows.
+    fn sees(&self, user: Uuid, channel: Uuid) -> bool {
+        self.restricted
+            .lock()
+            .unwrap()
+            .get(&channel)
+            .is_none_or(|(_, users)| users.contains(&user))
+    }
+
+    /// Who sees a private channel (`None` once it is public again).
+    pub(crate) fn restrict(&self, server: Uuid, channel: Uuid, users: Option<HashSet<Uuid>>) {
+        let mut restricted = self.restricted.lock().unwrap();
+        match users {
+            Some(users) => restricted.insert(channel, (server, users)),
+            None => restricted.remove(&channel),
+        };
+    }
+
+    /// The private channels of a server and who sees each, after access
+    /// changed. Whoever lost a room they are talking in leaves the call, and
+    /// nobody keeps typing where they no longer see.
+    pub(crate) fn restrict_server(&self, server: Uuid, private: HashMap<Uuid, HashSet<Uuid>>) {
+        let mut clients = self.clients.lock().unwrap();
+        let changed: HashSet<Uuid> = {
+            let mut restricted = self.restricted.lock().unwrap();
+            let mut changed: HashSet<Uuid> = restricted
+                .iter()
+                .filter(|(_, (s, _))| *s == server)
+                .map(|(channel, _)| *channel)
+                .collect();
+            restricted.retain(|_, (s, _)| *s != server);
+            changed.extend(private.keys().copied());
+            for (channel, users) in private {
+                restricted.insert(channel, (server, users));
+            }
+            changed
+        };
+        let mut left = Vec::new();
+        for (id, client) in clients.iter_mut() {
+            client
+                .typing
+                .retain(|channel, _| !changed.contains(channel));
+            let lost = client.voice.as_ref().is_some_and(|v| {
+                v.server == server
+                    && changed.contains(&v.channel)
+                    && !self.sees(client.user.id, v.channel)
+            });
+            if lost {
+                left.push((*id, client.voice.take().unwrap()));
+            }
+        }
+        for (id, voice) in left {
+            self.direct(
+                id,
+                json!({ "type": "voice.left", "channelId": voice.channel, "reason": "access" }),
+            );
+            self.changed(&clients, &voice);
+        }
     }
 
     fn participants(clients: &HashMap<Uuid, Client>, channel: Uuid) -> Vec<Value> {
@@ -297,7 +385,7 @@ impl Hub {
     fn changed(&self, clients: &HashMap<Uuid, Client>, voice: &Voice) {
         self.prune_boards(clients);
         self.emit(
-            Self::audience(clients, voice.server),
+            self.channel_audience(clients, voice.server, voice.channel),
             json!({
                 "type": "voice.participants", "serverId": voice.server, "channelId": voice.channel,
                 "participants": Self::participants(clients, voice.channel)
@@ -498,8 +586,19 @@ impl Hub {
     }
 
     pub(crate) fn publish_server(&self, server: Uuid, payload: Value) {
+        self.publish_server_to(server, None, payload);
+    }
+
+    /// Sends to the server's audience; only to these accounts when given
+    /// (who sees a private channel).
+    pub(crate) fn publish_server_to(
+        &self,
+        server: Uuid,
+        allowed: Option<&HashSet<Uuid>>,
+        payload: Value,
+    ) {
         let clients = self.clients.lock().unwrap();
-        self.emit(Self::audience(&clients, server), payload, false);
+        self.emit(Self::audience_of(&clients, server, allowed), payload, false);
     }
 
     /// Sends to every live connection of these accounts.
@@ -724,6 +823,17 @@ impl Hub {
             );
             self.changed(&clients, &voice);
         }
+        // Whoever left no longer sees the server's private channels, should
+        // they come back before the next reload of who sees them.
+        let mut restricted = self.restricted.lock().unwrap();
+        match users {
+            Some(user) => {
+                for (_, (_, allowed)) in restricted.iter_mut().filter(|(_, (s, _))| *s == server) {
+                    allowed.remove(&user);
+                }
+            }
+            None => restricted.retain(|_, (s, _)| *s != server),
+        }
     }
 
     /// A deleted channel: whoever was talking in it leaves the call, and
@@ -786,10 +896,12 @@ impl Hub {
             return;
         };
         client.watching = server;
+        let watcher = client.user.id;
         let mut channels = HashMap::new();
         for client in clients.values() {
             if let Some(voice) = &client.voice {
-                if Some(voice.server) == server {
+                // Private rooms the watcher doesn't see stay out of the snapshot.
+                if Some(voice.server) == server && self.sees(watcher, voice.channel) {
                     channels
                         .entry(voice.channel)
                         .or_insert_with(|| Self::participants(&clients, voice.channel));
@@ -992,7 +1104,7 @@ impl Hub {
             typing.insert((user.id, channel), now);
         }
         let recipients = match scope {
-            Scope::Server(server) => Self::audience(&clients, server),
+            Scope::Server(server) => self.channel_audience(&clients, server, channel),
             Scope::Direct(other) => clients
                 .iter()
                 .filter(|(_, c)| c.user.id == other)
@@ -1128,10 +1240,17 @@ async fn ring(state: &AppState, id: Uuid, caller: &UserView, target: Uuid) -> Ap
         crate::roles::Permission::CallMembers,
     )
     .await?;
+    let channel = channel::Entity::find_by_id(channel_id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Canal não encontrado.".into()))?;
+    // A member of the server who sees the room (a private one only lets in
+    // whoever was given access).
     if member::Entity::find_by_id((server_id, target))
         .one(&state.db)
         .await?
         .is_none()
+        || !crate::privacy::can_view(&state.db, &channel, target).await?
     {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
@@ -1143,10 +1262,6 @@ async fn ring(state: &AppState, id: Uuid, caller: &UserView, target: Uuid) -> Ap
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Pessoa não encontrada.".into()))?
         .into();
-    let channel = channel::Entity::find_by_id(channel_id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Canal não encontrado.".into()))?;
     let started = state.realtime.ring(
         id,
         person,
@@ -1173,13 +1288,11 @@ async fn announce_arrival(
         .one(&state.db)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Servidor não encontrado.".into()))?;
-    let members: std::collections::HashSet<Uuid> = member::Entity::find()
-        .filter(member::Column::ServerId.eq(server.id))
-        .all(&state.db)
-        .await?
-        .into_iter()
-        .map(|m| m.user_id)
-        .collect();
+    // A private room: only who sees it hears about it.
+    let members = match crate::privacy::audience(&state.db, channel).await? {
+        Some(audience) => audience,
+        None => crate::servers::member_ids(&state.db, server.id).await?,
+    };
     state.realtime.publish_users(
         &members,
         json!({
@@ -1187,6 +1300,18 @@ async fn announce_arrival(
             "channelId": channel.id, "channelName": channel.name, "user": user
         }),
     );
+    Ok(())
+}
+
+/// Before a private channel's call or typing reaches anyone, the hub learns
+/// who sees it.
+async fn restrict(state: &AppState, channel: &channel::Model) -> ApiResult<()> {
+    if let (Some(server), Some(audience)) = (
+        channel.server_id,
+        crate::privacy::audience(&state.db, channel).await?,
+    ) {
+        state.realtime.restrict(server, channel.id, Some(audience));
+    }
     Ok(())
 }
 
@@ -1206,6 +1331,7 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             resume,
         } => {
             let channel = require_channel(&state.db, channel_id, user.id, "voice").await?;
+            restrict(state, &channel).await?;
             // Silenced by the moderation: it lasts across calls.
             let server_muted = member::Entity::find_by_id((server_of(&channel)?, user.id))
                 .one(&state.db)
@@ -1253,6 +1379,7 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
                 None => {
                     let channel =
                         require_channel(&state.db, channel_id, user.id, crate::MESSAGES).await?;
+                    restrict(state, &channel).await?;
                     let scope = match channel.server_id {
                         Some(server) => Scope::Server(server),
                         None => Scope::Direct(
@@ -1703,7 +1830,74 @@ mod tests {
             created_by: Some(Uuid::new_v4()),
             created_at: Utc::now(),
             source: "local".into(),
+            private: false,
         }
+    }
+
+    #[test]
+    fn a_private_room_reaches_only_who_sees_it_and_losing_access_leaves_the_call() {
+        let hub = Hub::new();
+        let mut events = hub.events.subscribe();
+        let server = Uuid::new_v4();
+        let private = room(server);
+        let public = room(server);
+        let (allowed, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let talker = client(&hub, allowed);
+        let watcher = client(&hub, other);
+        hub.watch(watcher, Some(server));
+        hub.restrict(server, private.id, Some(HashSet::from([allowed])));
+        while events.try_recv().is_ok() {}
+
+        // Who is in the private room, and typing there, reach only who sees it.
+        hub.join(talker, private.clone(), false, false, false)
+            .unwrap();
+        let participants = emitted(&mut events, "voice.participants");
+        assert!(
+            participants.iter().all(|(to, _)| to == &vec![talker]),
+            "{participants:?}"
+        );
+        assert!(hub.typing(talker, private.id, Scope::Server(server)));
+        assert!(recipients(&mut events).is_empty());
+        // A public room of the same server still reaches everyone.
+        assert!(hub.typing(talker, public.id, Scope::Server(server)));
+        assert_eq!(recipients(&mut events), vec![watcher]);
+        // Nor does the snapshot of a server name its private rooms.
+        hub.watch(watcher, Some(server));
+        let snapshot = emitted(&mut events, "server.snapshot");
+        assert_eq!(snapshot[0].1["channels"], json!({}));
+        hub.watch(talker, Some(server));
+        let snapshot = emitted(&mut events, "server.snapshot");
+        assert!(snapshot[0].1["channels"]
+            .get(private.id.to_string())
+            .is_some());
+
+        // Given access, the other person hears the room.
+        let mut both = HashMap::new();
+        both.insert(private.id, HashSet::from([allowed, other]));
+        hub.restrict_server(server, both);
+        hub.update(
+            talker,
+            Controls {
+                muted: true,
+                ..Default::default()
+            },
+        );
+        let participants = emitted(&mut events, "voice.participants");
+        assert_eq!(participants[0].0, sorted(vec![talker, watcher]));
+
+        // Taken off the list, the person in the room leaves the call at once.
+        let mut none = HashMap::new();
+        none.insert(private.id, HashSet::from([other]));
+        hub.restrict_server(server, none);
+        let left = emitted(&mut events, "voice.left");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0, vec![talker]);
+        assert_eq!(left[0].1["reason"], "access");
+        assert!(hub.clients.lock().unwrap()[&talker].voice.is_none());
+
+        // Made public again, the hub forgets the list.
+        hub.restrict_server(server, HashMap::new());
+        assert!(hub.sees(allowed, private.id));
     }
 
     #[test]

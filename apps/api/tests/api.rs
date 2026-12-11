@@ -7531,3 +7531,527 @@ async fn exporting_and_deleting_an_account() {
 fn rand_suffix() -> u64 {
     Uuid::new_v4().as_u64_pair().0 % 1_000_000_000
 }
+
+/// Events that reach the socket within a short wait, by type.
+async fn drain(socket: &mut Socket) -> Vec<Value> {
+    let mut seen = Vec::new();
+    while let Ok(Some(Ok(frame))) =
+        tokio::time::timeout(std::time::Duration::from_millis(300), socket.next()).await
+    {
+        if let Message::Text(text) = frame {
+            seen.push(serde_json::from_str(&text).unwrap());
+        }
+    }
+    seen
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn private_channels_and_silenced_channels() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let app = router(
+        AppState::new(
+            db.clone(),
+            "https://noxxie.example".into(),
+            fake_google().await,
+        ),
+        vec![],
+    );
+    let (owner, owner_id) = register(&app, "Dona").await;
+    let (diego, diego_id) = register(&app, "Diego").await;
+    let (bruno, bruno_id) = register(&app, "Bruno").await;
+    let (outsider, _) = register(&app, "Estranha").await;
+    let created = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&owner),
+        Some(json!({ "name": "Estúdio Norte" })),
+    )
+    .await
+    .1;
+    let server_id = created["server"]["id"].as_str().unwrap().to_owned();
+    let code = created["code"].as_str().unwrap().to_owned();
+    for token in [&diego, &bruno] {
+        call(
+            &app,
+            "POST",
+            &format!("/invites/{code}/join"),
+            Some(token),
+            None,
+        )
+        .await;
+    }
+    let channels = format!("/servers/{server_id}/channels");
+    let role = call(
+        &app,
+        "POST",
+        &format!("/servers/{server_id}/roles"),
+        Some(&owner),
+        Some(json!({ "name": "Diretoria" })),
+    )
+    .await
+    .1;
+    let role_id = role["id"].as_str().unwrap().to_owned();
+    call(
+        &app,
+        "PUT",
+        &format!("/servers/{server_id}/members/{diego_id}/roles/{role_id}"),
+        Some(&owner),
+        None,
+    )
+    .await;
+
+    // Only Gerenciar canais creates a private channel or changes who sees one.
+    let (status, _) = call(
+        &app,
+        "POST",
+        &channels,
+        Some(&bruno),
+        Some(json!({ "name": "segredo", "private": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // The lists name roles and members of this server, never @everyone.
+    for (roles, members) in [
+        (json!([server_id]), json!([])),
+        (json!([Uuid::new_v4()]), json!([])),
+        (json!([]), json!([Uuid::new_v4()])),
+        (json!(vec![Uuid::new_v4(); 251]), json!([])),
+    ] {
+        let (status, body) = call(
+            &app,
+            "POST",
+            &channels,
+            Some(&owner),
+            Some(json!({ "name": "errado", "private": true, "roles": roles, "members": members })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &channels,
+            Some(&owner),
+            Some(json!({ "name": "errado", "private": true, "roles": ["nao-e-uuid"] })),
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let general = call(
+        &app,
+        "POST",
+        &channels,
+        Some(&owner),
+        Some(json!({ "name": "geral" })),
+    )
+    .await
+    .1;
+    assert_eq!(general["private"], false);
+    let (status, finance) = call(
+        &app,
+        "POST",
+        &channels,
+        Some(&owner),
+        Some(json!({ "name": "financeiro", "private": true, "roles": [role_id] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{finance}");
+    assert_eq!(finance["private"], true);
+    let finance_id = finance["id"].as_str().unwrap().to_owned();
+    let board = call(
+        &app,
+        "POST",
+        &channels,
+        Some(&owner),
+        Some(
+            json!({ "name": "diretoria", "type": "voice", "private": true, "members": [diego_id] }),
+        ),
+    )
+    .await
+    .1;
+    let board_id = board["id"].as_str().unwrap().to_owned();
+    let lobby = call(
+        &app,
+        "POST",
+        &channels,
+        Some(&owner),
+        Some(json!({ "name": "sala", "type": "voice" })),
+    )
+    .await
+    .1;
+
+    // Who has access sees it, with who else does; the rest don't.
+    let names = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let seen = call(&app, "GET", &channels, Some(&diego), None).await.1;
+    assert_eq!(names(&seen), ["geral", "financeiro", "diretoria", "sala"]);
+    let hidden = call(&app, "GET", &channels, Some(&bruno), None).await.1;
+    assert_eq!(names(&hidden), ["geral", "sala"]);
+    let access = call(
+        &app,
+        "GET",
+        &format!("/channels/{finance_id}/access"),
+        Some(&diego),
+        None,
+    )
+    .await
+    .1;
+    assert_eq!(
+        access,
+        json!({ "private": true, "roles": [role_id], "members": [] })
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/api/realtime", listener.local_addr().unwrap());
+    let live_app = app.clone();
+    let live = tokio::spawn(async move {
+        axum::serve(listener, live_app).await.unwrap();
+    });
+    let (mut owner_ws, _) = socket(&url, &owner).await;
+    let (mut diego_ws, _) = socket(&url, &diego).await;
+    let (mut bruno_ws, _) = socket(&url, &bruno).await;
+    for ws in [&mut owner_ws, &mut diego_ws, &mut bruno_ws] {
+        emit(ws, json!({ "type": "server.watch", "serverId": server_id })).await;
+        event(ws, "server.snapshot").await;
+    }
+
+    // A message there reaches only who sees the channel.
+    let (status, sent) = call(
+        &app,
+        "POST",
+        &format!("/channels/{finance_id}/messages"),
+        Some(&owner),
+        Some(json!({ "clientId": Uuid::new_v4(), "content": "Fechamento de novembro anexado." })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let message_id = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        event(&mut diego_ws, "message.created").await["message"]["id"],
+        message_id
+    );
+    emit(
+        &mut owner_ws,
+        json!({ "type": "typing.start", "channelId": finance_id }),
+    )
+    .await;
+    event(&mut diego_ws, "typing").await;
+    let bruno_saw = drain(&mut bruno_ws).await;
+    assert!(
+        !bruno_saw
+            .iter()
+            .any(|e| e.to_string().contains(&finance_id)),
+        "{bruno_saw:?}"
+    );
+
+    // Nor by any other route: history, sending, pins, reactions, read marks,
+    // the access list or silencing answer as if the channel did not exist.
+    let message_path = format!("/channels/{finance_id}/messages/{message_id}");
+    for (method, path, body) in [
+        ("GET", format!("/channels/{finance_id}/messages"), None),
+        (
+            "POST",
+            format!("/channels/{finance_id}/messages"),
+            Some(json!({ "clientId": Uuid::new_v4(), "content": "oi" })),
+        ),
+        ("PUT", format!("{message_path}/pin"), None),
+        (
+            "PUT",
+            format!("{message_path}/reactions/%F0%9F%91%8D"),
+            None,
+        ),
+        ("GET", format!("/channels/{finance_id}/pins"), None),
+        (
+            "POST",
+            format!("/channels/{finance_id}/read"),
+            Some(json!({ "messageId": message_id })),
+        ),
+        ("GET", format!("/channels/{finance_id}/access"), None),
+        (
+            "PUT",
+            format!("/channels/{finance_id}/mute"),
+            Some(json!({ "duration": "8h" })),
+        ),
+    ] {
+        let (status, body) = call(&app, method, &path, Some(&bruno), body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {body}");
+    }
+    // Search and unread counts leave it out too.
+    let found = call(&app, "GET", "/search?q=fechamento", Some(&bruno), None)
+        .await
+        .1;
+    assert!(found["messages"].as_array().unwrap().is_empty(), "{found}");
+    let found = call(&app, "GET", "/search?q=financeiro", Some(&bruno), None)
+        .await
+        .1;
+    assert!(found["channels"].as_array().unwrap().is_empty(), "{found}");
+    let found = call(&app, "GET", "/search?q=fechamento", Some(&diego), None)
+        .await
+        .1;
+    assert_eq!(found["messages"].as_array().unwrap().len(), 1, "{found}");
+    let reads = call(&app, "GET", "/reads", Some(&bruno), None).await.1;
+    assert!(!reads.to_string().contains(&finance_id));
+    let reads = call(&app, "GET", "/reads", Some(&diego), None).await.1;
+    assert!(reads.to_string().contains(&finance_id));
+    // Mentions in it only name who sees it.
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/channels/{finance_id}/messages"),
+        Some(&owner),
+        Some(json!({ "clientId": Uuid::new_v4(), "content": format!("<@{bruno_id}> olha") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The private room: no joining it, being called or moved into it.
+    emit(
+        &mut bruno_ws,
+        json!({ "type": "voice.join", "channelId": board_id, "muted": false, "deafened": false }),
+    )
+    .await;
+    assert_eq!(
+        event(&mut bruno_ws, "error").await["operation"],
+        "voice.join"
+    );
+    emit(
+        &mut owner_ws,
+        json!({ "type": "voice.join", "channelId": board_id, "muted": false, "deafened": false }),
+    )
+    .await;
+    event(&mut owner_ws, "voice.joined").await;
+    emit(
+        &mut owner_ws,
+        json!({ "type": "voice.ring", "userId": bruno_id }),
+    )
+    .await;
+    let error = event(&mut owner_ws, "error").await;
+    assert_eq!(error["message"], "Essa pessoa não tem acesso a esta sala.");
+    emit(
+        &mut bruno_ws,
+        json!({ "type": "voice.join", "channelId": lobby["id"], "muted": false, "deafened": false }),
+    )
+    .await;
+    event(&mut bruno_ws, "voice.joined").await;
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!(
+            "/channels/{}/voice/{bruno_id}/move",
+            lobby["id"].as_str().unwrap()
+        ),
+        Some(&owner),
+        Some(json!({ "channelId": board_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let bruno_saw = drain(&mut bruno_ws).await;
+    assert!(
+        !bruno_saw.iter().any(|e| e.to_string().contains(&board_id)),
+        "{bruno_saw:?}"
+    );
+
+    // Only Gerenciar canais changes who has access.
+    let access_path = format!("/channels/{board_id}/access");
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &access_path,
+            Some(&diego),
+            Some(json!({ "private": true, "members": [diego_id, bruno_id] })),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    // Given access, Bruno sees the room in real time and joins it.
+    let (status, access) = call(
+        &app,
+        "PUT",
+        &access_path,
+        Some(&owner),
+        Some(json!({ "private": true, "members": [diego_id, bruno_id] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{access}");
+    assert_eq!(
+        event(&mut bruno_ws, "channels.changed").await["serverId"],
+        server_id
+    );
+    assert!(
+        names(&call(&app, "GET", &channels, Some(&bruno), None).await.1)
+            .contains(&"diretoria".to_owned())
+    );
+    emit(
+        &mut bruno_ws,
+        json!({ "type": "voice.join", "channelId": board_id, "muted": false, "deafened": false }),
+    )
+    .await;
+    event(&mut bruno_ws, "voice.joined").await;
+    // Taken off the list mid-call, he leaves it at once and loses the room.
+    let (status, _) = call(
+        &app,
+        "PUT",
+        &access_path,
+        Some(&owner),
+        Some(json!({ "private": true, "members": [diego_id] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let left = event(&mut bruno_ws, "voice.left").await;
+    assert_eq!(left["reason"], "access");
+    assert_eq!(left["channelId"], board_id);
+    assert!(
+        !names(&call(&app, "GET", &channels, Some(&bruno), None).await.1)
+            .contains(&"diretoria".to_owned())
+    );
+
+    // A role opens the channels it was given, and losing it closes them.
+    let grant = format!("/servers/{server_id}/members/{bruno_id}/roles/{role_id}");
+    call(&app, "PUT", &grant, Some(&owner), None).await;
+    assert!(
+        names(&call(&app, "GET", &channels, Some(&bruno), None).await.1)
+            .contains(&"financeiro".to_owned())
+    );
+    call(&app, "DELETE", &grant, Some(&owner), None).await;
+    assert!(
+        !names(&call(&app, "GET", &channels, Some(&bruno), None).await.1)
+            .contains(&"financeiro".to_owned())
+    );
+    // Made public, everyone sees it.
+    call(
+        &app,
+        "PUT",
+        &format!("/channels/{finance_id}/access"),
+        Some(&owner),
+        Some(json!({ "private": false, "roles": [role_id] })),
+    )
+    .await;
+    let public = call(
+        &app,
+        "GET",
+        &format!("/channels/{finance_id}/access"),
+        Some(&bruno),
+        None,
+    )
+    .await
+    .1;
+    assert_eq!(
+        public,
+        json!({ "private": false, "roles": [], "members": [] })
+    );
+
+    // Silencing: per person, for a known duration, synced to their devices.
+    let general_id = general["id"].as_str().unwrap().to_owned();
+    let mute_path = format!("/channels/{general_id}/mute");
+    for duration in ["2h", "2099-01-01T00:00:00Z", ""] {
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &mute_path,
+            Some(&bruno),
+            Some(json!({ "duration": duration })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{duration}");
+    }
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &mute_path,
+            Some(&outsider),
+            Some(json!({ "duration": "8h" }))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    drain(&mut bruno_ws).await;
+    let (status, muted) = call(
+        &app,
+        "PUT",
+        &mute_path,
+        Some(&bruno),
+        Some(json!({ "duration": "8h" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{muted}");
+    let until = chrono::DateTime::parse_from_rfc3339(muted["until"].as_str().unwrap()).unwrap();
+    let hours = (until.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_minutes();
+    assert!((479..=480).contains(&hours), "{hours}");
+    let synced = event(&mut bruno_ws, "channel.mute").await;
+    assert_eq!(synced["channelId"], general_id);
+    assert_eq!(synced["mute"]["until"], muted["until"]);
+    let mine = call(&app, "GET", &channels, Some(&bruno), None).await.1;
+    let listed = mine
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == general_id)
+        .unwrap();
+    assert_eq!(listed["mute"]["until"], muted["until"]);
+    // Only for him.
+    let theirs = call(&app, "GET", &channels, Some(&diego), None).await.1;
+    assert!(theirs
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c.get("mute").is_none()));
+    call(
+        &app,
+        "PUT",
+        &mute_path,
+        Some(&bruno),
+        Some(json!({ "duration": "forever" })),
+    )
+    .await;
+    let mutes = call(&app, "GET", "/mutes", Some(&bruno), None).await.1;
+    assert_eq!(
+        mutes,
+        json!([{ "channelId": general_id, "serverId": server_id, "until": null }])
+    );
+    // A silence that ran out is gone.
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channel_mutes SET until = now() - interval '1 minute' WHERE channel_id = $1",
+        [Uuid::parse_str(&general_id).unwrap().into()],
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        call(&app, "GET", "/mutes", Some(&bruno), None).await.1,
+        json!([])
+    );
+    call(
+        &app,
+        "PUT",
+        &mute_path,
+        Some(&bruno),
+        Some(json!({ "duration": "1d" })),
+    )
+    .await;
+    assert_eq!(
+        call(&app, "DELETE", &mute_path, Some(&bruno), None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&app, "GET", "/mutes", Some(&bruno), None).await.1,
+        json!([])
+    );
+    let _ = owner_id;
+    live.abort();
+}

@@ -435,6 +435,31 @@ export interface Channel {
   source?: "local" | "discord";
   /** Still importing its Discord history: nobody can send messages yet. */
   readOnly?: boolean;
+  /** Seen only by the owner and the roles and people chosen for it. Absent from older servers. */
+  private?: boolean;
+  /** The user silenced it (only in the user's own channel list). */
+  mute?: ChannelMute;
+}
+
+/** A channel the user silenced: `until` null lasts until they turn it back on. */
+export interface ChannelMute {
+  until: string | null;
+}
+
+/** How long to silence a channel. */
+export type MuteDuration = "8h" | "1d" | "7d" | "forever";
+
+/** A silenced channel in any of the user's servers (`GET /mutes`). */
+export interface ChannelMuteEntry extends ChannelMute {
+  channelId: string;
+  serverId: string;
+}
+
+/** Who sees a channel: roles (never @everyone) and people, besides the owner. */
+export interface ChannelAccess {
+  private: boolean;
+  roles: string[];
+  members: string[];
 }
 
 export interface ChatMessage {
@@ -662,8 +687,12 @@ export type RealtimeEvent =
   | { type: "channel.created"; channel: Channel }
   /** A channel was renamed. */
   | { type: "channel.updated"; channel: Channel }
-  /** A channel was deleted with its messages (reaches every member of the server). */
+  /** A channel was deleted with its messages (reaches every member of the server who saw it). */
   | { type: "channel.deleted"; serverId: string; channelId: string }
+  /** Who sees the server's private channels changed: reload its channel list. */
+  | { type: "channels.changed"; serverId: string }
+  /** The user silenced a channel (`mute`) or turned it back on (null), possibly on another device. */
+  | { type: "channel.mute"; serverId: string; channelId: string; mute: ChannelMute | null }
   /**
    * In a server channel, also names the server and channel (it reaches members with any server open)
    * and its type: `voice` for the chat of a voice room. Absent in direct messages.
@@ -697,8 +726,9 @@ export type RealtimeEvent =
    * `removed`: the user left or was banned, or the server was deleted.
    * `moved`: `by` moved the user to the room `to`, which the app joins next.
    * `disconnected`: `by` took the user out of the call.
+   * `access`: the room is private and the user no longer has access to it.
    */
-  | { type: "voice.left"; channelId: string; reason: "left" | "replaced" | "removed" }
+  | { type: "voice.left"; channelId: string; reason: "left" | "replaced" | "removed" | "access" }
   | { type: "voice.left"; channelId: string; reason: "moved"; by: User; to: Channel }
   | { type: "voice.left"; channelId: string; reason: "disconnected"; by: User }
   | { type: "voice.signal"; channelId: string; peerId: string; data: SignalPayload }

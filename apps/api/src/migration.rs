@@ -31,7 +31,73 @@ impl MigratorTrait for Migrator {
             Box::new(UserLanguage),
             Box::new(AccountDeletion),
             Box::new(ServerSecrets),
+            Box::new(PrivateChannelsAndMutes),
         ]
+    }
+}
+
+struct PrivateChannelsAndMutes;
+
+impl MigrationName for PrivateChannelsAndMutes {
+    fn name(&self) -> &str {
+        "m20261213_000026_private_channels_and_mutes"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for PrivateChannelsAndMutes {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // A private channel is seen only by the server's owner and by the
+        // roles and members listed for it (see `privacy.rs`). The column has
+        // a default, so the version still running during a deploy keeps
+        // working: it simply ignores it. Members listed for a channel lose it
+        // when they leave the server (the foreign key to `members`).
+        //
+        // `channel_mutes` keeps each person's silenced channels; `until` null
+        // means until they turn notifications back on.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            ALTER TABLE channels ADD COLUMN private boolean NOT NULL DEFAULT false;
+            CREATE TABLE channel_roles (
+                channel_id uuid NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                role_id uuid NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+                PRIMARY KEY (channel_id, role_id)
+            );
+            CREATE INDEX channel_roles_role ON channel_roles(role_id);
+            CREATE TABLE channel_members (
+                channel_id uuid NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                server_id uuid NOT NULL,
+                user_id uuid NOT NULL,
+                PRIMARY KEY (channel_id, user_id),
+                FOREIGN KEY (server_id, user_id)
+                    REFERENCES members(server_id, user_id) ON DELETE CASCADE
+            );
+            CREATE INDEX channel_members_user ON channel_members(user_id);
+            CREATE TABLE channel_mutes (
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                channel_id uuid NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                until timestamptz,
+                PRIMARY KEY (user_id, channel_id)
+            );
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            DROP TABLE channel_mutes, channel_members, channel_roles;
+            ALTER TABLE channels DROP COLUMN private;
+            "#,
+            )
+            .await?;
+        Ok(())
     }
 }
 

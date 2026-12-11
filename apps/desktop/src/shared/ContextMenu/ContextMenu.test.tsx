@@ -36,7 +36,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("menu entries", () => {
   it("drops hidden items and stray separators", () => {
     const item = (label: string) => ({ label, onSelect: () => {} });
-    expect(menuEntries([SEPARATOR, item("A"), false, SEPARATOR, SEPARATOR, null, item("B"), SEPARATOR, undefined]).map(e => e === SEPARATOR ? "-" : e.label))
+    expect(menuEntries([SEPARATOR, item("A"), false, SEPARATOR, SEPARATOR, null, item("B"), SEPARATOR, undefined]).map(e => e === SEPARATOR ? "-" : "label" in e ? e.label : e.text))
       .toEqual(["A", "-", "B"]);
     expect(menuEntries([item("A"), SEPARATOR, false])).toHaveLength(1);
   });

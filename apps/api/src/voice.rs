@@ -33,6 +33,13 @@ async fn moderated_room(
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Sala de voz não encontrada.".into()))?;
     let (server, access) =
         roles::require(&state.db, server_of(&room)?, actor.id, permission).await?;
+    // Nobody moderates a private room they don't see.
+    if !crate::privacy::can_view(&state.db, &room, actor.id).await? {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "Sala de voz não encontrada.".into(),
+        ));
+    }
     if target == actor.id {
         return Err(ApiError::bad(
             "Use os controles da chamada para o seu próprio microfone.",

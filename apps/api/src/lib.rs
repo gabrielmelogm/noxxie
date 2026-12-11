@@ -11,7 +11,9 @@ pub mod klipy;
 mod members;
 mod messages;
 pub mod migration;
+mod mutes;
 mod presence;
+mod privacy;
 mod profile;
 pub mod rate_limit;
 mod reads;
@@ -250,6 +252,15 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         )
         .route("/channels/{id}/voice/{user}/move", post(voice::move_member))
         .route("/channels/{id}/read", post(reads::mark))
+        .route(
+            "/channels/{id}/access",
+            get(privacy::get).put(privacy::update),
+        )
+        .route(
+            "/channels/{id}/mute",
+            axum::routing::put(mutes::mute).delete(mutes::unmute),
+        )
+        .route("/mutes", get(mutes::list))
         .route("/reads", get(reads::list))
         .route("/dms", get(dms::list).post(dms::open))
         .route("/friends", get(friends::list))
@@ -974,6 +985,11 @@ struct ChannelView {
     source: String,
     /// Still importing its Discord history: nobody can send messages yet.
     read_only: bool,
+    /// Seen only by the owner and the roles and people chosen for it.
+    private: bool,
+    /// The user silenced it: only in the user's own channel list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mute: Option<mutes::MuteState>,
 }
 impl From<channel::Model> for ChannelView {
     fn from(c: channel::Model) -> Self {
@@ -984,6 +1000,8 @@ impl From<channel::Model> for ChannelView {
             kind: c.kind,
             source: c.source,
             read_only: false,
+            private: c.private,
+            mute: None,
         }
     }
 }
@@ -994,18 +1012,25 @@ async fn list_channels(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<ChannelView>>> {
     require_member(&state.db, id, user.id).await?;
-    let channels = channel::Entity::find()
+    // Private channels the user doesn't see are not there at all.
+    let hidden = privacy::hidden(&state.db, id, user.id).await?;
+    let channels: Vec<_> = channel::Entity::find()
         .filter(channel::Column::ServerId.eq(id))
         .order_by_asc(channel::Column::CreatedAt)
         .order_by_asc(channel::Column::Id)
         .all(&state.db)
-        .await?;
+        .await?
+        .into_iter()
+        .filter(|c| !hidden.contains(&c.id))
+        .collect();
     let importing = discord::importing(&state.db, id).await?;
+    let mut muted = mutes::of(&state.db, user.id, channels.iter().map(|c| c.id)).await?;
     Ok(Json(
         channels
             .into_iter()
             .map(|c| ChannelView {
                 read_only: importing.contains(&c.id),
+                mute: muted.remove(&c.id),
                 ..c.into()
             })
             .collect(),
@@ -1018,8 +1043,20 @@ async fn create_channel(
     Path(id): Path<Uuid>,
     Json(input): Json<ChannelInput>,
 ) -> ApiResult<(StatusCode, Json<ChannelView>)> {
-    roles::require(&state.db, id, user.id, roles::Permission::ManageChannels).await?;
+    let (server, _) =
+        roles::require(&state.db, id, user.id, roles::Permission::ManageChannels).await?;
     let name = channel_name(&input.name)?;
+    let mut access = privacy::AccessInput {
+        private: input.private,
+        roles: input.roles,
+        members: input.members,
+    };
+    // Whoever creates a private channel keeps seeing it.
+    if access.private && server.owner_id != user.id && !access.members.contains(&user.id) {
+        access.members.push(user.id);
+    }
+    let tx = state.db.begin().await?;
+    let access = privacy::validate(&tx, id, access).await?;
     let channel = channel::ActiveModel {
         id: Set(Uuid::new_v4()),
         server_id: Set(Some(id)),
@@ -1028,18 +1065,31 @@ async fn create_channel(
         created_by: Set(Some(user.id)),
         created_at: Set(Utc::now()),
         source: Set("local".into()),
+        private: Set(false),
     }
-    .insert(&state.db)
+    .insert(&tx)
     .await?;
-    let view = ChannelView::from(channel);
-    state.realtime.publish_server(
+    if access.private {
+        privacy::store(&tx, id, channel.id, &access).await?;
+    }
+    tx.commit().await?;
+    let channel = channel::Model {
+        private: access.private,
+        ..channel
+    };
+    let view = ChannelView::from(channel.clone());
+    privacy::publish(
+        &state,
         id,
+        &channel,
         serde_json::json!({ "type": "channel.created", "channel": view }),
-    );
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(view)))
 }
 
-/// A server's channel that whoever has Gerenciar canais may change.
+/// A server's channel that whoever has Gerenciar canais may change, if they
+/// see it.
 async fn managed_channel(
     state: &AppState,
     id: Uuid,
@@ -1048,9 +1098,12 @@ async fn managed_channel(
     let channel = channel::Entity::find_by_id(id)
         .one(&state.db)
         .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Canal não encontrado.".into()))?;
+        .ok_or_else(privacy::not_found)?;
     let server = server_of(&channel)?;
     roles::require(&state.db, server, user, roles::Permission::ManageChannels).await?;
+    if !privacy::can_view(&state.db, &channel, user).await? {
+        return Err(privacy::not_found());
+    }
     Ok((server, channel))
 }
 
@@ -1074,12 +1127,15 @@ async fn update_channel(
     let importing = discord::importing(&state.db, server).await?;
     let view = ChannelView {
         read_only: importing.contains(&channel.id),
-        ..channel.into()
+        ..channel.clone().into()
     };
-    state.realtime.publish_server(
+    privacy::publish(
+        &state,
         server,
+        &channel,
         serde_json::json!({ "type": "channel.updated", "channel": view }),
-    );
+    )
+    .await?;
     Ok(Json(view))
 }
 
@@ -1090,13 +1146,19 @@ async fn remove_channel(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     let (server, channel) = managed_channel(&state, id, user.id).await?;
-    // Messages, read marks and Discord imports go with it (ON DELETE CASCADE).
+    // Only who saw a private channel hears it is gone.
+    let audience = match privacy::audience(&state.db, &channel).await? {
+        Some(audience) => audience,
+        None => servers::member_ids(&state.db, server).await?,
+    };
+    // Messages, read marks, access lists, silences and Discord imports go
+    // with it (ON DELETE CASCADE).
     channel::Entity::delete_by_id(channel.id)
         .exec(&state.db)
         .await?;
     // Every member, so unread badges of servers they aren't viewing go too.
     state.realtime.publish_users(
-        &servers::member_ids(&state.db, server).await?,
+        &audience,
         serde_json::json!({ "type": "channel.deleted", "serverId": server, "channelId": channel.id }),
     );
     state.realtime.remove_channel(channel.id);
@@ -1125,6 +1187,13 @@ struct ChannelInput {
     name: String,
     #[serde(default, rename = "type")]
     kind: ChannelKind,
+    /// Seen only by the owner, `roles` and `members` (and its creator).
+    #[serde(default)]
+    private: bool,
+    #[serde(default)]
+    roles: Vec<Uuid>,
+    #[serde(default)]
+    members: Vec<Uuid>,
 }
 
 /// Channels that hold messages: text channels, direct messages and the room
@@ -1141,6 +1210,8 @@ fn kind_allows(kind: &str, actual: &str) -> bool {
     }
 }
 
+/// A channel the user may use: a member of its server who sees it (private
+/// channels answer `404` to everyone else), or a person of the conversation.
 /// `kind` is a channel type, or [`MESSAGES`] for any channel with messages.
 async fn require_channel(
     db: &DatabaseConnection,
@@ -1151,9 +1222,14 @@ async fn require_channel(
     let channel = channel::Entity::find_by_id(id)
         .one(db)
         .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Canal não encontrado.".into()))?;
+        .ok_or_else(privacy::not_found)?;
     match channel.server_id {
-        Some(server) => require_member(db, server, user).await?,
+        Some(server) => {
+            require_member(db, server, user).await?;
+            if !privacy::can_view(db, &channel, user).await? {
+                return Err(privacy::not_found());
+            }
+        }
         None => {
             dms::require_participant(db, channel.id, user).await?;
         }

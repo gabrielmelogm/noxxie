@@ -99,13 +99,17 @@ pub(crate) async fn search(
         let pattern = like_pattern(q);
         channels = ChannelHit::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            r#"SELECT c.id, c.server_id, c.name, c.type AS kind, s.name AS server_name
+            concat!(
+                r#"SELECT c.id, c.server_id, c.name, c.type AS kind, s.name AS server_name
                FROM channels c
                JOIN members m ON m.server_id = c.server_id AND m.user_id = $1
                JOIN servers s ON s.id = c.server_id
-               WHERE c.name ILIKE $2 ESCAPE '\'
+               WHERE c.name ILIKE $2 ESCAPE '\' AND "#,
+                crate::privacy::sees!(),
+                r#"
                ORDER BY position(lower($3) IN c.name), c.name, s.name
-               LIMIT $4"#,
+               LIMIT $4"#
+            ),
             [
                 user.id.into(),
                 pattern.clone().into(),
@@ -140,7 +144,7 @@ pub(crate) async fn search(
         Some(query) => {
             MessageRow::find_by_statement(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                r#"SELECT msg.id, msg.channel_id, msg.author_id, msg.discord_author, msg.content, msg.created_at,
+                concat!(r#"SELECT msg.id, msg.channel_id, msg.author_id, msg.discord_author, msg.content, msg.created_at,
                           c.name AS channel_name, c.server_id, s.name AS server_name
                    FROM messages msg
                    JOIN channels c ON c.id = msg.channel_id
@@ -149,8 +153,9 @@ pub(crate) async fn search(
                    WHERE to_tsvector('simple', msg.content) @@ to_tsquery('simple', $2)
                      AND c.type = 'text'
                      AND ($3::bigint IS NULL OR msg.id < $3)
+                     AND "#, crate::privacy::sees!(), r#"
                    ORDER BY msg.id DESC
-                   LIMIT $4"#,
+                   LIMIT $4"#),
                 [
                     user.id.into(),
                     query.into(),
