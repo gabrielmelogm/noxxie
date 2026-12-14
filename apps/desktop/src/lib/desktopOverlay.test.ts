@@ -1,13 +1,34 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RealtimeCommand, ScreenInfo, User, VoiceParticipant } from "@noxxie/shared";
 import { ScreenAnnotations } from "./annotations";
-import { desktopDrawing, OVERLAY_EVERY_MS, overlaySender, overlayTarget } from "./desktopOverlay";
+import { desktopDrawing, desktopOverlay, OVERLAY_EVERY_MS, overlaySender, overlayTarget } from "./desktopOverlay";
 import { applyOverlayInput, overlayState } from "@/features/voice/ScreenAnnotations/DesktopOverlay";
 
 const info = (overrides: Partial<ScreenInfo>): ScreenInfo =>
   ({ source: "monitor", width: 1920, height: 1080, maxWidth: 1920, maxHeight: 1080, frameRate: 30, cursor: true, ...overrides });
 
 describe("drawing over the shared screen", () => {
+  it("is offered in the Linux, Windows and macOS apps, not in the browser", () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get");
+    const tauri = globalThis as { isTauri?: boolean };
+    try {
+      tauri.isTauri = true;
+      for (const value of [
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/140.0",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      ]) {
+        agent.mockReturnValue(value);
+        expect(desktopOverlay.supported()).toBe(true);
+      }
+      tauri.isTauri = false;
+      expect(desktopOverlay.supported()).toBe(false);
+    } finally {
+      delete tauri.isTauri;
+      agent.mockRestore();
+    }
+  });
+
   it("draws over a monitor, where the system placed it, and never over a window", () => {
     expect(overlayTarget(info({ position: [2560, 0] }))).toEqual({ x: 2560, y: 0, width: 1920, height: 1080 });
     // Not placed by the system (Windows' picker says only the size): the app matches it to a monitor.

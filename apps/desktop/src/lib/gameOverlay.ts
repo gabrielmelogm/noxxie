@@ -47,7 +47,7 @@ export type GameOverlayInput =
   /** "Concluir" or Esc: back to letting clicks through. */
   | { type: "done" };
 
-/** A rectangle of the desktop, in physical pixels. */
+/** A rectangle of the desktop: physical pixels on Windows, logical ones on Linux and macOS. */
 export interface ScreenRect {
   x: number;
   y: number;
@@ -57,7 +57,7 @@ export interface ScreenRect {
 
 /** The window in the foreground, when it belongs to another app. */
 export interface ForegroundApp {
-  /** The program's file name, lowercase ("eldenring.exe"). */
+  /** The program's file name, lowercase ("eldenring.exe"; "hades" on macOS). */
   exe: string;
   title: string;
   monitor: ScreenRect;
@@ -155,8 +155,8 @@ function askLinux(force = false) {
 }
 
 export const gameOverlay = {
-  /** The Windows app shows an overlay over games; the Linux one, where its session allows (see `askLinux`). */
-  supported: () => platform(/Windows/) || linuxSupport?.supported === true,
+  /** The Windows and macOS apps show an overlay over games; the Linux one, where its session allows (see `askLinux`). */
+  supported: () => platform(/Windows|Mac/) || linuxSupport?.supported === true,
   /** In GNOME on Wayland, how the overlay works; `null` elsewhere. */
   gnomeMode: (): GnomeMode | null => linuxSupport?.gnome?.mode ?? null,
   /** In GNOME on Wayland with the extension, where it stands; `null` elsewhere. */

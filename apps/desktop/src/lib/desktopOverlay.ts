@@ -20,7 +20,8 @@ export interface OverlayState {
 
 /**
  * The shared source: where it sits, when the system says (Linux, logical
- * pixels), and its size (Windows matches the monitor by it).
+ * pixels; macOS, points or pixels), and its size (Windows matches the
+ * monitor by it).
  */
 export interface OverlayTarget {
   x: number | null;
@@ -48,11 +49,11 @@ export function overlayTarget(info: ScreenInfo | null): OverlayTarget | undefine
 }
 
 export const desktopOverlay = {
-  /** Whether the app can draw over the screen (the Linux and Windows apps). */
-  supported: () => isTauri() && /Linux|Windows/.test(navigator.userAgent),
+  /** Whether the app can draw over the screen (the Linux, Windows and macOS apps). */
+  supported: () => isTauri() && /Linux|Windows|Mac/.test(navigator.userAgent),
   /**
    * Opens the overlay over `target`'s monitor; resolves whether it is shown
-   * above other windows (false on Windows for a window, not a monitor).
+   * above other windows (false on Windows and macOS for a window, not a monitor).
    */
   show: (target: OverlayTarget) => invoke<boolean>("overlay_show", { target }),
   hide: () => invoke<void>("overlay_hide"),
