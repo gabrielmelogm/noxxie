@@ -5,10 +5,9 @@
 //! app ID is registered under HKCU with its display name and icon, and each toast shows
 //! the avatar the page drew. On Linux they go straight to the notification server over
 //! D-Bus, since the plugin drops the hints that name the app and show the avatar.
-//! On macOS, for now, the notification plugin shows only the title and the text.
-// macOS: until `imp` there is complete (avatar, click target), the helpers it
-// will use have no caller.
-#![cfg_attr(target_os = "macos", allow(dead_code))]
+//! On macOS they go to the Notification Center through `mac-notification-sys` (the
+//! library the notification plugin uses there), which also shows the avatar and reports
+//! the click.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -108,15 +107,16 @@ pub async fn show_notification<R: Runtime>(
 }
 
 /// How many notifications remember where their click goes; the oldest are forgotten.
+/// On macOS, how many wait for a click at once.
 #[cfg_attr(windows, allow(dead_code))]
 const MAX_PENDING: usize = 50;
 
 /// The targets of the notifications on screen, by the ID the notification server gave them.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Default)]
 struct Pending(VecDeque<(u32, Target)>);
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Pending {
     fn remember(&mut self, id: u32, target: Target) {
         self.forget(id);
@@ -153,6 +153,8 @@ fn safe_key(key: &str) -> Option<String> {
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const MAX_AVATAR_BYTES: usize = 256 * 1024;
+/// macOS shows the icon of the app bundle by itself.
+#[cfg(not(target_os = "macos"))]
 const ICON: &[u8] = include_bytes!("../icons/128x128@2x.png");
 
 /// Where the app icon and the avatars are saved. In a Flatpak it is under
@@ -168,6 +170,7 @@ fn folder<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 }
 
 /// Saves the app icon for a notification server that cannot find it by name.
+#[cfg(not(target_os = "macos"))]
 fn icon_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let icon = folder(app)?.join("app-icon.png");
     std::fs::write(&icon, ICON).map_err(|error| error.to_string())?;
@@ -470,16 +473,37 @@ mod imp {
     }
 }
 
-/// macOS: completed by the Sistema agent (avatar, click target). For now the
-/// notification plugin shows the title and the text.
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{Avatar, Target};
+    use super::{avatar_file, open_target, Avatar, Target, MAX_PENDING};
+    use mac_notification_sys::{Notification, NotificationResponse};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tauri::{AppHandle, Runtime};
-    use tauri_plugin_notification::NotificationExt;
 
+    /// Notifications whose thread waits for the click right now.
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+    /// Names the app that sends the notifications: the bundle of the installed app, or
+    /// Terminal in `tauri dev`, which has no bundle (as the notification plugin does, so
+    /// both agree on it). macOS asks the user to allow them on the first one.
     pub fn register<R: Runtime>(app: &AppHandle<R>) {
-        let _ = app;
+        let bundle = if tauri::is_dev() {
+            "com.apple.Terminal".to_owned()
+        } else {
+            app.config().identifier.clone()
+        };
+        if let Err(error) = mac_notification_sys::set_application(&bundle) {
+            eprintln!("Não foi possível registrar as notificações: {error}");
+        }
+    }
+
+    /// Takes one of the waiting places, if any is left.
+    fn wait_slot() -> bool {
+        if WAITING.fetch_add(1, Ordering::SeqCst) < MAX_PENDING {
+            return true;
+        }
+        WAITING.fetch_sub(1, Ordering::SeqCst);
+        false
     }
 
     pub fn show<R: Runtime>(
@@ -489,13 +513,46 @@ mod imp {
         avatar: Option<Avatar>,
         target: Option<Target>,
     ) -> Result<(), String> {
-        let _ = (avatar, target);
-        app.notification()
-            .builder()
-            .title(title)
-            .body(body)
-            .show()
-            .map_err(|error| error.to_string())
+        let image = avatar
+            .and_then(|avatar| avatar_file(app, avatar))
+            .map(|file| file.display().to_string());
+        // Waiting for the click blocks a thread until the user clicks or clears the
+        // notification, so only so many wait; the rest only bring the app forward.
+        let wait = wait_slot();
+        let (app, title, body) = (app.clone(), title.to_owned(), body.to_owned());
+        let send = move || {
+            let mut notification = Notification::new();
+            // The page plays the app's own sound.
+            notification.wait_for_click(wait).asynchronous(!wait);
+            if let Some(image) = &image {
+                notification.content_image(image);
+            }
+            let response =
+                mac_notification_sys::send_notification(&title, None, &body, Some(&notification));
+            if wait {
+                WAITING.fetch_sub(1, Ordering::SeqCst);
+            }
+            match response {
+                Ok(NotificationResponse::Click) => {
+                    let handle = app.clone();
+                    // The window is shown on the main thread, where AppKit wants it.
+                    let _ = app.run_on_main_thread(move || open_target(&handle, target));
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("Não foi possível mostrar a notificação: {error}"),
+            }
+        };
+        std::thread::Builder::new()
+            .name("notification".into())
+            .spawn(send)
+            .map(|_| ())
+            .map_err(|error| {
+                if wait {
+                    WAITING.fetch_sub(1, Ordering::SeqCst);
+                }
+                eprintln!("Não foi possível mostrar a notificação: {error}");
+                "notification_failed".to_string()
+            })
     }
 }
 

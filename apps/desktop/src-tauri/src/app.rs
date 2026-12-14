@@ -256,6 +256,24 @@ mod tests {
         assert_eq!(percent_decode("%zz"), None);
     }
 
+    /// Tauri replaces the windows of `tauri.conf.json` with those of the macOS file, so
+    /// the main window there must stay the same but for its title bar.
+    #[test]
+    fn the_macos_window_only_changes_the_title_bar() {
+        let read = |text: &str| -> serde_json::Value {
+            let config: serde_json::Value = serde_json::from_str(text).unwrap();
+            config["app"]["windows"][0].clone()
+        };
+        let main = read(include_str!("../tauri.conf.json"));
+        let mut mac = read(include_str!("../tauri.macos.conf.json"));
+        assert_eq!(mac["titleBarStyle"], "Overlay");
+        assert_eq!(mac["hiddenTitle"], true);
+        let fields = mac.as_object_mut().unwrap();
+        fields.remove("titleBarStyle");
+        fields.remove("hiddenTitle");
+        assert_eq!(mac, main);
+    }
+
     #[test]
     fn png_size_reads_the_header() {
         let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
@@ -455,6 +473,18 @@ pub fn run() {
             tray::set_tray_labels,
             tray::set_tray_asleep,
         ])
-        .run(context())
-        .expect("Não foi possível iniciar o noxxie");
+        .build(context())
+        .expect("Não foi possível iniciar o noxxie")
+        .run(on_run_event);
+}
+
+/// Events of the app's run loop. On macOS a click on the Dock icon (`Reopen`) brings the
+/// window back from the menu bar, as closing it only hides it (tray.rs).
+fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunEvent) {
+    #[cfg(target_os = "macos")]
+    if let tauri::RunEvent::Reopen { .. } = event {
+        tray::show_main(app);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, event);
 }

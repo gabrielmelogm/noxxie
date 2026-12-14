@@ -67,3 +67,6 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = ["
 # The window server's list of windows and displays (game_overlay.rs).
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGError", "CGGeometry", "CGWindow"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary"] }
+# Notifications with the sender's avatar and a click that opens the message (notify.rs):
+# the library the notification plugin uses on macOS, in the same version.
+mac-notification-sys = "0.6"
