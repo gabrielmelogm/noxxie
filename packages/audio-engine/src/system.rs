@@ -279,6 +279,8 @@ mod tests {
     /// Needs a real audio system: `cargo test -p disc-audio -- --ignored`.
     #[test]
     #[ignore]
+    // macOS: `SystemAudio` holds nothing until its capture exists.
+    #[cfg_attr(target_os = "macos", allow(clippy::drop_non_drop))]
     fn captures_the_computer_audio() {
         let (sink, chunks) = recorder();
         let capture = SystemAudio::start(sink).expect("capture starts");

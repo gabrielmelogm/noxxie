@@ -1,6 +1,7 @@
 //! Screen sharing commands, backed by the native engine: the ScreenCast
 //! portal plus PipeWire on Linux, Windows.Graphics.Capture on Windows.
-//! Other platforms report that the feature is unavailable.
+//! Other platforms (macOS, until ScreenCaptureKit) report that the feature
+//! is unavailable.
 
 /// Whether native screen capture exists on this platform.
 #[tauri::command]
@@ -139,7 +140,9 @@ pub mod native {
 /// Registers the native engine.
 pub fn manage(app: &tauri::App) -> Result<(), String> {
     use tauri::Manager;
-    #[cfg(target_os = "linux")]
+    // macOS: a placeholder engine until ScreenCaptureKit (disc-video); the
+    // page never uses it while `screen_native` says false.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     app.manage(disc_video::ScreenEngine::new()?);
     #[cfg(windows)]
     {
@@ -152,8 +155,6 @@ pub fn manage(app: &tauri::App) -> Result<(), String> {
     }
     #[cfg(any(windows, target_os = "linux"))]
     app.manage(native::ScreenAudio::default());
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let _ = app;
     Ok(())
 }
 

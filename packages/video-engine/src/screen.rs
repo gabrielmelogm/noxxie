@@ -155,6 +155,8 @@ pub trait ScreenBackend {
 /// Lets through at most one frame per `interval` on average. Screen casts
 /// (PipeWire, Windows.Graphics.Capture) send frames when the screen changes, at up to the display's refresh
 /// rate, so a 144 Hz monitor must not cost 144 encodes per second.
+// macOS: unused until the ScreenCaptureKit backend replaces the placeholder.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) struct Throttle {
     interval: Duration,
     /// When the next frame is due; frames slightly early still pass, so
@@ -162,6 +164,7 @@ pub(crate) struct Throttle {
     next: Option<Instant>,
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 impl Throttle {
     pub(crate) fn new(frame_rate: u32) -> Self {
         Self {
@@ -188,6 +191,7 @@ impl Throttle {
 
 /// The largest size within `max` with the aspect ratio of `source`, never
 /// larger than the source. Even dimensions keep 4:2:0 chroma JPEG exact.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn fit(source: (u32, u32), max: (u32, u32)) -> (u32, u32) {
     let (width, height) = (source.0.max(1), source.1.max(1));
     let scale = (f64::from(max.0) / f64::from(width))
@@ -220,6 +224,14 @@ impl ScreenEngine {
     #[cfg(target_os = "linux")]
     pub fn new() -> Result<Self, String> {
         Self::with_backend(crate::screencast::ScreenCastBackend::new)
+    }
+
+    /// Starts the worker with the native backend of the current platform.
+    /// macOS: a placeholder that refuses every capture until the
+    /// ScreenCaptureKit backend exists.
+    #[cfg(target_os = "macos")]
+    pub fn new() -> Result<Self, String> {
+        Self::with_backend(crate::unsupported::UnsupportedScreenBackend::new)
     }
 
     /// Starts the worker with Windows.Graphics.Capture. `owner` is the HWND

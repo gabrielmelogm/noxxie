@@ -2,7 +2,7 @@
 //!
 //! Discord's HTTP API cannot set another user's presence; its desktop client
 //! accepts it over a local socket instead (`discord-ipc-N`: a named pipe on
-//! Windows, a Unix socket on Linux). Frames are `[op u32 LE][len u32 LE][json]`:
+//! Windows, a Unix socket on Linux and macOS). Frames are `[op u32 LE][len u32 LE][json]`:
 //! a handshake (op 0) with the application id, then `SET_ACTIVITY` commands
 //! (op 1). Closing the connection clears the activity.
 //!
@@ -193,7 +193,9 @@ fn candidates() -> impl Iterator<Item = Box<dyn Pipe>> {
     })
 }
 
-#[cfg(target_os = "linux")]
+/// Linux and macOS: a Unix socket in the runtime or temporary folder (on
+/// macOS, `$TMPDIR`, a per-user folder under /var/folders).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn candidates() -> impl Iterator<Item = Box<dyn Pipe>> {
     use std::{os::unix::net::UnixStream, path::PathBuf};
     let mut roots: Vec<PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]

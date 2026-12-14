@@ -1,6 +1,6 @@
 //! The push-to-talk shortcut, held with the app in the background.
 //!
-//! On Windows and X11 the global-shortcut plugin grabs the key, and reports
+//! On Windows, macOS and X11 the global-shortcut plugin grabs the key, and reports
 //! both its press and its release. Wayland lets no app read the keyboard of
 //! the others: there the XDG GlobalShortcuts portal asks the compositor to
 //! bind it (the system may ask the user to confirm it, and may let them pick

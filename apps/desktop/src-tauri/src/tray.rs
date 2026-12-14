@@ -10,7 +10,8 @@
 //!
 //! On Linux the icon needs the AppIndicator library and a panel that shows tray icons
 //! (GNOME only does with the AppIndicator extension). Without them closing the window
-//! quits, as there would be no way back to a hidden one.
+//! quits, as there would be no way back to a hidden one. On macOS the icon sits in the
+//! menu bar.
 
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,7 +54,8 @@ struct Shown {
     labels: TrayLabels,
 }
 
-#[cfg(windows)]
+/// Windows and macOS always have a tray (the notification area, the menu bar).
+#[cfg(any(windows, target_os = "macos"))]
 mod platform {
     pub fn can_build() -> bool {
         true
@@ -443,6 +445,9 @@ pub fn set_tray_asleep<R: Runtime>(app: AppHandle<R>, asleep: bool) {
     }
     #[cfg(windows)]
     crate::webview2::set_low_memory(&app, asleep);
+    // macOS: WKWebView has no call to give memory back; nothing to do yet.
+    #[cfg(target_os = "macos")]
+    let _ = (app, asleep);
 }
 
 /// Changes what the tray shows: `change` updates the status or the texts, then the icon,

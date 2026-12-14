@@ -5,6 +5,10 @@
 //! app ID is registered under HKCU with its display name and icon, and each toast shows
 //! the avatar the page drew. On Linux they go straight to the notification server over
 //! D-Bus, since the plugin drops the hints that name the app and show the avatar.
+//! On macOS, for now, the notification plugin shows only the title and the text.
+// macOS: until `imp` there is complete (avatar, click target), the helpers it
+// will use have no caller.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -284,7 +288,7 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod imp {
     use super::{avatar_file, icon_file, open_target, Avatar, Pending, Target};
     use gio::glib::{ToVariant, Variant, VariantTy};
@@ -461,6 +465,35 @@ mod imp {
             .title(title)
             .body(body)
             .icon(icon(app))
+            .show()
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// macOS: completed by the Sistema agent (avatar, click target). For now the
+/// notification plugin shows the title and the text.
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{Avatar, Target};
+    use tauri::{AppHandle, Runtime};
+    use tauri_plugin_notification::NotificationExt;
+
+    pub fn register<R: Runtime>(app: &AppHandle<R>) {
+        let _ = app;
+    }
+
+    pub fn show<R: Runtime>(
+        app: &AppHandle<R>,
+        title: &str,
+        body: &str,
+        avatar: Option<Avatar>,
+        target: Option<Target>,
+    ) -> Result<(), String> {
+        let _ = (avatar, target);
+        app.notification()
+            .builder()
+            .title(title)
+            .body(body)
             .show()
             .map_err(|error| error.to_string())
     }

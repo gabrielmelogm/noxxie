@@ -1,14 +1,15 @@
 [package]
 name = "noxxie"
 version = "0.1.0-beta.8"
-description = "Comunidades, servidores e dispositivos de voz e vídeo para Windows e Linux"
+description = "Comunidades, servidores e dispositivos de voz e vídeo para Windows, Linux e macOS"
 edition = "2021"
 rust-version = "1.85"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
-[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+# The platforms the app ships for; build.rs sets the `desktop_app` cfg for the same ones.
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 # Opening the app again while it runs in the tray brings back that window.
 tauri-plugin-single-instance = "2"
@@ -19,7 +20,7 @@ tauri-plugin-opener = "2"
 # Self-update: checks the website, verifies the signature, installs and relaunches.
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-# Push-to-talk while the app is in the background (Windows and X11; Wayland uses the portal, ptt.rs).
+# Push-to-talk while the app is in the background (Windows, macOS and X11; Wayland uses the portal, ptt.rs).
 tauri-plugin-global-shortcut = "2"
 # "Copiar imagem" in the chat: only its Rust API, through the copy_image command.
 tauri-plugin-clipboard-manager = "2"
@@ -54,3 +55,10 @@ gio = "0.18"
 libloading = "0.8"
 # The browser launchers, run without the AppImage's bundled libraries (browser.rs).
 open = "5.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# AppKit and Foundation for the native parts (macos.rs): the same versions as wry's.
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+block2 = "0.6"

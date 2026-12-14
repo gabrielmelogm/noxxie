@@ -83,6 +83,13 @@ impl AudioEngine {
         Self::with_backend(crate::pulse::PulseBackend::new)
     }
 
+    /// Starts the worker with the native backend of the current platform.
+    /// macOS: a placeholder with no devices until the Core Audio backend exists.
+    #[cfg(target_os = "macos")]
+    pub fn new() -> Result<Self, String> {
+        Self::with_backend(crate::unsupported::UnsupportedBackend::new)
+    }
+
     /// The backend is created on the worker thread, so it may depend on
     /// thread-local state such as COM apartments.
     pub fn with_backend<B, F>(make: F) -> Result<Self, String>

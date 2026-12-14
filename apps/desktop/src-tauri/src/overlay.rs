@@ -11,6 +11,11 @@
 //! There the overlay is part of the shared picture, so who watches sees it
 //! too. On Windows it is kept out of every capture (`WDA_EXCLUDEFROMCAPTURE`):
 //! who watches draws the same things over the video in the app.
+//!
+//! macOS: not supported yet; `native` is a stub that never opens the window.
+// macOS: until the stub `native` below is implemented, `pick_monitor` and
+// `Target` have no caller there.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use serde::Deserialize;
 
@@ -247,6 +252,46 @@ pub mod native {
 
     /// While the sharer draws on their own screen the overlay takes the
     /// mouse; otherwise clicks go through it.
+    #[tauri::command]
+    pub async fn overlay_interactive<R: Runtime>(
+        app: AppHandle<R>,
+        interactive: bool,
+    ) -> Result<(), String> {
+        let Some(window) = app.get_webview_window(LABEL) else {
+            return Ok(());
+        };
+        window
+            .set_ignore_cursor_events(!interactive)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// macOS: implemented by the Overlays agent. Same commands as the other
+/// platforms; until then the overlay never opens (`overlay_show` answers
+/// false, as for a capture that isn't a whole monitor).
+#[cfg(target_os = "macos")]
+pub mod native {
+    use super::{Target, LABEL};
+    use tauri::{AppHandle, Manager, Runtime};
+
+    #[tauri::command]
+    pub async fn overlay_show<R: Runtime>(
+        app: AppHandle<R>,
+        target: Option<Target>,
+    ) -> Result<bool, String> {
+        let _ = (app, target);
+        Ok(false)
+    }
+
+    /// Closes the overlay, if open.
+    #[tauri::command]
+    pub async fn overlay_hide<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            window.destroy().map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     #[tauri::command]
     pub async fn overlay_interactive<R: Runtime>(
         app: AppHandle<R>,

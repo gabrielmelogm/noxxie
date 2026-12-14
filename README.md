@@ -62,12 +62,13 @@ Ao criar um canal, escolha **Texto** ou **Voz**. As chamadas continuam enquanto 
 | **Windows 10/11 (x64)** | Instalador **`.exe` (NSIS)** | ✅ App completo |
 | **Linux (x86_64)** | **AppImage** sem instalação, `.deb`, `.rpm` ou **Flatpak** | ✅ App completo (novo) |
 | **Web** | Nenhuma — abra no navegador | ✅ Mesma conta e servidores |
-| **macOS** | Nenhuma — use a versão web | ⚠️ Sem aplicativo nativo |
+| **macOS 14+** | `.app` gerado localmente ou pela CI (ainda não publicado) | 🚧 Em desenvolvimento |
 
 > [!IMPORTANT]
 > O aplicativo desktop existe para **Windows 10/11 de 64 bits** e **Linux x86_64**. No Linux,
 > webcam e compartilhamento de tela passam pelos portais do sistema (PipeWire) e o áudio pelo
-> PulseAudio/PipeWire. No macOS, use a versão web.
+> PulseAudio/PipeWire. O app para **macOS 14 ou mais novo** está em desenvolvimento e ainda
+> não é publicado nas releases: até lá, use a versão web ou gere o `.app` localmente.
 
 ### Instalar no Windows
 
@@ -110,7 +111,9 @@ npm run build:appimage
 ```
 
 O AppImage fica em `target/release/bundle/appimage/` (`npm run build:linux` gera `.deb` e
-`.rpm`). Os requisitos completos de desenvolvimento estão na
+`.rpm`). No macOS, com os alvos `aarch64-apple-darwin` e `x86_64-apple-darwin` do Rust
+instalados (`rustup target add`), `npm run build:macos` gera um `.app` universal, com
+assinatura ad-hoc, em `target/universal-apple-darwin/release/bundle/macos/`. Os requisitos completos de desenvolvimento estão na
 [documentação](DOCS.md#executar-no-windows).
 
 ### Usar a versão web

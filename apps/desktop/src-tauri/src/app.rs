@@ -276,9 +276,13 @@ const RELEASE_IDENTIFIER: &str = "dev.noxxie.desktop";
 /// development builds never update, nor builds under another identifier (a
 /// test AppImage beside the installed app). The Flatpak cannot replace its own
 /// files: it only tells of a new version, and the user installs the new .flatpak.
+/// macOS has no update manifest yet (the .app is not notarized nor published).
 #[tauri::command]
 fn updater_platform<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Option<String> {
-    if cfg!(debug_assertions) || app.config().identifier != RELEASE_IDENTIFIER {
+    if cfg!(debug_assertions)
+        || cfg!(target_os = "macos")
+        || app.config().identifier != RELEASE_IDENTIFIER
+    {
         return None;
     }
     #[cfg(target_os = "linux")]
@@ -291,8 +295,10 @@ fn updater_platform<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Option<Strin
         std::env::var_os("APPIMAGE")?;
         "linux"
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     let os = "windows";
+    #[cfg(target_os = "macos")]
+    let os = "macos";
     Some(format!("{os}-{}", std::env::consts::ARCH))
 }
 
@@ -342,6 +348,8 @@ pub fn run() {
             crate::linux::enable_media(app)?;
             #[cfg(target_os = "linux")]
             crate::linux::limit_memory(app)?;
+            #[cfg(target_os = "macos")]
+            crate::macos::setup(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {

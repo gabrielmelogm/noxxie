@@ -12,6 +12,11 @@
 //! Here also live the watcher of the window in the foreground (which game is
 //! being played, and on which monitor) and the global shortcut that lets the
 //! overlay take the mouse to move or hide the widget.
+//!
+//! macOS: not supported yet; `native` is a stub that says so.
+// macOS: until the stub `native` below is implemented, the shared helpers
+// (foreground, running apps...) have no caller there.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use serde::{Deserialize, Serialize};
 use std::sync::{
@@ -1862,6 +1867,97 @@ pub mod native {
             }
             None => Ok(()),
         }
+    }
+}
+
+/// macOS: implemented by the Overlays agent. Same commands and helpers as the
+/// other platforms' `native`; until then the page is told the overlay is
+/// unsupported and never shows it.
+#[cfg(target_os = "macos")]
+pub mod native {
+    use super::{Foreground, Rect, RunningApp, LABEL};
+    use tauri::{AppHandle, Manager, Runtime};
+
+    /// The window in front, to give it the focus back after the interactive mode.
+    pub fn foreground_hwnd() -> Option<isize> {
+        None
+    }
+
+    /// Whether the overlay works, in the shape of Linux's answer.
+    #[derive(Clone, Copy, Debug, serde::Serialize)]
+    pub struct Support {
+        supported: bool,
+        gnome: Option<()>,
+    }
+
+    #[tauri::command]
+    pub fn game_overlay_supported() -> Support {
+        Support {
+            supported: false,
+            gnome: None,
+        }
+    }
+
+    /// Only GNOME on Linux has modes.
+    #[tauri::command]
+    pub fn game_overlay_gnome_mode(mode: String) -> Result<(), String> {
+        let _ = mode;
+        Err("game_overlay_unsupported".into())
+    }
+
+    /// Only GNOME on Linux has an extension to set up.
+    #[tauri::command]
+    pub fn game_overlay_setup(action: String) -> Result<(), String> {
+        let _ = action;
+        Err("game_overlay_unsupported".into())
+    }
+
+    pub struct Watch;
+
+    impl Watch {
+        pub fn start<R: Runtime>(_app: &AppHandle<R>) -> Self {
+            Watch
+        }
+    }
+
+    /// What is in the foreground: `None` when unchanged, `Some(None)` for
+    /// nothing worth an overlay.
+    pub fn foreground<R: Runtime>(
+        _app: &AppHandle<R>,
+        _watch: &Watch,
+    ) -> Option<Option<Foreground>> {
+        Some(None)
+    }
+
+    #[tauri::command]
+    pub async fn game_list_apps() -> Vec<RunningApp> {
+        Vec::new()
+    }
+
+    #[tauri::command]
+    pub async fn game_overlay_show<R: Runtime>(
+        app: AppHandle<R>,
+        monitor: Rect,
+    ) -> Result<(), String> {
+        let _ = (app, monitor);
+        Err("game_overlay_unsupported".into())
+    }
+
+    #[tauri::command]
+    pub async fn game_overlay_hide<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            window.destroy().map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn game_overlay_interactive<R: Runtime>(
+        app: AppHandle<R>,
+        interactive: bool,
+    ) -> Result<(), String> {
+        let _ = (app, interactive);
+        Ok(())
     }
 }
 
