@@ -1,7 +1,7 @@
 //! Voice call commands. WebKitGTK ships without WebRTC, so on Linux calls
 //! run in the native engine (disc-call) and the UI only relays signaling;
-//! WebView2 has WebRTC, so on Windows the UI keeps its own peer connections
-//! and these commands only report that.
+//! WebView2 and WKWebView have WebRTC, so on Windows and macOS the UI keeps
+//! its own peer connections and these commands only report that.
 
 /// Whether the UI must use the native call engine instead of RTCPeerConnection.
 #[tauri::command]
@@ -294,7 +294,7 @@ pub mod native {
 
 #[cfg(not(target_os = "linux"))]
 pub mod native {
-    //! WebView2 runs calls itself; the UI never calls these here. Extra IPC
+    //! WebView2 and WKWebView run calls themselves; the UI never calls these here. Extra IPC
     //! arguments are ignored by Tauri.
     const UNSUPPORTED: &str = "O motor de chamadas nativo não é usado nesta plataforma.";
 

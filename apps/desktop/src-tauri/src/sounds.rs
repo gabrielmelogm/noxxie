@@ -1,5 +1,6 @@
-//! The app's short sounds (mute, joining a call, messages...). WebView2 plays
-//! them with `<audio>`; WebKitGTK plays media through GStreamer, and most
+//! The app's short sounds (mute, joining a call, messages...). WebView2 and
+//! WKWebView (macOS, whose AVFoundation decodes MP3) play them with
+//! `<audio>`; WebKitGTK plays media through GStreamer, and most
 //! distributions install no MP3 decoder for it, so the page stays silent. On
 //! Linux the sounds are embedded, decoded in Rust and played over PulseAudio
 //! (PipeWire on current distributions), like call audio.
@@ -252,7 +253,7 @@ pub mod native {
 
 #[cfg(not(target_os = "linux"))]
 pub mod native {
-    //! WebView2 plays the sounds with `<audio>`; the UI never calls this here.
+    //! WebView2 and WKWebView play the sounds with `<audio>`; the UI never calls this here.
 
     #[tauri::command]
     pub fn play_sound() -> Result<(), String> {
