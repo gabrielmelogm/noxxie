@@ -96,8 +96,6 @@ pub mod native {
         Ok(())
     }
 
-    // The capture's Drop joins its thread; a placeholder SystemAudio may have none.
-    #[allow(clippy::drop_non_drop)]
     #[tauri::command]
     pub async fn screen_audio_stop(audio: State<'_, ScreenAudio>) -> Result<(), String> {
         let capture = audio.0.lock().unwrap_or_else(|e| e.into_inner()).take();

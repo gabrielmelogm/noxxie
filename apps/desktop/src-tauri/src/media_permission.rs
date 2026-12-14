@@ -61,7 +61,9 @@ pub async fn open_privacy_settings(kind: String) -> Result<(), String> {
     {
         let url = macos::settings_url(kind);
         let status = tauri::async_runtime::spawn_blocking(move || {
-            std::process::Command::new("/usr/bin/open").arg(url).status()
+            std::process::Command::new("/usr/bin/open")
+                .arg(url)
+                .status()
         })
         .await
         .map_err(|error| error.to_string())
@@ -104,7 +106,9 @@ mod macos {
             Kind::Microphone => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
             }
-            Kind::Camera => "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
+            Kind::Camera => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
+            }
             Kind::Screen => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
             }

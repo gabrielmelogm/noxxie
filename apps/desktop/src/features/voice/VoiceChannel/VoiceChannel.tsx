@@ -49,7 +49,11 @@ export function CallStatus({ voice, state, serverName, viewing = false, onOpen }
   const tc = useT(common);
   // Being moved, disconnected or silenced by the moderation.
   const notice = state.notice ? <p className={styles.callStatus} role="status">{state.notice}</p> : null;
-  if (!state.channel) return state.error ? <p className={`${styles.callStatus} error`} role="status">{state.error}</p> : notice;
+  // macOS: the system's privacy settings hold the permission the error is about.
+  const privacy = state.errorPrivacy
+    ? <button className="button secondary small" onClick={() => voice.openPrivacySettings(state.errorPrivacy!)}>{t("openPrivacySettings")}</button>
+    : null;
+  if (!state.channel) return state.error ? <p className={`${styles.callStatus} error`} role="status">{state.error} {privacy}</p> : notice;
   const healthy = state.status === "connected" || (viewing && state.status !== "error");
   if (healthy && !state.playbackBlocked && !state.error) return notice;
   return <section className={`${styles.callStatus} ${state.status === "error" ? "error" : ""}`} aria-label={t("currentCall")}>
@@ -58,6 +62,7 @@ export function CallStatus({ voice, state, serverName, viewing = false, onOpen }
       <button className={styles.callStatusMain} onClick={onOpen}><strong role="status">{t(voiceStatusKeys[state.status])}</strong><span>{state.channel.name}{serverName ? ` · ${serverName}` : ""}</span></button>
       {state.error && <span className={styles.callStatusError} role="alert">{state.error}</span>}
     </div>
+    {privacy}
     {state.status === "error" && <button className="button secondary small" onClick={() => void voice.join(state.channel!)}>{tc("retry")}</button>}
     {state.playbackBlocked && <button className="button secondary small" onClick={() => void voice.resumePlayback()}>{t("enablePlayback")}</button>}
   </section>;
@@ -901,6 +906,8 @@ export function VoiceDevices({ voice, state }: { voice: Voice; state: VoiceState
       </div>
     </div>
     <p className="field-help">{state.native ? t("usedInCalls") : t("usedInCallsAuthorize")} <button className="link-button" onClick={() => void voice.refreshDevices()}>{t("refreshList")}</button></p>
-    {state.error && !state.channel && <p className="inline-error" role="alert">{state.error}</p>}
+    {state.error && !state.channel && <p className="inline-error" role="alert">{state.error}{" "}
+      {state.errorPrivacy && <button className="link-button" onClick={() => voice.openPrivacySettings(state.errorPrivacy!)}>{t("openPrivacySettings")}</button>}
+    </p>}
   </section>;
 }
