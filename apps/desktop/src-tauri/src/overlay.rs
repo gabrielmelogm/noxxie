@@ -63,10 +63,12 @@ pub fn pick_monitor_scaled(
         y: None,
         ..target
     };
+    // ScreenCaptureKit reports sizes in pixels, so they come first: a scaled
+    // display (a 4K one "looking like" 1080p) must not take a 1080p one's match.
     pick_monitor(logical, at)
         .or_else(|| pick_monitor(physical, at))
-        .or_else(|| pick_monitor(logical, sized))
         .or_else(|| pick_monitor(physical, sized))
+        .or_else(|| pick_monitor(logical, sized))
 }
 
 #[cfg(target_os = "linux")]
@@ -587,5 +589,19 @@ mod tests {
             height: 600,
         };
         assert_eq!(pick_monitor_scaled(&logical, &physical, window), None);
+    }
+
+    #[test]
+    fn pixel_sizes_win_over_a_scaled_display() {
+        // A 4K display "looking like" 1080p, and a 1080p one at 1x.
+        let logical = [(0, 0, 1920, 1080), (1920, 0, 1920, 1080)];
+        let physical = [(0, 0, 3840, 2160), (1920, 0, 1920, 1080)];
+        let shared = Target {
+            x: None,
+            y: None,
+            width: 1920,
+            height: 1080,
+        };
+        assert_eq!(pick_monitor_scaled(&logical, &physical, shared), Some(1));
     }
 }

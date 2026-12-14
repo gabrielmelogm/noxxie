@@ -171,6 +171,19 @@ pub fn maybe_game(exe: &str) -> bool {
     can_add(exe) && !NOT_GAMES.contains(&exe)
 }
 
+/// macOS: what an app's `LSApplicationCategoryType` says about it being a
+/// game. Native full screen is common there (Mail, Xcode, Terminal...), so
+/// covering the display is no sign of a game in an app that names another
+/// category. `None` when it names none (many ported games): the name decides.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn game_category(category: Option<&str>) -> Option<bool> {
+    let category = category?.trim();
+    if category.is_empty() {
+        return None;
+    }
+    Some(category == "public.app-category.games" || category.ends_with("-games"))
+}
+
 /// Whether a program may be added by hand: anything but the shell.
 pub fn can_add(exe: &str) -> bool {
     !exe.is_empty() && !SHELL.contains(&exe)
@@ -1917,10 +1930,11 @@ pub mod native {
 #[cfg(target_os = "macos")]
 pub mod native {
     use super::{
-        can_add, exe_name, is_fullscreen, maybe_game, monitor_of, running_apps, Foreground,
-        GameOverlay, Rect, RunningApp, LABEL, MAX_TITLE,
+        can_add, exe_name, game_category, is_fullscreen, maybe_game, monitor_of, running_apps,
+        Foreground, GameOverlay, Rect, RunningApp, LABEL, MAX_TITLE,
     };
     use crate::overlay::mac;
+    use objc2::rc::autoreleasepool;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{
@@ -1932,7 +1946,7 @@ pub mod native {
         kCGNullWindowID, CGDisplayBounds, CGGetActiveDisplayList,
         CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
     };
-    use objc2_foundation::{ns_string, NSArray, NSDictionary, NSNumber, NSString};
+    use objc2_foundation::{ns_string, NSArray, NSBundle, NSDictionary, NSNumber, NSString};
     use std::sync::atomic::{AtomicBool, Ordering};
     use tauri::{
         AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
@@ -1948,9 +1962,12 @@ pub mod native {
     /// The app in front, by its process id: what gets the focus back after
     /// the interactive mode (`GameOverlay::game`).
     pub fn foreground_hwnd() -> Option<isize> {
-        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
-        let pid = app.processIdentifier();
-        (pid > 0 && pid as u32 != std::process::id()).then_some(pid as isize)
+        // Called from plain threads: the pool frees what AppKit autoreleases.
+        autoreleasepool(|_| {
+            let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+            let pid = app.processIdentifier();
+            (pid > 0 && pid as u32 != std::process::id()).then_some(pid as isize)
+        })
     }
 
     /// Whether the overlay works, in the shape of Linux's answer.
@@ -2090,6 +2107,14 @@ pub mod native {
             .unwrap_or_default()
     }
 
+    /// The app's category, from its bundle's Info.plist.
+    fn category(app: &NSRunningApplication) -> Option<String> {
+        let url = app.bundleURL()?;
+        let bundle = NSBundle::bundleWithURL(&url)?;
+        let value = bundle.objectForInfoDictionaryKey(ns_string!("LSApplicationCategoryType"))?;
+        Some(value.downcast::<NSString>().ok()?.to_string())
+    }
+
     /// What is in the foreground: `None` when unchanged for our purposes (the
     /// overlay itself took the focus, in the interactive mode), `Some(None)`
     /// for nothing worth an overlay.
@@ -2097,6 +2122,11 @@ pub mod native {
         _app: &AppHandle<R>,
         _watch: &Watch,
     ) -> Option<Option<Foreground>> {
+        // The watcher thread runs for hours: each look drains its own pool.
+        autoreleasepool(|_| look())
+    }
+
+    fn look() -> Option<Option<Foreground>> {
         let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
             return Some(None);
         };
@@ -2132,7 +2162,9 @@ pub mod native {
             // macOS has no "maximized" that covers the menu bar, and a
             // fullscreen app hides its title bar: covering the whole display
             // is what fullscreen and borderless games do.
-            fullscreen: maybe_game(&exe) && is_fullscreen(window.bounds, monitor, false, false),
+            fullscreen: game_category(category(&front).as_deref()).unwrap_or(maybe_game(&exe))
+                && can_add(&exe)
+                && is_fullscreen(window.bounds, monitor, false, false),
             exe,
             title: title.chars().take(MAX_TITLE).collect(),
             monitor,
@@ -2266,6 +2298,25 @@ mod tests {
         width: 2560,
         height: 1440,
     };
+
+    #[test]
+    fn macos_categories_tell_games_from_work_apps() {
+        assert_eq!(game_category(Some("public.app-category.games")), Some(true));
+        assert_eq!(
+            game_category(Some("public.app-category.action-games")),
+            Some(true)
+        );
+        assert_eq!(
+            game_category(Some("public.app-category.developer-tools")),
+            Some(false)
+        );
+        assert_eq!(
+            game_category(Some("public.app-category.productivity")),
+            Some(false)
+        );
+        assert_eq!(game_category(Some("  ")), None);
+        assert_eq!(game_category(None), None);
+    }
 
     #[test]
     fn borderless_and_fullscreen_windows_count() {

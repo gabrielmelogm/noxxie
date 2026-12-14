@@ -315,9 +315,14 @@ fn open(audio: SyncSender<Vec<f32>>) -> Result<Stream, String> {
         ) {
             return Err(Failure::new(&error).message("add output"));
         }
-        complete("start", START_TIMEOUT, |handler| {
+        if let Err(error) = complete("start", START_TIMEOUT, |handler| {
             stream.startCaptureWithCompletionHandler(Some(handler));
-        })?;
+        }) {
+            // A late start would keep capturing with nobody to stop it (and the
+            // recording indicator on); stopping a stream that never started is harmless.
+            stream.stopCaptureWithCompletionHandler(None);
+            return Err(error);
+        }
         Ok(Stream {
             stream: Sendable(stream),
             _output: Sendable(output),
