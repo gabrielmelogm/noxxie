@@ -72,22 +72,16 @@ pub struct AudioEngine {
 
 impl AudioEngine {
     /// Starts the worker with the native backend of the current platform.
-    #[cfg(windows)]
+    /// Windows and macOS: CPAL (WASAPI, Core Audio).
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn new() -> Result<Self, String> {
-        Self::with_backend(crate::wasapi::WasapiBackend::new)
+        Self::with_backend(crate::cpal_backend::CpalBackend::new)
     }
 
     /// Starts the worker with the native backend of the current platform.
     #[cfg(target_os = "linux")]
     pub fn new() -> Result<Self, String> {
         Self::with_backend(crate::pulse::PulseBackend::new)
-    }
-
-    /// Starts the worker with the native backend of the current platform.
-    /// macOS: a placeholder with no devices until the Core Audio backend exists.
-    #[cfg(target_os = "macos")]
-    pub fn new() -> Result<Self, String> {
-        Self::with_backend(crate::unsupported::UnsupportedBackend::new)
     }
 
     /// The backend is created on the worker thread, so it may depend on
