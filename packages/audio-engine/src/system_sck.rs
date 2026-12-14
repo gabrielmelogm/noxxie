@@ -44,9 +44,9 @@ use std::{
 
 const FAILED: &str = "Não foi possível capturar o áudio do computador. \
                       A tela será compartilhada sem áudio.";
-const DENIED: &str = "O macOS não permitiu capturar o áudio do computador. Permita o noxxie \
-                      em Ajustes do Sistema > Privacidade e Segurança > Gravação de Tela \
-                      e abra o app de novo.";
+/// A stable code: the app shows it in its language, with a button that
+/// opens Screen Recording in System Settings (`nativeError.ts`).
+const DENIED: &str = "screen_capture_denied";
 const NOT_RESPONDING: &str = "O macOS não respondeu ao iniciar a captura do áudio do computador.";
 
 /// The permission prompt may be on screen while ScreenCaptureKit answers.

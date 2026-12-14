@@ -60,8 +60,9 @@ const JPEG_QUALITY: u8 = 80;
 
 const PICKER_FAILED: &str = "Não foi possível abrir o seletor de tela do macOS.";
 const START_FAILED: &str = "Não foi possível iniciar a captura da tela.";
-const DENIED: &str = "O macOS não permitiu capturar a tela. Autorize o noxxie em Ajustes do \
-                      Sistema > Privacidade e Segurança > Gravação de Tela.";
+/// A stable code: the app shows it in its language, with a button that
+/// opens Screen Recording in System Settings (`nativeError.ts`).
+const DENIED: &str = "screen_capture_denied";
 const ENDED: &str = "O compartilhamento de tela foi encerrado.";
 
 /// The message the UI shows for a ScreenCaptureKit error; the details go to
