@@ -36,7 +36,7 @@ export const PLATFORMS: Record<Platform, { name: string; detail: string; href: s
     detail: "AppImage, .deb, .rpm ou Flatpak · x86_64",
     // The Linux button opens LINUX_PACKAGES instead of linking here.
     href: process.env.NEXT_PUBLIC_DOWNLOAD_LINUX || RELEASES,
-    status: "alpha",
+    status: "beta",
   },
 };
 
