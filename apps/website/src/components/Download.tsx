@@ -21,15 +21,15 @@ function DownloadIcon({ className = "size-5" }: { className?: string }) {
   );
 }
 
-/** "Alpha" or "Em breve" tag; nothing for stable platforms. */
+/** "Alpha", "Beta" or "Em breve" tag; nothing for stable platforms. */
 function StatusBadge({ platform, className = "" }: { platform: Platform; className?: string }) {
   const { status } = PLATFORMS[platform];
   if (status === "stable") return null;
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[0.65rem] font-bold uppercase tracking-wider ${className || (status === "alpha"
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[0.65rem] font-bold uppercase tracking-wider ${className || (status === "alpha" || status === "beta"
       ? "bg-warning-soft text-warning-text"
       : "bg-fill text-ink-subtle")}`}>
-      {status === "alpha" ? "Alpha" : "Em breve"}
+      {status === "alpha" ? "Alpha" : status === "beta" ? "Beta" : "Em breve"}
     </span>
   );
 }

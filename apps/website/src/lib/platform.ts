@@ -8,12 +8,14 @@ const RELEASES = "https://github.com/gabrielmelogm/noxxie/releases/latest";
 
 /** Redirects to a signed link for the latest installer (src/app/download/windows/route.ts). */
 const WINDOWS_INSTALLER = "/download/windows";
+/** The same for the macOS disk image (src/app/download/mac/route.ts). */
+const MAC_DISK_IMAGE = "/download/mac";
 
 /**
- * stable: ready to download. alpha: downloadable, marked as early version.
- * soon: no build yet; the download is shown disabled.
+ * stable: ready to download. alpha and beta: downloadable, marked as early
+ * versions. soon: no build yet; the download is shown disabled.
  */
-export type PlatformStatus = "stable" | "alpha" | "soon";
+export type PlatformStatus = "stable" | "beta" | "alpha" | "soon";
 
 /** Download links. Override them with NEXT_PUBLIC_DOWNLOAD_* at build time. */
 export const PLATFORMS: Record<Platform, { name: string; detail: string; href: string; status: PlatformStatus }> = {
@@ -25,9 +27,9 @@ export const PLATFORMS: Record<Platform, { name: string; detail: string; href: s
   },
   mac: {
     name: "macOS",
-    detail: "Ainda não disponível para Mac",
-    href: process.env.NEXT_PUBLIC_DOWNLOAD_MAC || RELEASES,
-    status: "soon",
+    detail: "macOS 14 ou mais novo · imagem .dmg",
+    href: process.env.NEXT_PUBLIC_DOWNLOAD_MAC || MAC_DISK_IMAGE,
+    status: "beta",
   },
   linux: {
     name: "Linux",
