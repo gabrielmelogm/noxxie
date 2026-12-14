@@ -193,8 +193,11 @@ fn candidates() -> impl Iterator<Item = Box<dyn Pipe>> {
     })
 }
 
-/// Linux and macOS: a Unix socket in the runtime or temporary folder (on
-/// macOS, `$TMPDIR`, a per-user folder under /var/folders).
+/// Linux and macOS: a Unix socket in a runtime or temporary folder. Discord
+/// uses the first of `XDG_RUNTIME_DIR`, `TMPDIR`, `TMP` and `TEMP` that is
+/// set, else /tmp; all of them are tried in that order, as Discord may have
+/// started with another environment. On macOS `XDG_RUNTIME_DIR` is unset and
+/// `TMPDIR` is the per-user folder under /var/folders both apps get.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn candidates() -> impl Iterator<Item = Box<dyn Pipe>> {
     use std::{os::unix::net::UnixStream, path::PathBuf};
@@ -204,8 +207,11 @@ fn candidates() -> impl Iterator<Item = Box<dyn Pipe>> {
         .map(PathBuf::from)
         .collect();
     roots.push("/tmp".into());
-    // Regular, Flatpak and Snap installs of Discord.
+    // Regular, Flatpak and Snap installs of Discord (only the first on macOS).
+    #[cfg(target_os = "linux")]
     let folders = ["", "app/com.discordapp.Discord", "snap.discord"];
+    #[cfg(target_os = "macos")]
+    let folders = [""];
     let paths: Vec<PathBuf> = roots
         .iter()
         .flat_map(|root| folders.iter().map(move |folder| root.join(folder)))
