@@ -116,6 +116,13 @@ instalados (`rustup target add`), `npm run build:macos` gera um `.app` universal
 assinatura ad-hoc, em `target/universal-apple-darwin/release/bundle/macos/`. Os requisitos completos de desenvolvimento estão na
 [documentação](DOCS.md#executar-no-windows).
 
+No macOS, os textos dos pedidos de microfone e câmera ficam em `apps/desktop/src-tauri/macos/Info.plist`.
+O `src-tauri/Info.plist` é um link para ele: o Tauri só embute esse arquivo no binário do
+`npm run tauri dev`, e sem esses textos o macOS encerra o app no primeiro pedido. No `tauri dev` o
+sistema atribui as permissões ao Terminal que rodou o comando; no `.app`, ao noxxie. Se você negou
+uma delas, libere em Ajustes do Sistema › Privacidade e Segurança, ou zere com
+`tccutil reset Microphone` (ou `Camera`, `ScreenCapture`).
+
 ### Usar a versão web
 
 Com Docker e Node.js instalados, na raiz do projeto:

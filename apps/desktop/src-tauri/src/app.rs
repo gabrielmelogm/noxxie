@@ -393,6 +393,8 @@ pub fn run() {
             screen::native::screen_frame,
             screen::native::screen_audio_start,
             screen::native::screen_audio_stop,
+            crate::media_permission::media_permission,
+            crate::media_permission::open_privacy_settings,
             call::call_native,
             call::native::call_join,
             call::native::call_leave,

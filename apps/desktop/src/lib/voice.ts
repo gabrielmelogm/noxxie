@@ -15,7 +15,8 @@ import { deviceInfos, nativeCall, type CallEvent, type VideoSource } from "./nat
 import { nativeScreen, type ScreenClaim } from "./nativeScreen";
 import { browserScreen } from "./browserScreen";
 import { playLeaveSound, playMicSound, playScreenSound, playVoiceConnectSound } from "./notifications";
-import { nativeErrorMessage } from "./nativeError";
+import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
+import { ensureMediaPermission, isMacApp, MediaBlockedError, openPrivacySettings, privacyPane, type PrivacyPane } from "./mediaPermission";
 import { nativePtt } from "./ptt";
 import type { Realtime } from "./realtime";
 import { opusStereo, screenAudio, type ScreenAudio } from "./screenAudio";
@@ -131,6 +132,8 @@ export interface VoiceState {
   muted: boolean;
   deafened: boolean;
   error: string;
+  /** The privacy page of System Settings that fixes `error` (macOS), if any. */
+  errorPrivacy?: PrivacyPane | null;
   devices: MediaDeviceInfo[];
   inputId: string;
   outputId: string;
@@ -202,6 +205,8 @@ export interface VoiceState {
   remoteCameras: Record<string, VideoFeed>;
   /** Why the webcam failed; shown on the camera button, never with the call's `error`. */
   cameraError: string;
+  /** The privacy page of System Settings that fixes `cameraError` (macOS), if any. */
+  cameraPrivacy?: PrivacyPane | null;
   /**
    * Whether there is a webcam to turn on: `none` (no webcam at all) and
    * `missing` (the chosen one is gone) dim the camera button.
@@ -436,7 +441,11 @@ export function audioProcessing(): AudioProcessing {
   } catch { return { ...PROCESSING_DEFAULTS }; }
 }
 
-/** The switches WebView2 knows as `getUserMedia` constraints. */
+/**
+ * The switches WebView2 knows as `getUserMedia` constraints. WKWebView (macOS)
+ * takes them too, without failing: its voice processing ties the three to
+ * `echoCancellation`, so the other two may change nothing there.
+ */
 function captureConstraints({ noiseSuppression, echoCancellation, autoGainControl }: AudioProcessing) {
   return { noiseSuppression, echoCancellation, autoGainControl };
 }
@@ -454,10 +463,11 @@ export function saveAudioProcessing(value: AudioProcessing) {
 }
 
 export function voiceError(error: unknown): string {
-  // Native commands reject with the engine's message.
-  if (typeof error === "string") return error;
+  // Native commands reject with a code (nativeError.ts) or the engine's message.
+  if (typeof error === "string") return isNativeErrorCode(error) ? nativeErrorMessage(error) : error;
   if (error instanceof DOMException) {
-    if (error.name === "NotAllowedError") return voice.t("micDenied");
+    // macOS: the system's privacy settings, not the webview, hold the permission.
+    if (error.name === "NotAllowedError") return voice.t(isMacApp() ? "micBlockedMac" : "micDenied");
     if (error.name === "NotFoundError") return voice.t("micNotFound");
     if (error.name === "NotReadableError") return voice.t("micUnreadable");
     if (error.name === "OverconstrainedError") return voice.t("micUnavailable");
@@ -467,7 +477,7 @@ export function voiceError(error: unknown): string {
 
 export class Voice {
   private state: VoiceState = {
-    status: "idle", channel: null, since: null, participants: [], muted: savedFlag("muted"), deafened: savedFlag("deafened"), error: "",
+    status: "idle", channel: null, since: null, participants: [], muted: savedFlag("muted"), deafened: savedFlag("deafened"), error: "", errorPrivacy: null,
     devices: [], inputId: preference("input"), outputId: preference("output"), playbackBlocked: false, deviceBusy: false,
     peerId: "", screenSupported: false, native: false, screen: "idle", screenInfo: null, localScreen: null, watchingOwnScreen: false, remoteScreens: {}, focusedScreen: null, pausedScreens: {}, screenPausedBy: {},
     shareAudio: preference("screenAudio") !== "off", screenAudio: false, screenVolumes: savedScreenVolumes(),
@@ -476,7 +486,7 @@ export class Voice {
     drawPolicy: savedDrawPolicy(), screenOverlay: preference("screenOverlay") !== "off",
     cameraSupported: typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia,
     camera: "idle", cameraId: preference("camera"), cameraQuality: savedQuality(), cameras: [], localCamera: null, remoteCameras: {},
-    cameraError: "", cameraPresence: "unknown", cameraLabel: preference("cameraLabel"),
+    cameraError: "", cameraPrivacy: null, cameraPresence: "unknown", cameraLabel: preference("cameraLabel"),
   };
   private changes = new Set<() => void>();
   private latency: CallLatency = { peers: {}, server: null, routes: {} };
@@ -611,6 +621,9 @@ export class Voice {
   private update(next: Partial<VoiceState>) {
     const heard = audibleScreen(this.state);
     this.state = { ...this.state, ...next };
+    // Another error (or none) drops the settings link of the previous one.
+    if ("error" in next && !("errorPrivacy" in next)) this.state.errorPrivacy = null;
+    if ("cameraError" in next && !("cameraPrivacy" in next)) this.state.cameraPrivacy = null;
     // The focus moved to another screen (or it ended): its audio follows at once.
     const now = audibleScreen(this.state);
     if (now !== heard) for (const peerId of [heard, now]) if (peerId) this.applyScreenVolume(peerId);
@@ -692,10 +705,12 @@ export class Voice {
   }
 
   /** Opens the microphone; with `denoised`, RNNoise replaces the browser's noise suppression. */
-  private capture(inputId: string, denoised: boolean) {
+  private async capture(inputId: string, denoised: boolean) {
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") {
       throw new Error(voice.t("webrtcUnavailable"));
     }
+    // macOS: the system asks first (once), and a denial is told with its settings page.
+    await ensureMediaPermission("microphone");
     const constraints = captureConstraints(audioProcessing());
     if (denoised) constraints.noiseSuppression = false;
     return navigator.mediaDevices.getUserMedia({
@@ -743,7 +758,7 @@ export class Voice {
       void this.refreshDevices();
       this.send({ type: "voice.join", channelId: channel.id, muted: this.state.muted || this.state.deafened, deafened: this.state.deafened });
     } catch (error) {
-      if (generation === this.generation) this.fail(voiceError(error));
+      if (generation === this.generation) this.fail(voiceError(error), privacyPane(error, "microphone"));
     }
   };
 
@@ -775,10 +790,10 @@ export class Voice {
     this.leave();
   };
 
-  private fail(error: string) {
+  private fail(error: string, errorPrivacy: PrivacyPane | null = null) {
     const channel = this.state.channel;
     this.leave();
-    this.update({ status: "error", channel, error });
+    this.update({ status: "error", channel, error, errorPrivacy });
   }
 
   /** Opens the microphone, RNNoise and its gate; `undefined` when the call was left meanwhile. */
@@ -930,7 +945,7 @@ export class Voice {
       this.nativeShare = false;
       this.screenClaim = undefined;
       claim.release();
-      this.update({ screen: "idle", error: voiceError(error) });
+      this.update({ screen: "idle", error: voiceError(error), errorPrivacy: privacyPane(error) });
     }
   };
 
@@ -974,7 +989,7 @@ export class Voice {
       playScreenSound();
     } catch (error) {
       if (!current()) return;
-      this.update({ screen: "idle", error: voiceError(error) });
+      this.update({ screen: "idle", error: voiceError(error), errorPrivacy: privacyPane(error) });
     }
   }
 
@@ -1003,7 +1018,7 @@ export class Voice {
       this.update({ screenAudio: true });
       this.syncControls();
     } catch (error) {
-      if (this.share === share) this.update({ error: voiceError(error) });
+      if (this.share === share) this.update({ error: voiceError(error), errorPrivacy: privacyPane(error) });
     }
   }
 
@@ -1498,7 +1513,12 @@ export class Voice {
     const name = typeof error === "object" && error !== null && "name" in error ? String(error.name) : "";
     const cameraPresence: CameraPresence | undefined = name === "NotFoundError" ? "none"
       : name === "OverconstrainedError" ? (this.state.cameraId ? "missing" : "none") : undefined;
-    this.update({ cameraError: cameraError(error), ...(cameraPresence ? { cameraPresence } : {}) });
+    const blocked = error instanceof MediaBlockedError ? error.message
+      : isMacApp() && name === "NotAllowedError" ? voice.t("cameraBlockedMac") : null;
+    this.update({
+      cameraError: blocked ?? cameraError(error), cameraPrivacy: privacyPane(error, "camera"),
+      ...(cameraPresence ? { cameraPresence } : {}),
+    });
     // The native engine only says so in words: the device list tells.
     if (cameraPresence) this.watchCameras();
     else void this.listCameras().catch(() => {});
@@ -1563,6 +1583,8 @@ export class Voice {
         this.update({ camera: "live", localCamera: { pull } });
       } else {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error(voice.t("cameraUnavailableHere"));
+        await ensureMediaPermission("camera");
+        if (!current()) return;
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
           video: {
@@ -1768,7 +1790,7 @@ export class Voice {
       try { localStorage.setItem("noxxie.voice.input", inputId); } catch { /* Optional preference. */ }
       this.update({ inputId, error: "" });
     } catch (error) {
-      if (generation === this.generation) this.update({ error: voiceError(error) });
+      if (generation === this.generation) this.update({ error: voiceError(error), errorPrivacy: privacyPane(error, "microphone") });
     } finally { this.deviceDone(generation); }
   };
 
@@ -1822,7 +1844,7 @@ export class Voice {
     try {
       await this.reopenMic(this.state.inputId, generation);
     } catch (error) {
-      if (generation === this.generation) this.update({ error: voiceError(error) });
+      if (generation === this.generation) this.update({ error: voiceError(error), errorPrivacy: privacyPane(error, "microphone") });
     } finally { this.deviceDone(generation); }
   };
 
@@ -1839,6 +1861,14 @@ export class Voice {
       this.update({ outputId, error: "" });
     } catch (error) { this.update({ error: voiceError(error) }); }
     finally { this.update({ deviceBusy: false }); }
+  };
+
+  /**
+   * Opens System Settings at the privacy page an error points to
+   * (`errorPrivacy`, `cameraPrivacy`). macOS only.
+   */
+  openPrivacySettings = (pane: PrivacyPane) => {
+    void openPrivacySettings(pane).catch(error => this.notify(nativeErrorMessage(error)));
   };
 
   private async sink(audio: HTMLAudioElement, id: string) {

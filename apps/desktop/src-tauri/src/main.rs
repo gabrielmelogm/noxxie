@@ -23,6 +23,8 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(desktop_app)]
+mod media_permission;
+#[cfg(desktop_app)]
 mod migrate;
 #[cfg(desktop_app)]
 mod notify;

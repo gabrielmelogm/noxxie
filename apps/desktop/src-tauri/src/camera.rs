@@ -1,6 +1,7 @@
 //! Webcam commands. On Linux the camera is captured natively (WebKitGTK's
-//! own capture corrupts PipeWire frames); on Windows the UI keeps using
-//! WebView2's getUserMedia and these commands only report that.
+//! own capture corrupts PipeWire frames); on Windows and macOS the UI keeps
+//! using the webview's getUserMedia and these commands only report that
+//! (macOS asks for the camera first: media_permission.rs).
 
 /// Whether the UI must use the native camera instead of getUserMedia.
 #[tauri::command]
