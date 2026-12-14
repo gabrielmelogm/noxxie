@@ -62,3 +62,6 @@ objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 block2 = "0.6"
+# Notifications with the sender's avatar and a click that opens the message (notify.rs):
+# the library the notification plugin uses on macOS, in the same version.
+mac-notification-sys = "0.6"

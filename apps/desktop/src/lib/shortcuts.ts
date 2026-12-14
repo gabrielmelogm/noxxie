@@ -16,6 +16,12 @@ export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/
 /** Ctrl, or ⌘ on macOS. */
 const mod = () => (isMac() ? "Super" : "Control");
 
+/**
+ * Ctrl or ⌘ (with Shift) and a key, with the modifiers in the order a key press
+ * makes them (`acceleratorFrom`: Control, Shift, Alt, Super), or it would never match.
+ */
+const withMod = (key: string, shift = false) => (shift ? (isMac() ? `Shift+Super+${key}` : `Control+Shift+${key}`) : `${mod()}+${key}`);
+
 export interface Command {
   id: CommandId;
   group: CommandGroup;
@@ -25,15 +31,17 @@ export interface Command {
 }
 
 export const COMMANDS: Command[] = [
-  { id: "mute", group: "call", defaults: () => [`${mod()}+KeyD`] },
-  { id: "camera", group: "call", defaults: () => [`${mod()}+KeyE`] },
-  { id: "deafen", group: "call", defaults: () => [`${mod()}+KeyM`] },
-  { id: "screen", group: "call", defaults: () => [`${mod()}+Shift+KeyS`] },
+  { id: "mute", group: "call", defaults: () => [withMod("KeyD")] },
+  { id: "camera", group: "call", defaults: () => [withMod("KeyE")] },
+  // ⌘M minimizes the window on macOS (the app menu), so there it is ⌘⇧D, as in Discord.
+  { id: "deafen", group: "call", defaults: () => [isMac() ? withMod("KeyD", true) : withMod("KeyM")] },
+  { id: "screen", group: "call", defaults: () => [withMod("KeyS", true)] },
   // Going somewhere: the combinations type nothing, so they also work in a text field.
-  { id: "search", group: "general", defaults: () => [`${mod()}+KeyK`], whileTyping: true },
-  { id: "settings", group: "general", defaults: () => [`${mod()}+Semicolon`], whileTyping: true },
-  { id: "servers", group: "general", defaults: () => [`${mod()}+Shift+KeyP`], whileTyping: true },
-  { id: "friends", group: "general", defaults: () => [`${mod()}+Shift+KeyF`], whileTyping: true },
+  { id: "search", group: "general", defaults: () => [withMod("KeyK")], whileTyping: true },
+  // ⌘, opens the settings of any Mac app.
+  { id: "settings", group: "general", defaults: () => [withMod(isMac() ? "Comma" : "Semicolon")], whileTyping: true },
+  { id: "servers", group: "general", defaults: () => [withMod("KeyP", true)], whileTyping: true },
+  { id: "friends", group: "general", defaults: () => [withMod("KeyF", true)], whileTyping: true },
 ];
 
 export type Bindings = Record<CommandId, string[]>;
@@ -99,13 +107,32 @@ export type ShortcutProblem = "ok" | "needsModifier" | "reserved";
 
 const FUNCTION_KEY = /^F([1-9]|1[0-2])$/;
 
+/**
+ * macOS keeps these for itself or for the app menu: hide (⌘H, ⌥⌘H), minimize (⌘M),
+ * full screen (⌃⌘F), switching apps and windows, Spotlight and the screenshots.
+ */
+const MAC_RESERVED = [
+  "Super+KeyH", "Alt+Super+KeyH", "Super+KeyM", "Alt+Super+KeyM", "Control+Super+KeyF", "Super+Tab", "Shift+Super+Tab",
+  "Super+Backquote", "Shift+Super+Backquote", "Super+Space", "Alt+Super+Space", "Control+Super+KeyQ",
+  "Shift+Super+Digit3", "Shift+Super+Digit4", "Shift+Super+Digit5",
+];
+
+/** The modifiers of an accelerator in one order, so "Shift+Super+KeyH" matches "Super+Shift+KeyH". */
+const MODIFIER_ORDER = ["Control", "Alt", "Shift", "Super"];
+function normalized(accelerator: string) {
+  const parts = accelerator.split("+");
+  const key = parts.pop() ?? "";
+  return [...parts.sort((a, b) => MODIFIER_ORDER.indexOf(a) - MODIFIER_ORDER.indexOf(b)), key].join("+");
+}
+
 /** Shortcuts of the system, the webview and text editing, never taken over. */
 function reserved(): Set<string> {
   const m = mod();
   return new Set([
     ...["KeyA", "KeyC", "KeyV", "KeyX", "KeyZ", "KeyY", "KeyW", "KeyQ", "KeyR"].map(key => `${m}+${key}`),
     `${m}+Shift+KeyZ`, `${m}+Shift+KeyI`, `${m}+Shift+KeyR`, `${m}+F5`, "Alt+F4", "F5", "Shift+Tab",
-  ]);
+    ...(isMac() ? MAC_RESERVED : []),
+  ].map(normalized));
 }
 
 /**
@@ -117,7 +144,7 @@ export function checkShortcut(accelerator: string): ShortcutProblem {
   const parts = accelerator.split("+");
   const key = parts.at(-1) ?? "";
   if (parts.length === 1 && !FUNCTION_KEY.test(key)) return "needsModifier";
-  if (reserved().has(accelerator)) return "reserved";
+  if (reserved().has(normalized(accelerator))) return "reserved";
   return "ok";
 }
 
@@ -165,15 +192,26 @@ export function isDefault(id: CommandId, current: Bindings = bindings) {
   return current[id].join(" ") === commandById(id)!.defaults().join(" ");
 }
 
-/** The keys of an accelerator, one per `kbd`: ["Ctrl", "Shift", "S"]; ⌘ and ⌥ on macOS. */
+/** The macOS symbols of the modifiers, in the order its menus show them (⌃⌥⇧⌘). */
+const MAC_SYMBOLS: Record<string, string> = { Control: "⌃", Alt: "⌥", Shift: "⇧", Super: "⌘" };
+
+/**
+ * The keys of an accelerator, one per `kbd`: ["Ctrl", "Shift", "S"]; on macOS the
+ * modifiers are symbols in the system's order: ["⌥", "⇧", "⌘", "S"].
+ */
 export function shortcutKeys(accelerator: string): string[] {
-  const mac = isMac();
-  return accelerator.split("+").map(part =>
-    part === "Super" ? (mac ? "⌘" : "Super") : part === "Alt" && mac ? "⌥" : keyLabel(part));
+  if (isMac()) return normalized(accelerator).split("+").map(part => MAC_SYMBOLS[part] ?? keyLabel(part));
+  return accelerator.split("+").map(part => part === "Super" ? "Super" : keyLabel(part));
 }
 
+/** "Ctrl + Shift + S"; "⇧⌘S" on macOS, as its menus write it. */
 export function shortcutText(accelerator: string) {
-  return shortcutKeys(accelerator).join(" + ");
+  const keys = shortcutKeys(accelerator);
+  if (!isMac()) return keys.join(" + ");
+  // The symbols go together; a named key ("F8", "Space") keeps a space before it.
+  const key = keys.pop() ?? "";
+  const mods = keys.join("");
+  return mods && key.length > 1 ? `${mods} ${key}` : mods + key;
 }
 
 /** For `aria-keyshortcuts`: "Control+D F8" (key values, variants by spaces). */

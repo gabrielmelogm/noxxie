@@ -3780,6 +3780,7 @@ dependencies = [
  "libloading 0.8.9",
  "libpulse-binding",
  "libpulse-simple-binding",
+ "mac-notification-sys",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ariaShortcuts, checkShortcut, commandFor, conflictOf, getBindings, pauseShortcuts, registerShortcut, removeShortcut, resetAllShortcuts,
-  resetShortcut, resetShortcutsForTests, setShortcut, shortcutText,
+  resetShortcut, resetShortcutsForTests, setShortcut, shortcutKeys, shortcutText,
 } from "./shortcuts";
 
 const press = (init: KeyboardEventInit, target: EventTarget = window) => {
@@ -109,5 +109,51 @@ describe("shortcuts", () => {
     expect(commandFor(new KeyboardEvent("keydown", { key: "F8", code: "F8" }))).toBe("mute");
     expect(commandFor(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))).toBe("search");
     expect(commandFor(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ctrlKey: true, shiftKey: true }))).toBeNull();
+  });
+
+  describe("on macOS", () => {
+    beforeEach(() => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      resetShortcutsForTests();
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      resetShortcutsForTests();
+    });
+
+    it("uses ⌘ and keeps clear of the app menu", () => {
+      expect(getBindings()).toEqual({
+        mute: ["Super+KeyD"], camera: ["Super+KeyE"], deafen: ["Shift+Super+KeyD"], screen: ["Shift+Super+KeyS"], search: ["Super+KeyK"],
+        settings: ["Super+Comma"], servers: ["Shift+Super+KeyP"], friends: ["Shift+Super+KeyF"],
+      });
+      for (const [id, accelerator] of Object.entries(getBindings())) expect(checkShortcut(accelerator[0]), id).toBe("ok");
+      expect(checkShortcut("Super+KeyC")).toBe("reserved");
+      expect(checkShortcut("Super+KeyQ")).toBe("reserved");
+      expect(checkShortcut("Super+KeyM")).toBe("reserved");
+      expect(checkShortcut("Super+KeyH")).toBe("reserved");
+      // Whatever order the modifiers were pressed in.
+      expect(checkShortcut("Super+Alt+KeyH")).toBe("reserved");
+      expect(checkShortcut("Control+Super+KeyF")).toBe("reserved");
+      expect(checkShortcut("Shift+Super+Digit4")).toBe("reserved");
+      // Ctrl is free on a Mac: Ctrl+C copies nothing there.
+      expect(checkShortcut("Control+KeyC")).toBe("ok");
+    });
+
+    it("runs the commands with ⌘", () => {
+      expect(commandFor(new KeyboardEvent("keydown", { key: "d", code: "KeyD", metaKey: true }))).toBe("mute");
+      expect(commandFor(new KeyboardEvent("keydown", { key: "d", code: "KeyD", metaKey: true, shiftKey: true }))).toBe("deafen");
+      expect(commandFor(new KeyboardEvent("keydown", { key: ",", code: "Comma", metaKey: true }))).toBe("settings");
+      expect(commandFor(new KeyboardEvent("keydown", { key: "s", code: "KeyS", metaKey: true, shiftKey: true }))).toBe("screen");
+      expect(commandFor(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ctrlKey: true }))).toBeNull();
+    });
+
+    it("writes the keys as the Mac menus do", () => {
+      expect(shortcutKeys("Control+Shift+Alt+Super+KeyS")).toEqual(["⌃", "⌥", "⇧", "⌘", "S"]);
+      expect(shortcutText("Super+Shift+KeyD")).toBe("⇧⌘D");
+      expect(shortcutText("Super+Comma")).toBe("⌘,");
+      expect(shortcutText("Alt+F8")).toBe("⌥ F8");
+      expect(shortcutText("F8")).toBe("F8");
+      expect(ariaShortcuts(["Super+Shift+KeyD"])).toBe("Meta+Shift+D");
+    });
   });
 });
