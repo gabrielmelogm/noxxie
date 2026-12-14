@@ -10,10 +10,10 @@ mod pipewire;
 pub mod portal;
 #[cfg(target_os = "linux")]
 mod pw_stream;
+#[cfg(target_os = "macos")]
+mod sck;
 #[cfg(target_os = "linux")]
 mod screencast;
-#[cfg(target_os = "macos")]
-mod unsupported;
 #[cfg(windows)]
 mod wgc;
 
@@ -21,12 +21,12 @@ pub use backend::{RawFrame, RawSize};
 pub use engine::*;
 #[cfg(target_os = "linux")]
 pub use pipewire::PipeWireBackend;
+#[cfg(target_os = "macos")]
+pub use sck::SckBackend;
 pub use screen::{
     CancelToken, ScreenBackend, ScreenEngine, ScreenInfo, ScreenRequest, ScreenSource, SourceKind,
 };
 #[cfg(target_os = "linux")]
 pub use screencast::ScreenCastBackend;
-#[cfg(target_os = "macos")]
-pub use unsupported::UnsupportedScreenBackend;
 #[cfg(windows)]
 pub use wgc::WgcBackend;
