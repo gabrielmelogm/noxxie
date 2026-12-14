@@ -18,10 +18,11 @@ export const DOWNLOADS = {
   deb: "noxxie_amd64.deb",
   rpm: "noxxie_x86_64.rpm",
   flatpak: "noxxie_x86_64.flatpak",
+  mac: "noxxie_x64.dmg",
 } as const;
 
 /** Names used before the rename to noxxie, served until a noxxie release is uploaded. */
-const LEGACY_DOWNLOADS: Record<keyof typeof DOWNLOADS, string> = {
+const LEGACY_DOWNLOADS: Partial<Record<keyof typeof DOWNLOADS, string>> = {
   windows: "DiscVoice-Setup.exe",
   appimage: "DiscVoice_x86_64.AppImage",
   deb: "DiscVoice_amd64.deb",
@@ -57,23 +58,35 @@ function redirect(location: string): Response {
 }
 
 /**
- * Redirects to a signed link for the file, or to the GitHub releases page when
- * the bucket is not configured or the file was not uploaded yet (a package
- * that a release before it did not have).
+ * Where a download goes while the bucket lacks it: the GitHub releases page,
+ * or for the macOS beta (built outside the release workflow, not in the
+ * bucket yet) its file in the release that has it.
+ */
+const FALLBACKS: Partial<Record<Download, string>> = {
+  mac: `${RELEASES_PAGE}/download/v0.1.0-beta.8/noxxie_0.1.0-beta.8_x64.dmg`,
+};
+
+/**
+ * Redirects to a signed link for the file, or to its fallback (the GitHub
+ * releases page) when the bucket is not configured or the file was not
+ * uploaded yet (a package that a release before it did not have).
  */
 export async function redirectToDownload(download: Download): Promise<Response> {
+  const fallback = FALLBACKS[download] ?? RELEASES_PAGE;
   const s3Client = s3();
   if (!s3Client) {
     console.warn("RELEASES_ACCESS_KEY_ID/RELEASES_SECRET_ACCESS_KEY are not set; redirecting to GitHub releases.");
-    return redirect(RELEASES_PAGE);
+    return redirect(fallback);
   }
 
   let name: string = DOWNLOADS[download];
   let key = `releases/latest/${name}`;
   if (!(await uploaded(key))) {
-    name = LEGACY_DOWNLOADS[download];
+    const legacy = LEGACY_DOWNLOADS[download];
+    if (!legacy) return redirect(fallback);
+    name = legacy;
     key = `releases/latest/${name}`;
-    if (!(await uploaded(key))) return redirect(RELEASES_PAGE);
+    if (!(await uploaded(key))) return redirect(fallback);
   }
 
   const url = await getSignedUrl(
