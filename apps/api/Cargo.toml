@@ -13,7 +13,9 @@ chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 sea-orm = { version = "1.1", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-uuid", "with-chrono", "with-json"], default-features = false }
 sea-orm-migration = { version = "1.1", features = ["sqlx-postgres", "runtime-tokio-rustls"], default-features = false }
-reqwest = { version = "0.13", default-features = false, features = ["json", "form", "query", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "query", "rustls", "http2"] }
+# Signs the APNs provider token (ES256); already built for rustls.
+aws-lc-rs = "1"
 # Same crypto provider as reqwest; installed once for the Discord gateway socket.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
@@ -29,3 +31,5 @@ uuid = { version = "1", features = ["v4", "serde"] }
 aes-gcm = "0.10"
 
 [dev-dependencies]
+# The fake APNs in the tests speaks HTTP/2 like the real one.
+axum = { version = "0.8", features = ["ws", "http2"] }

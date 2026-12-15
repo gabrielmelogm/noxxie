@@ -8091,3 +8091,349 @@ async fn private_channels_and_silenced_channels() {
     let _ = owner_id;
     live.abort();
 }
+
+/// One request the fake APNs received: path, headers and JSON body.
+type Pushed = std::sync::Arc<std::sync::Mutex<Vec<(String, HashMap<String, String>, Value)>>>;
+
+/// A fake APNs over HTTP/2 (cleartext). Tokens that start with `dead` are
+/// answered like an app that was removed from the phone.
+async fn fake_apns() -> (String, Pushed) {
+    use axum::{extract::Path as UrlPath, http::HeaderMap};
+    let pushed: Pushed = Default::default();
+    let seen = pushed.clone();
+    let device = post(
+        move |UrlPath(token): UrlPath<String>, headers: HeaderMap, Json(body): Json<Value>| {
+            let seen = seen.clone();
+            async move {
+                let headers = headers
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or_default().to_owned()))
+                    .collect();
+                seen.lock()
+                    .unwrap()
+                    .push((format!("/3/device/{token}"), headers, body));
+                if token.starts_with("dead") {
+                    (StatusCode::GONE, Json(json!({ "reason": "Unregistered" })))
+                } else {
+                    (StatusCode::OK, Json(json!({})))
+                }
+            }
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/3/device/{token}", device))
+            .await
+            .unwrap();
+    });
+    (url, pushed)
+}
+
+fn apns_key() -> String {
+    use aws_lc_rs::{
+        rand::SystemRandom,
+        signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
+    };
+    use base64::engine::general_purpose::STANDARD;
+    let pkcs8 =
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+            .unwrap();
+    format!(
+        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+        STANDARD.encode(pkcs8.as_ref())
+    )
+}
+
+/// Waits until the fake APNs got at least `count` requests, then a moment
+/// more to catch any extra one.
+async fn pushes(pushed: &Pushed, count: usize) -> Vec<(String, HashMap<String, String>, Value)> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while pushed.lock().unwrap().len() < count {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "APNs got {} of {count} pushes",
+            pushed.lock().unwrap().len()
+        )
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let mut got = pushed.lock().unwrap().clone();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    got
+}
+
+async fn devices_of(db: &sea_orm::DatabaseConnection, user: &str) -> i64 {
+    db.query_one(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT count(*) AS n FROM push_devices WHERE user_id = $1",
+        [Uuid::parse_str(user).unwrap().into()],
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get::<i64>("", "n")
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn iphones_get_a_push_when_someone_enters_a_voice_room() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let (apns_url, pushed) = fake_apns().await;
+    let apns = disc_api::push::Apns::new(disc_api::push::ApnsConfig {
+        key_id: "KEY1234567".into(),
+        team_id: "TEAM123456".into(),
+        key: apns_key(),
+        topic: "dev.noxxie.ios".into(),
+        production_url: format!("{apns_url}/production"),
+        sandbox_url: apns_url.clone(),
+    })
+    .unwrap();
+    let app = router(
+        AppState::new(
+            db.clone(),
+            "https://noxxie.example".into(),
+            fake_google().await,
+        )
+        .with_apns(apns),
+        vec![],
+    );
+    let (ana, ana_id) = register(&app, "Ana").await;
+    let (bia, bia_id) = register(&app, "Bia").await;
+    let (caio, caio_id) = register(&app, "Caio").await;
+    let (dani, dani_id) = register(&app, "Dani").await;
+    let (eva, eva_id) = register(&app, "Eva").await;
+    let (fabi, fabi_id) = register(&app, "Fabi").await;
+    let (gui, gui_id) = register(&app, "Gui").await;
+    let created = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&ana),
+        Some(json!({ "name": "Turma" })),
+    )
+    .await
+    .1;
+    let server_id = created["server"]["id"].as_str().unwrap().to_owned();
+    let code = created["code"].as_str().unwrap();
+    for token in [&bia, &caio, &dani, &eva, &fabi] {
+        call(
+            &app,
+            "POST",
+            &format!("/invites/{code}/join"),
+            Some(token),
+            None,
+        )
+        .await;
+    }
+    let room = |name: &str| json!({ "name": name, "type": "voice" });
+    let sala = call(
+        &app,
+        "POST",
+        &format!("/servers/{server_id}/channels"),
+        Some(&ana),
+        Some(room("sala")),
+    )
+    .await
+    .1;
+    let outra = call(
+        &app,
+        "POST",
+        &format!("/servers/{server_id}/channels"),
+        Some(&ana),
+        Some(room("outra")),
+    )
+    .await
+    .1;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/api/realtime", listener.local_addr().unwrap());
+    let live_app = app.clone();
+    let live = tokio::spawn(async move {
+        axum::serve(listener, live_app).await.unwrap();
+    });
+    let join = |id: &Value| json!({ "type": "voice.join", "channelId": id, "muted": false, "deafened": false });
+    let (mut dani_ws, _) = socket(&url, &dani).await;
+    emit(&mut dani_ws, join(&outra["id"])).await;
+    event(&mut dani_ws, "voice.joined").await;
+    // Nobody had a phone registered yet: Dani's arrival pushes nothing.
+    // Registering checks the token and the environment.
+    let device =
+        |token: String, environment: &str| json!({ "token": token, "environment": environment });
+    let token_of = |prefix: &str| format!("{prefix}{}", "0".repeat(64 - prefix.len()));
+    for bad in [
+        device("xyz".into(), "sandbox"),
+        device(format!("{}zz", "a".repeat(64)), "sandbox"),
+        device(token_of("ab"), "beta"),
+    ] {
+        let (status, body) = call(&app, "PUT", "/push/devices", Some(&bia), Some(bad)).await;
+        assert!(status.is_client_error(), "{body}");
+        assert!(body["error"].is_string(), "{body}");
+    }
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            "/push/devices",
+            None,
+            Some(device(token_of("b1a"), "sandbox"))
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    // Bia: notified. Caio silenced the room. Dani is in another call. Eva's
+    // app was removed (APNs says so). Fabi is on "do not disturb". Gui isn't
+    // in the server.
+    for (token, prefix) in [
+        (&bia, "b1a"),
+        (&caio, "ca10"),
+        (&dani, "da41"),
+        (&eva, "dead"),
+        (&fabi, "fab1"),
+        (&gui, "901"),
+    ] {
+        assert_eq!(
+            call(
+                &app,
+                "PUT",
+                "/push/devices",
+                Some(token),
+                Some(device(token_of(prefix), "sandbox"))
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    // Registering again (each launch) keeps one row; someone else can't
+    // remove Bia's phone.
+    call(
+        &app,
+        "PUT",
+        "/push/devices",
+        Some(&bia),
+        Some(device(token_of("B1A"), "sandbox")),
+    )
+    .await;
+    assert_eq!(devices_of(&db, &bia_id).await, 1);
+    assert_eq!(
+        call(
+            &app,
+            "DELETE",
+            &format!("/push/devices/{}", token_of("b1a")),
+            Some(&gui),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(devices_of(&db, &bia_id).await, 1);
+    let silenced = call(
+        &app,
+        "PUT",
+        &format!("/channels/{}/mute", sala["id"].as_str().unwrap()),
+        Some(&caio),
+        Some(json!({ "duration": "forever" })),
+    )
+    .await;
+    assert_eq!(silenced.0, StatusCode::OK, "{}", silenced.1);
+
+    let (mut fabi_ws, _) = socket(&url, &fabi).await;
+    emit(
+        &mut fabi_ws,
+        json!({ "type": "presence.set", "status": "dnd" }),
+    )
+    .await;
+    let (mut ana_ws, _) = socket(&url, &ana).await;
+    // Fabi's status reaches the API before Ana enters.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(pushed.lock().unwrap().is_empty());
+
+    emit(&mut ana_ws, join(&sala["id"])).await;
+    event(&mut ana_ws, "voice.joined").await;
+    let got = pushes(&pushed, 2).await;
+    let paths: Vec<_> = got.iter().map(|(path, _, _)| path.clone()).collect();
+    assert_eq!(
+        paths,
+        [
+            format!("/3/device/{}", token_of("b1a")),
+            format!("/3/device/{}", token_of("dead"))
+        ]
+    );
+    let (_, headers, body) = &got[0];
+    assert_eq!(headers["apns-topic"], "dev.noxxie.ios");
+    assert_eq!(headers["apns-push-type"], "alert");
+    assert!(
+        headers["authorization"].starts_with("bearer ")
+            || headers["authorization"].starts_with("Bearer ")
+    );
+    assert_eq!(body["aps"]["alert"]["title"], "Ana entrou em #sala");
+    assert_eq!(body["aps"]["alert"]["body"], "Turma");
+    assert_eq!(body["channelId"], sala["id"]);
+    assert_eq!(body["serverId"], server_id.as_str());
+    // APNs said Eva's token is gone: it is removed.
+    assert_eq!(devices_of(&db, &eva_id).await, 0);
+
+    // Leaving and coming back right away doesn't push again.
+    pushed.lock().unwrap().clear();
+    emit(&mut ana_ws, json!({ "type": "voice.leave" })).await;
+    event(&mut ana_ws, "voice.left").await;
+    emit(&mut ana_ws, join(&sala["id"])).await;
+    event(&mut ana_ws, "voice.joined").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(pushed.lock().unwrap().is_empty());
+
+    // Logging out stops the notifications on that phone.
+    assert_eq!(
+        call(&app, "POST", "/auth/logout", Some(&bia), None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(devices_of(&db, &bia_id).await, 0);
+    // Turning them off removes the phone too.
+    call(
+        &app,
+        "DELETE",
+        &format!("/push/devices/{}", token_of("901")),
+        Some(&gui),
+        None,
+    )
+    .await;
+    assert_eq!(devices_of(&db, &gui_id).await, 0);
+
+    live.abort();
+    assert_eq!(
+        call(
+            &app,
+            "DELETE",
+            &format!("/servers/{server_id}"),
+            Some(&ana),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    for id in [ana_id, bia_id, caio_id, dani_id, eva_id, fabi_id, gui_id] {
+        for sql in [
+            "DELETE FROM channels WHERE created_by = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
+            db.execute(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                [Uuid::parse_str(&id).unwrap().into()],
+            ))
+            .await
+            .unwrap();
+        }
+    }
+}
