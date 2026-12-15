@@ -1,6 +1,13 @@
 use disc_api::{
-    discord::DiscordConfig, google::GoogleConfig, klipy::KlipyConfig, migration::Migrator, router,
-    storage::BucketConfig, turn::CloudflareTurnConfig, AppState,
+    discord::DiscordConfig,
+    google::GoogleConfig,
+    klipy::KlipyConfig,
+    migration::Migrator,
+    push::{Apns, ApnsConfig},
+    router,
+    storage::BucketConfig,
+    turn::CloudflareTurnConfig,
+    AppState,
 };
 use sea_orm::{ConnectOptions, Database};
 use sea_orm_migration::MigratorTrait;
@@ -109,6 +116,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state = state.with_klipy(config);
         }
         None => tracing::warn!("GIFs desativados: defina KLIPY_TOKEN com a chave da API do Klipy."),
+    }
+    match ApnsConfig::from_env().map(Apns::new) {
+        Some(Ok(apns)) => {
+            tracing::info!("Notificações push do iPhone ativas (APNs)");
+            state = state.with_apns(apns);
+        }
+        // A bad key must not take the API down: only the pushes stop.
+        Some(Err(error)) => tracing::error!(error, "Notificações push do iPhone desativadas"),
+        None => tracing::warn!(
+            "Notificações push do iPhone desativadas: defina APNS_KEY_ID, APNS_TEAM_ID e APNS_KEY (ou APNS_KEY_PATH) com a chave .p8 do APNs."
+        ),
     }
     match env::var("RELEASE_NOTIFY_TOKEN") {
         Ok(token) if !token.trim().is_empty() => {

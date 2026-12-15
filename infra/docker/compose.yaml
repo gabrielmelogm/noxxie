@@ -40,6 +40,11 @@ services:
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
       KLIPY_TOKEN: ${KLIPY_TOKEN:-}
       RELEASE_NOTIFY_TOKEN: ${RELEASE_NOTIFY_TOKEN:-}
+      # Push notifications to the iPhone app (APNs); off without them.
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_KEY: ${APNS_KEY:-}
+      APNS_TOPIC: ${APNS_TOPIC:-}
       UPLOADS_DIR: /app/data/uploads
     volumes:
       # Media copied from Discord; must outlive the container.

@@ -634,6 +634,22 @@ impl Hub {
             .collect()
     }
 
+    /// Which of these accounts wouldn't be alerted that someone entered a
+    /// voice room: in a call (on any device), or on "do not disturb".
+    pub(crate) fn busy(
+        &self,
+        users: &std::collections::HashSet<Uuid>,
+    ) -> std::collections::HashSet<Uuid> {
+        let clients = self.clients.lock().unwrap();
+        let statuses = self.statuses.lock().unwrap();
+        clients
+            .values()
+            .filter(|c| users.contains(&c.user.id))
+            .filter(|c| c.voice.is_some() || statuses.get(&c.user.id) == Some(&Status::Dnd))
+            .map(|c| c.user.id)
+            .collect()
+    }
+
     /// A user's presence: offline without a live connection, else the status they chose.
     pub(crate) fn presence(&self, user: Uuid) -> Status {
         let online = self
@@ -1300,6 +1316,8 @@ async fn announce_arrival(
             "channelId": channel.id, "channelName": channel.name, "user": user
         }),
     );
+    // The iPhone app may be closed: the same alert goes as a push notification.
+    crate::push::voice_arrival(state, user, channel, &server, &members);
     Ok(())
 }
 

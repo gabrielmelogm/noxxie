@@ -282,6 +282,24 @@ KLIPY_TOKEN=<chave-da-api-do-klipy>
 - Com **Reduzir movimento** ativo no sistema, GIFs aparecem parados (o quadro estático do Klipy) com um botão para reproduzir, e avatares e banners ficam parados.
 - Sem `KLIPY_TOKEN`, o seletor avisa que os GIFs não estão disponíveis neste servidor.
 
+### Notificações push do iPhone
+
+O app do iPhone (repositório `noxxie-ios`) recebe pelo APNs o mesmo aviso que o desktop mostra quando alguém entra numa sala de voz de um servidor em comum ("Ana entrou em #sala", com o nome do servidor), com o app aberto ou fechado.
+
+```dotenv
+APNS_KEY_ID=<id-da-chave>
+APNS_TEAM_ID=<team-id>
+APNS_KEY=<conteúdo do .p8, com \n no lugar das quebras de linha>
+# ou APNS_KEY_PATH=/caminho/AuthKey_XXXX.p8
+APNS_TOPIC=dev.noxxie.ios
+```
+
+- A chave `.p8` sai de developer.apple.com > Keys, com "Apple Push Notifications service" marcado, e exige o Apple Developer Program. O app também precisa ser assinado com o entitlement `aps-environment`.
+- O app registra o token do aparelho em `PUT /api/push/devices` (`{ "token": "<hex>", "environment": "sandbox" | "production" }`) e o remove em `DELETE /api/push/devices/{token}`. O token fica ligado à sessão: sair da conta para as notificações. Tokens que o APNs recusa (`410`, `BadDeviceToken`) são apagados.
+- Quem recebe: quem vê a sala (membros do servidor, ou só quem tem acesso a um canal privado), menos quem entrou, quem já está numa chamada em qualquer aparelho, quem está em "não perturbe" e quem silenciou o canal. A mesma pessoa entrando de novo na mesma sala em até 2 minutos não gera outro push, e o APNs descarta o aviso depois de 5 minutos sem conseguir entregar.
+- O título segue o idioma da conta (português, inglês ou espanhol), como no desktop.
+- Sem as variáveis, a API só registra no log que as notificações estão desativadas.
+
 ### Arquivos nos chats
 
 O **+** do campo de mensagem (canais de texto, mensagens diretas e chat das salas de voz) anexa arquivos. Também dá para arrastar arquivos para o chat ou colar com Ctrl+V, inclusive um print da área de transferência (Print Screen, Win+Shift+S), que vira `Captura de tela <data e hora>.png`. O Ctrl+V funciona com o foco em qualquer parte do chat, fora de outros campos. Cada arquivo sobe assim que é escolhido, com barra de progresso e porcentagem; o envio da mensagem espera os uploads terminarem, e o X cancela um upload em andamento. A mensagem pode ir só com os arquivos, sem texto.

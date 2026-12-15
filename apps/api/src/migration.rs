@@ -32,7 +32,54 @@ impl MigratorTrait for Migrator {
             Box::new(AccountDeletion),
             Box::new(ServerSecrets),
             Box::new(PrivateChannelsAndMutes),
+            Box::new(PushDevices),
         ]
+    }
+}
+
+struct PushDevices;
+
+impl MigrationName for PushDevices {
+    fn name(&self) -> &str {
+        "m20261215_000027_push_devices"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for PushDevices {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // iPhones that receive push notifications (APNs, see `push.rs`). A
+        // token belongs to one install of the app: signing in with another
+        // account moves it. It goes with the session that registered it, so
+        // logging out (or the session expiring and being removed) stops the
+        // notifications. `environment` says which APNs host knows the token:
+        // `sandbox` for development builds, `production` for the rest. A new
+        // table: the version still running during a deploy never reads it.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            CREATE TABLE push_devices (
+                token text PRIMARY KEY,
+                user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                session_hash varchar(64) NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+                environment text NOT NULL,
+                updated_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX push_devices_user ON push_devices(user_id);
+            CREATE INDEX push_devices_session ON push_devices(session_hash);
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("DROP TABLE push_devices;")
+            .await?;
+        Ok(())
     }
 }
 

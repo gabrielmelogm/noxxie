@@ -252,6 +252,26 @@ pub mod channel_mute {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+pub mod push_device {
+    use sea_orm::entity::prelude::*;
+
+    /// An iPhone that gets push notifications, tied to the session that
+    /// registered it (see `push.rs`).
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "push_devices")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub token: String,
+        pub user_id: Uuid,
+        pub session_hash: String,
+        pub environment: String,
+        pub updated_at: DateTimeUtc,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 pub mod dm_channel {
     use sea_orm::entity::prelude::*;
 

@@ -106,6 +106,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("DELETE", "/channels/{id}/messages/{message}") => per(30, 60),
         ("PUT" | "DELETE", "/channels/{id}/messages/{message}/pin") => per(20, 10),
         ("POST", "/channels/{id}/read") => per(120, 60),
+        // Registering an iPhone writes a row; the app does it once per launch.
+        ("PUT", "/push/devices") | ("DELETE", "/push/devices/{token}") => per(10, 60),
         // A guessed bearer token would publish a fake update notice.
         ("POST", "/releases/notify") => per(5, 60),
         // Each connection subscribes to every event; reconnecting backs off.
@@ -366,6 +368,8 @@ mod tests {
             (Method::DELETE, "/api/channels/{id}/voice/{user}"),
             (Method::POST, "/api/releases/notify"),
             (Method::GET, "/api/realtime"),
+            (Method::PUT, "/api/push/devices"),
+            (Method::DELETE, "/api/push/devices/{token}"),
         ] {
             assert!(rule(&method, path).is_some(), "{method} {path}");
         }

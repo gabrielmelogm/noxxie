@@ -140,6 +140,10 @@ jobs:
           KLIPY_TOKEN: ${{ secrets.KLIPY_TOKEN }}
           # desktop.yml sends it to announce a new app version to open apps.
           RELEASE_NOTIFY_TOKEN: ${{ secrets.RELEASE_NOTIFY_TOKEN }}
+          # Push notifications to the iPhone app; APNS_KEY is the .p8 (PEM).
+          APNS_KEY_ID: ${{ vars.APNS_KEY_ID }}
+          APNS_TEAM_ID: ${{ vars.APNS_TEAM_ID }}
+          APNS_KEY: ${{ secrets.APNS_KEY }}
           FILES_ACCESS_KEY_ID: ${{ secrets.FILES_ACCESS_KEY_ID }}
           FILES_SECRET_ACCESS_KEY: ${{ secrets.FILES_SECRET_ACCESS_KEY }}
           # The Lightsail bucket from noxxie-infra (aws_lightsail_bucket.files).
@@ -160,6 +164,16 @@ jobs:
           }
           sync KLIPY_TOKEN "$KLIPY_TOKEN"
           sync RELEASE_NOTIFY_TOKEN "$RELEASE_NOTIFY_TOKEN"
+          # Without the key the iPhone gets no push notifications. The .env
+          # holds one line per value, so the PEM goes with \n escaped (the
+          # API turns them back into line breaks).
+          if [ -n "$APNS_KEY" ] && [ -n "$APNS_KEY_ID" ] && [ -n "$APNS_TEAM_ID" ]; then
+            sync APNS_KEY_ID "$APNS_KEY_ID"
+            sync APNS_TEAM_ID "$APNS_TEAM_ID"
+            sync APNS_KEY "$(printf '%s' "$APNS_KEY" | awk 'BEGIN { ORS = "\\n" } { print }')"
+          else
+            echo "::warning::APNS_KEY_ID/APNS_TEAM_ID/APNS_KEY are not set; the iPhone app gets no push notifications."
+          fi
           # Without it the backup stays off; no warning needed.
           if [ -n "$BACKUP_AGE_RECIPIENT" ]; then sync BACKUP_AGE_RECIPIENT "$BACKUP_AGE_RECIPIENT"; fi
           # Without the key the API keeps files on the instance's volume.

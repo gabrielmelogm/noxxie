@@ -15,6 +15,7 @@ mod mutes;
 mod presence;
 mod privacy;
 mod profile;
+pub mod push;
 pub mod rate_limit;
 mod reads;
 mod realtime;
@@ -70,6 +71,9 @@ pub struct AppState {
     release_token: Option<Arc<str>>,
     /// Present when request limits are on (see [`rate_limit`]).
     limits: Option<Arc<rate_limit::Limiter>>,
+    /// Present when push notifications to the iPhone app are configured
+    /// (see [`push`]).
+    apns: Option<Arc<push::Apns>>,
 }
 
 impl AppState {
@@ -91,6 +95,7 @@ impl AppState {
             bucket: None,
             release_token: None,
             limits: None,
+            apns: None,
         }
     }
 
@@ -153,6 +158,12 @@ impl AppState {
             config,
             self.http.clone(),
         )));
+        self
+    }
+
+    /// Pushes notifications to the iPhone app through APNs.
+    pub fn with_apns(mut self, apns: push::Apns) -> Self {
+        self.apns = Some(Arc::new(apns));
         self
     }
 
@@ -261,6 +272,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             axum::routing::put(mutes::mute).delete(mutes::unmute),
         )
         .route("/mutes", get(mutes::list))
+        .route("/push/devices", axum::routing::put(push::register))
+        .route(
+            "/push/devices/{token}",
+            axum::routing::delete(push::unregister),
+        )
         .route("/reads", get(reads::list))
         .route("/dms", get(dms::list).post(dms::open))
         .route("/friends", get(friends::list))
