@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 1,
+  "id": "google-agenda",
+  "name": "Google Agenda",
+  "version": "1.1.0",
+  "description": "Cada pessoa liga a própria agenda do Google: /agenda mostra os próximos eventos e /agenda criar cria um.",
+  "author": { "name": "noxxie" },
+  "endpoint": "https://agenda.exemplo.dev:8788/noxxie",
+  "features": {
+    "commands": [
+      {
+        "name": "agenda",
+        "description": "Sua agenda do Google: hoje, amanhã, semana, criar, conectar, ajuda",
+        "descriptionLocalizations": {
+          "en": "Your Google Calendar: today, tomorrow, week, create, connect, help",
+          "es": "Tu calendario de Google: hoy, mañana, semana, crear, conectar, ayuda"
+        },
+        "options": [{
+          "name": "acao", "type": "string", "maxLength": 300,
+          "description": "O que fazer; vazio mostra os próximos 7 dias",
+          "descriptionLocalizations": {
+            "en": "What to do; empty shows the next 7 days",
+            "es": "Qué hacer; vacío muestra los próximos 7 días"
+          }
+        }]
+      }
+    ]
+  }
+}

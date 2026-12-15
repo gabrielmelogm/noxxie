@@ -1,0 +1,4 @@
+node_modules/
+# Tokens das instalações.
+data/
+.env

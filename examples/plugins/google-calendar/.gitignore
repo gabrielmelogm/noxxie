@@ -1,0 +1,6 @@
+node_modules/
+# Tokens das instalações e das contas do Google ligadas.
+data/
+.env
+# Chaves de conta de serviço da versão anterior do plugin.
+service-account*.json

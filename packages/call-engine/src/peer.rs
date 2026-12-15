@@ -94,11 +94,14 @@ impl PeerHandle {
 }
 
 /// Starts the connection's task; must be called inside the engine's runtime.
+/// `listen_only`: a plugin that plays audio in the room. It negotiates like
+/// anyone, but nothing of ours (voice, screen, camera) is ever sent to it.
 pub(crate) fn spawn(
     id: String,
     self_id: String,
     ice_servers: Vec<RTCIceServer>,
     shared: Arc<Shared>,
+    listen_only: bool,
 ) -> PeerHandle {
     let (commands, receiver) = unbounded_channel();
     tokio::spawn(run(
@@ -106,6 +109,7 @@ pub(crate) fn spawn(
         self_id,
         ice_servers,
         shared,
+        listen_only,
         commands.clone(),
         receiver,
     ));
@@ -398,6 +402,8 @@ struct Peer {
     conn: Connection,
     /// Larger ID: waits for the first offer and yields on collisions.
     polite: bool,
+    /// A plugin: we only receive from it (see [`spawn`]).
+    listen_only: bool,
     /// Our offer is out, waiting for the answer.
     offering: bool,
     /// The next offer must carry new ICE credentials.
@@ -586,6 +592,10 @@ impl Peer {
     /// that may have changed what it accepts).
     async fn refresh_sinks(&self) {
         if !self.connected {
+            return;
+        }
+        if self.listen_only {
+            self.shared.hub.set(&self.id, PeerSinks::default());
             return;
         }
         let sinks = PeerSinks {
@@ -800,6 +810,7 @@ async fn run(
     self_id: String,
     ice_servers: Vec<RTCIceServer>,
     shared: Arc<Shared>,
+    listen_only: bool,
     commands: UnboundedSender<PeerCommand>,
     mut receiver: UnboundedReceiver<PeerCommand>,
 ) {
@@ -814,6 +825,7 @@ async fn run(
     };
     let mut peer = Peer {
         polite: self_id > id,
+        listen_only,
         id,
         shared,
         conn,
@@ -1071,8 +1083,8 @@ mod tests {
             };
             let a = Shared::detached(sink("a"));
             let b = Shared::detached(sink("b"));
-            let peer_a = spawn("b".into(), "a".into(), vec![], a.clone());
-            let peer_b = spawn("a".into(), "b".into(), vec![], b.clone());
+            let peer_a = spawn("b".into(), "a".into(), vec![], a.clone(), false);
+            let peer_b = spawn("a".into(), "b".into(), vec![], b.clone(), false);
 
             let (frames_a, from_a) = unbounded_channel::<EncodedFrame>();
             tokio::spawn(a.hub.clone().run(from_a, |_| {}));
@@ -1294,6 +1306,82 @@ mod tests {
 
             peer_a.send(PeerCommand::Close);
             peer_b.send(PeerCommand::Close);
+        });
+    }
+
+    /// A plugin's peer: we hear what it plays, and it never gets our voice.
+    #[test]
+    fn a_listen_only_peer_receives_nothing_of_ours() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (to_test, mut events) = unbounded_channel::<(&'static str, CallEvent)>();
+            let sink = |name: &'static str| {
+                let to_test = to_test.clone();
+                Arc::new(move |event| {
+                    let _ = to_test.send((name, event));
+                }) as crate::engine::EventSink
+            };
+            let person = Shared::detached(sink("person"));
+            let plugin = Shared::detached(sink("plugin"));
+            // The person sees "plugin" as listen-only; the plugin's side is a normal peer.
+            let to_plugin = spawn("plugin".into(), "person".into(), vec![], person.clone(), true);
+            let to_person = spawn("person".into(), "plugin".into(), vec![], plugin.clone(), false);
+
+            let (frames_person, from_person) = unbounded_channel::<EncodedFrame>();
+            tokio::spawn(person.hub.clone().run(from_person, |_| {}));
+            let (frames_plugin, from_plugin) = unbounded_channel::<EncodedFrame>();
+            tokio::spawn(plugin.hub.clone().run(from_plugin, |_| {}));
+            let mut encoder =
+                opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+            let tone: Vec<f32> = (0..960)
+                .map(|i| 0.3 * (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin())
+                .collect();
+            let mut packet = [0_u8; 1500];
+
+            let mut connected = (false, false);
+            let mut heard_since: Option<tokio::time::Instant> = None;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            let mut ticker = tokio::time::interval(Duration::from_millis(20));
+            loop {
+                tokio::select! {
+                    Some((from, event)) = events.recv() => match (from, event) {
+                        ("person", CallEvent::Signal { data, .. }) => to_person.send(PeerCommand::Remote(data)),
+                        ("plugin", CallEvent::Signal { data, .. }) => to_plugin.send(PeerCommand::Remote(data)),
+                        ("person", CallEvent::PeerState { state, .. }) => connected.0 |= state == "connected",
+                        ("plugin", CallEvent::PeerState { state, .. }) => connected.1 |= state == "connected",
+                        (_, CallEvent::Error { message }) => panic!("call error: {message}"),
+                        _ => {}
+                    },
+                    _ = ticker.tick() => {
+                        // Both talk all along.
+                        for frames in [&frames_person, &frames_plugin] {
+                            let size = encoder.encode_float(&tone, &mut packet).unwrap();
+                            let _ = frames.send(EncodedFrame {
+                                kind: Kind::Audio,
+                                data: Bytes::copy_from_slice(&packet[..size]),
+                                duration: Duration::from_millis(20),
+                            });
+                        }
+                        if connected == (true, true) && person.levels.speaking(true) == ["plugin"] {
+                            let since = *heard_since.get_or_insert_with(tokio::time::Instant::now);
+                            // The plugin never hears the person, however long it plays.
+                            assert!(plugin.levels.speaking(true).is_empty(), "the plugin heard the person");
+                            if since.elapsed() > Duration::from_secs(2) {
+                                break;
+                            }
+                        }
+                    }
+                    _ = tokio::time::sleep_until(deadline) => {
+                        panic!("timed out: connected {connected:?}, person hears {:?}", person.levels.speaking(true));
+                    }
+                }
+            }
+            to_plugin.send(PeerCommand::Close);
+            to_person.send(PeerCommand::Close);
         });
     }
 }

@@ -28,10 +28,10 @@ mod reactions;
 use reactions::Reaction;
 
 #[derive(Clone)]
-struct Event {
-    recipients: Vec<Uuid>,
-    payload: Value,
-    close: bool,
+pub(crate) struct Event {
+    pub recipients: Vec<Uuid>,
+    pub payload: Value,
+    pub close: bool,
 }
 
 struct Client {
@@ -41,6 +41,9 @@ struct Client {
     voice: Option<Voice>,
     /// Channels this connection was allowed to type in, and who sees it.
     typing: HashMap<Uuid, Scope>,
+    /// Set on a plugin's connection: the installation it acts for. `user` is
+    /// then the plugin as its messages show it.
+    installation: Option<Uuid>,
 }
 
 /// Who can see activity in a channel.
@@ -58,6 +61,14 @@ const TYPING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Open connections an account may keep at once (app, browser tabs, devices).
 const MAX_CONNECTIONS_PER_USER: usize = 10;
+
+/// Open connections one plugin installation may keep at once.
+const MAX_CONNECTIONS_PER_INSTALLATION: usize = 2;
+
+/// What [`Hub::revoke`] looks for to close an installation's connections.
+fn plugin_session(installation: Uuid) -> String {
+    format!("plugin:{installation}")
+}
 
 #[derive(Clone)]
 struct Voice {
@@ -274,7 +285,9 @@ impl Hub {
         self.emit(vec![id], payload, false);
     }
 
-    /// The server's audience, limited to these accounts when given.
+    /// The server's audience, limited to these accounts when given. Never a
+    /// plugin: being in a call doesn't let it follow the server (messages,
+    /// members), which takes the features for it.
     fn audience_of(
         clients: &HashMap<Uuid, Client>,
         server: Uuid,
@@ -282,6 +295,7 @@ impl Hub {
     ) -> Vec<Uuid> {
         clients
             .iter()
+            .filter(|(_, c)| c.installation.is_none())
             .filter(|(_, c)| {
                 c.watching == Some(server) || c.voice.as_ref().is_some_and(|v| v.server == server)
             })
@@ -384,8 +398,19 @@ impl Hub {
 
     fn changed(&self, clients: &HashMap<Uuid, Client>, voice: &Voice) {
         self.prune_boards(clients);
+        let mut recipients = self.channel_audience(clients, voice.server, voice.channel);
+        // A plugin follows only the room it plays in.
+        recipients.extend(
+            clients
+                .iter()
+                .filter(|(_, c)| {
+                    c.installation.is_some()
+                        && c.voice.as_ref().is_some_and(|v| v.channel == voice.channel)
+                })
+                .map(|(id, _)| *id),
+        );
         self.emit(
-            self.channel_audience(clients, voice.server, voice.channel),
+            recipients,
             json!({
                 "type": "voice.participants", "serverId": voice.server, "channelId": voice.channel,
                 "participants": Self::participants(clients, voice.channel)
@@ -612,10 +637,14 @@ impl Hub {
         self.emit(recipients, payload, false);
     }
 
-    /// Sends to every live connection; returns how many there are.
+    /// Sends to every person's live connection; returns how many there are.
     pub(crate) fn publish_all(&self, payload: Value) -> usize {
         let clients = self.clients.lock().unwrap();
-        let recipients: Vec<_> = clients.keys().copied().collect();
+        let recipients: Vec<_> = clients
+            .iter()
+            .filter(|(_, c)| c.installation.is_none())
+            .map(|(id, _)| *id)
+            .collect();
         let count = recipients.len();
         self.emit(recipients, payload, false);
         count
@@ -778,6 +807,7 @@ impl Hub {
         }
         let recipients = clients
             .iter()
+            .filter(|(_, c)| c.installation.is_none())
             .filter(|(_, c)| {
                 c.user.id == user.id
                     || c.watching.is_some_and(|s| servers.contains(&s))
@@ -924,6 +954,12 @@ impl Hub {
     ) -> ApiResult<bool> {
         let mut clients = self.clients.lock().unwrap();
         let user = clients.get(&id).ok_or_else(ApiError::unauthorized)?.user.id;
+        // A plugin read the room as public, but it became private meanwhile.
+        if clients.get(&id).is_some_and(|c| c.installation.is_some())
+            && !self.sees(user, channel.id)
+        {
+            return Err(crate::privacy::not_found());
+        }
         let others = clients
             .values()
             .filter(|c| {
@@ -934,9 +970,11 @@ impl Hub {
             return Err(ApiError::bad("Este canal de voz está cheio."));
         }
         // One active voice membership per account, including other tabs/devices.
+        // A plugin installed on several servers is in each one apart.
+        let plugin = clients.get(&id).is_some_and(|c| c.installation.is_some());
         let old: Vec<_> = clients
             .iter_mut()
-            .filter(|(_, c)| c.user.id == user)
+            .filter(|(peer, c)| c.user.id == user && (!plugin || **peer == id))
             .filter_map(|(peer, c)| c.voice.take().map(|voice| (*peer, voice)))
             .collect();
         // Moving to another device in the same room is not a new arrival.
@@ -1120,6 +1158,88 @@ impl Hub {
             false,
         );
         true
+    }
+
+    /// Adds a plugin's connection; false when its installation already has
+    /// [`MAX_CONNECTIONS_PER_INSTALLATION`] open.
+    pub(crate) fn connect_plugin(&self, id: Uuid, plugin: UserView, installation: Uuid) -> bool {
+        let mut clients = self.clients.lock().unwrap();
+        let open = clients
+            .values()
+            .filter(|c| c.installation == Some(installation))
+            .count();
+        if open >= MAX_CONNECTIONS_PER_INSTALLATION {
+            return false;
+        }
+        clients.insert(
+            id,
+            Client {
+                user: plugin,
+                session: plugin_session(installation),
+                watching: None,
+                voice: None,
+                typing: HashMap::new(),
+                installation: Some(installation),
+            },
+        );
+        true
+    }
+
+    /// Closes an installation's connections (removed, or its token revoked),
+    /// taking the plugin out of any voice room.
+    pub(crate) fn revoke_installation(&self, installation: Uuid) {
+        self.revoke(&plugin_session(installation));
+    }
+
+    /// Sends to an installation's connections; false when none is open.
+    pub(crate) fn deliver_to_installation(&self, installation: Uuid, payload: Value) -> bool {
+        let clients = self.clients.lock().unwrap();
+        let recipients: Vec<_> = clients
+            .iter()
+            .filter(|(_, c)| c.installation == Some(installation))
+            .map(|(id, _)| *id)
+            .collect();
+        if recipients.is_empty() {
+            return false;
+        }
+        self.emit(recipients, payload, false);
+        true
+    }
+
+    /// The voice room this person is talking in on this server, if any.
+    pub(crate) fn user_room(&self, user: Uuid, server: Uuid) -> Option<Uuid> {
+        let clients = self.clients.lock().unwrap();
+        clients
+            .values()
+            .filter(|c| c.user.id == user && c.installation.is_none())
+            .find_map(|c| c.voice.as_ref().filter(|v| v.server == server))
+            .map(|v| v.channel)
+    }
+
+    /// A plugin enters a voice room of its server: it only plays audio, so
+    /// it shows as deafened and nobody's microphone is sent to it.
+    pub(crate) fn join_plugin(&self, id: Uuid, channel: channel::Model) -> ApiResult<()> {
+        self.join(id, channel, false, true, false).map(|_| ())
+    }
+
+    pub(crate) fn leave_room(&self, id: Uuid) {
+        self.leave(id);
+    }
+
+    pub(crate) fn relay_signal(&self, id: Uuid, target: Uuid, data: Value) -> ApiResult<()> {
+        self.signal(id, target, data)
+    }
+
+    pub(crate) fn pong(&self, id: Uuid) {
+        self.direct(id, json!({ "type": "pong" }));
+    }
+
+    pub(crate) fn drop_connection(&self, id: Uuid) {
+        self.disconnect(id);
+    }
+
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
     }
 
     fn signal(&self, id: Uuid, target: Uuid, data: Value) -> ApiResult<()> {
@@ -1510,6 +1630,7 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             watching: None,
             voice: None,
             typing: HashMap::new(),
+            installation: None,
         },
     ) else {
         // Each connection receives every event; an account doesn't need more.
@@ -1630,6 +1751,12 @@ pub(crate) async fn ice_config(
     State(state): State<AppState>,
     Extension(user): Extension<UserView>,
 ) -> ApiResult<Json<Value>> {
+    ice_servers(&state, &user).await
+}
+
+/// STUN and TURN servers for a call participant (a person, or a plugin's
+/// installation): Cloudflare's TURN when configured, else our own.
+pub(crate) async fn ice_servers(state: &AppState, user: &UserView) -> ApiResult<Json<Value>> {
     if let Some(turn) = &state.turn {
         match turn.ice_servers().await {
             Ok(servers) => return Ok(Json(json!({ "iceServers": servers }))),
@@ -1639,7 +1766,7 @@ pub(crate) async fn ice_config(
             ),
         }
     }
-    own_ice_config(&user)
+    own_ice_config(user)
 }
 
 /// `STUN_URL` plus, when `TURN_URLS` is set, TURN REST credentials signed
@@ -1697,6 +1824,7 @@ mod tests {
                 watching: None,
                 voice: None,
                 typing: HashMap::new(),
+                installation: None,
             },
         );
         id
@@ -1717,6 +1845,7 @@ mod tests {
                 watching: None,
                 voice: None,
                 typing: HashMap::new(),
+                installation: None,
             };
             hub.connect(None, session).map(|(_, first)| first)
         };
@@ -1743,6 +1872,7 @@ mod tests {
             watching: None,
             voice: None,
             typing: HashMap::new(),
+            installation: None,
         }
     }
 
@@ -1832,6 +1962,40 @@ mod tests {
             source: "local".into(),
             private: false,
         }
+    }
+
+    #[test]
+    fn a_plugin_in_a_call_hears_only_its_own_room() {
+        let hub = Hub::new();
+        let mut events = hub.events.subscribe();
+        let server = Uuid::new_v4();
+        let (playing, other) = (room(server), room(server));
+        let (listener, talker) = (client(&hub, Uuid::new_v4()), Uuid::new_v4());
+        let elsewhere = client(&hub, talker);
+        let plugin = Uuid::new_v4();
+        assert!(hub.connect_plugin(plugin, person(Uuid::new_v4()), Uuid::new_v4()));
+        hub.join_plugin(plugin, playing.clone()).unwrap();
+        while events.try_recv().is_ok() {}
+
+        // Who enters its room reaches it; who enters another one doesn't.
+        hub.join(listener, playing.clone(), false, false, false)
+            .unwrap();
+        let participants = emitted(&mut events, "voice.participants");
+        assert_eq!(participants[0].0, sorted(vec![listener, plugin]));
+        hub.join(elsewhere, other, false, false, false).unwrap();
+        let participants = emitted(&mut events, "voice.participants");
+        assert_eq!(participants[0].0, sorted(vec![listener, elsewhere]));
+
+        // Nor does anything else about the server: messages, members,
+        // typing (even in its room) and profiles.
+        hub.publish_server(server, json!({ "type": "message.updated" }));
+        let edited = emitted(&mut events, "message.updated");
+        assert_eq!(edited[0].0, sorted(vec![listener, elsewhere]));
+        assert!(hub.typing(elsewhere, playing.id, Scope::Server(server)));
+        assert_eq!(emitted(&mut events, "typing")[0].0, vec![listener]);
+        hub.profile_updated(&person(talker), &[server]);
+        let updated = emitted(&mut events, "user.updated");
+        assert_eq!(updated[0].0, sorted(vec![listener, elsewhere]));
     }
 
     #[test]

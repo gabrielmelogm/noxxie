@@ -25,6 +25,8 @@ export default {
   pageThemesKeywords: "colores claro oscuro sistema importar apariencia",
   pageShortcuts: "Atajos",
   pageShortcutsKeywords: "atajo atajos teclado tecla teclas shortcut combinación",
+  pagePlugins: "Mis plugins",
+  pagePluginsKeywords: "plugins desarrollar crear manifiesto comandos bot integración clave",
   pageWhatsNew: "Novedades",
   pageWhatsNewKeywords: "novedades changelog actualización versión qué cambió",
   themesLede: "Elige cómo se ve noxxie. El tema solo cambia los colores; las fuentes y los tamaños siguen iguales.",

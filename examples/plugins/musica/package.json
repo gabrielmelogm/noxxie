@@ -1,0 +1,16 @@
+{
+  "name": "noxxie-plugin-musica",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plugin de exemplo do noxxie: toca músicas do Audius nas salas de voz com /tocar.",
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.mjs",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "werift": "0.27.0",
+    "ws": "8.23.0"
+  }
+}

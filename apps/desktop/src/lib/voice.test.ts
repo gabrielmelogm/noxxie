@@ -368,6 +368,37 @@ describe("voice lifecycle", () => {
     voice.dispose();
     expect(peer.close).toHaveBeenCalledOnce();
   });
+
+  it("only receives from a plugin playing in the room", async () => {
+    const media = stream();
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      getUserMedia: vi.fn().mockResolvedValue(media.media),
+      enumerateDevices: vi.fn().mockResolvedValue([]), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const peers: { addTrack: ReturnType<typeof vi.fn>; addTransceiver: ReturnType<typeof vi.fn> }[] = [];
+    class FakePeer {
+      remoteDescription = null;
+      signalingState = "stable";
+      connectionState = "new";
+      addTrack = vi.fn();
+      addTransceiver = vi.fn();
+      close = vi.fn();
+      constructor() { peers.push(this); }
+    }
+    vi.stubGlobal("RTCPeerConnection", FakePeer);
+    const { voice, event } = setup();
+    await voice.join(channel);
+    const bot = (peerId: string) => ({ ...participant, peerId, user: { id: "plugin-1", name: "Música", plugin: true }, deafened: true });
+    // "self" < "z-bot": we make the first offer, so we need an audio line to receive on.
+    event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant, bot("z-bot"), bot("a-bot")] });
+    expect(peers).toHaveLength(2);
+    for (const peer of peers) expect(peer.addTrack).not.toHaveBeenCalled();
+    expect(peers[0].addTransceiver).toHaveBeenCalledWith("audio", { direction: "recvonly" });
+    // The plugin with the smaller ID offers: we only answer its audio line.
+    expect(peers[1].addTransceiver).not.toHaveBeenCalled();
+    voice.dispose();
+  });
 });
 
 describe("call resume after the API restarts", () => {
@@ -1323,12 +1354,22 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     return { ...call, engine };
   }
 
+  it("sends none of our media to a plugin playing in the room", async () => {
+    const { event, engine, voice } = await inNativeCall();
+    event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [
+      participant, { ...participant, peerId: "remote" },
+      { ...participant, peerId: "bot", user: { id: "plugin-1", name: "Música", plugin: true }, deafened: true },
+    ] });
+    expect(engine.peers).toHaveBeenLastCalledWith("self", ["remote", "bot"], ["bot"]);
+    voice.dispose();
+  });
+
   it("joins through the engine and relays its signaling both ways", async () => {
     const { voice, send, event, engine } = await inNativeCall();
     expect(engine.join).toHaveBeenCalledWith(expect.objectContaining({ iceServers: [], inputId: "", muted: false, deafened: false }), expect.any(Function));
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: false, deafened: false });
-    expect(engine.peers).toHaveBeenLastCalledWith("self", ["remote"]);
+    expect(engine.peers).toHaveBeenLastCalledWith("self", ["remote"], []);
     expect(voice.getSnapshot().status).toBe("connecting");
 
     const offer = { description: { type: "offer" as const, sdp: "v=0\r\n" } };
@@ -1430,7 +1471,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     expect(engine.frame).toHaveBeenLastCalledWith("remote", "screen");
     event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: [participant] });
     expect(voice.getSnapshot().remoteScreens).toEqual({});
-    expect(engine.peers).toHaveBeenLastCalledWith("self", []);
+    expect(engine.peers).toHaveBeenLastCalledWith("self", [], []);
     voice.dispose();
   });
   it("sends the camera with the background effect as frames the page draws", async () => {
