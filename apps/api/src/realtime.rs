@@ -285,7 +285,9 @@ impl Hub {
         self.emit(vec![id], payload, false);
     }
 
-    /// The server's audience, limited to these accounts when given.
+    /// The server's audience, limited to these accounts when given. Never a
+    /// plugin: being in a call doesn't let it follow the server (messages,
+    /// members), which takes the features for it.
     fn audience_of(
         clients: &HashMap<Uuid, Client>,
         server: Uuid,
@@ -293,6 +295,7 @@ impl Hub {
     ) -> Vec<Uuid> {
         clients
             .iter()
+            .filter(|(_, c)| c.installation.is_none())
             .filter(|(_, c)| {
                 c.watching == Some(server) || c.voice.as_ref().is_some_and(|v| v.server == server)
             })
@@ -395,8 +398,19 @@ impl Hub {
 
     fn changed(&self, clients: &HashMap<Uuid, Client>, voice: &Voice) {
         self.prune_boards(clients);
+        let mut recipients = self.channel_audience(clients, voice.server, voice.channel);
+        // A plugin follows only the room it plays in.
+        recipients.extend(
+            clients
+                .iter()
+                .filter(|(_, c)| {
+                    c.installation.is_some()
+                        && c.voice.as_ref().is_some_and(|v| v.channel == voice.channel)
+                })
+                .map(|(id, _)| *id),
+        );
         self.emit(
-            self.channel_audience(clients, voice.server, voice.channel),
+            recipients,
             json!({
                 "type": "voice.participants", "serverId": voice.server, "channelId": voice.channel,
                 "participants": Self::participants(clients, voice.channel)
@@ -793,6 +807,7 @@ impl Hub {
         }
         let recipients = clients
             .iter()
+            .filter(|(_, c)| c.installation.is_none())
             .filter(|(_, c)| {
                 c.user.id == user.id
                     || c.watching.is_some_and(|s| servers.contains(&s))
@@ -1947,6 +1962,40 @@ mod tests {
             source: "local".into(),
             private: false,
         }
+    }
+
+    #[test]
+    fn a_plugin_in_a_call_hears_only_its_own_room() {
+        let hub = Hub::new();
+        let mut events = hub.events.subscribe();
+        let server = Uuid::new_v4();
+        let (playing, other) = (room(server), room(server));
+        let (listener, talker) = (client(&hub, Uuid::new_v4()), Uuid::new_v4());
+        let elsewhere = client(&hub, talker);
+        let plugin = Uuid::new_v4();
+        assert!(hub.connect_plugin(plugin, person(Uuid::new_v4()), Uuid::new_v4()));
+        hub.join_plugin(plugin, playing.clone()).unwrap();
+        while events.try_recv().is_ok() {}
+
+        // Who enters its room reaches it; who enters another one doesn't.
+        hub.join(listener, playing.clone(), false, false, false)
+            .unwrap();
+        let participants = emitted(&mut events, "voice.participants");
+        assert_eq!(participants[0].0, sorted(vec![listener, plugin]));
+        hub.join(elsewhere, other, false, false, false).unwrap();
+        let participants = emitted(&mut events, "voice.participants");
+        assert_eq!(participants[0].0, sorted(vec![listener, elsewhere]));
+
+        // Nor does anything else about the server: messages, members,
+        // typing (even in its room) and profiles.
+        hub.publish_server(server, json!({ "type": "message.updated" }));
+        let edited = emitted(&mut events, "message.updated");
+        assert_eq!(edited[0].0, sorted(vec![listener, elsewhere]));
+        assert!(hub.typing(elsewhere, playing.id, Scope::Server(server)));
+        assert_eq!(emitted(&mut events, "typing")[0].0, vec![listener]);
+        hub.profile_updated(&person(talker), &[server]);
+        let updated = emitted(&mut events, "user.updated");
+        assert_eq!(updated[0].0, sorted(vec![listener, elsewhere]));
     }
 
     #[test]
