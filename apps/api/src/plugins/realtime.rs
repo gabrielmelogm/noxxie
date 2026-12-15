@@ -18,7 +18,7 @@ use tokio::time::{interval, timeout, Duration};
 enum PluginCommand {
     #[serde(rename = "ping")]
     Ping,
-    /// Enters a voice room of the installation's server.
+    /// Enters a voice room of the installation's server (not a private one).
     #[serde(rename = "voice.join", rename_all = "camelCase")]
     Join { channel_id: Uuid },
     #[serde(rename = "voice.leave")]
@@ -71,12 +71,16 @@ async fn command(
             let channel = channel::Entity::find_by_id(channel_id)
                 .one(&state.db)
                 .await?
-                .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Canal não encontrado.".into()))?;
+                .ok_or_else(crate::privacy::not_found)?;
             if channel.server_id != Some(installation.server) {
                 return Err(ApiError(
                     StatusCode::FORBIDDEN,
                     "Este plugin não tem acesso a este canal.".into(),
                 ));
+            }
+            // Private rooms don't exist for plugins.
+            if channel.private {
+                return Err(crate::privacy::not_found());
             }
             if channel.kind != "voice" {
                 return Err(ApiError::bad("Escolha uma sala de voz."));

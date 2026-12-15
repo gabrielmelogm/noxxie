@@ -10,6 +10,14 @@ export interface MenuItem {
   icon?: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
   onSelect: () => void;
   danger?: boolean;
+  /** Short text at the right, like when a choice ends ("até 22:30"). */
+  hint?: string;
+}
+
+/** A title over a group of items, or a note under it: text, not a choice. */
+export interface MenuText {
+  text: string;
+  kind: "heading" | "note";
 }
 
 /** A slider inside the menu (like a person's volume); the menu stays open while it moves. */
@@ -28,7 +36,7 @@ export interface MenuSlider {
 /** A line between groups of items. */
 export const SEPARATOR = "separator";
 
-type Kept = MenuItem | MenuSlider | typeof SEPARATOR;
+type Kept = MenuItem | MenuSlider | MenuText | typeof SEPARATOR;
 
 /** Items left out (`false`, `null`) are dropped, as are separators at the ends or in a row. */
 export type MenuEntry = Kept | false | null | undefined;
@@ -170,10 +178,12 @@ function ContextMenu({ x, y, label, items, trigger, header, onClose }: OpenMenu 
     {items.map((item, index) => item === SEPARATOR
       ? <div key={`separator-${index}`} role="separator" className="context-menu-separator" />
       : "slider" in item ? <SliderRow key={item.label} item={item} />
+      : "text" in item ? <div key={`${item.kind}-${item.text}`} className={`context-menu-${item.kind}`} role="presentation">{item.text}</div>
       : <button key={item.label} type="button" role="menuitem" tabIndex={-1} className={item.danger ? "danger" : ""}
         onPointerEnter={event => event.currentTarget.focus()}
         onClick={() => { dismiss(); item.onSelect(); }}>
         {item.icon && <item.icon size={16} aria-hidden={true} />}<span>{item.label}</span>
+        {item.hint && <small className="context-menu-hint">{item.hint}</small>}
       </button>)}
   </div>, trigger?.closest("dialog[open]") ?? document.body);
 }

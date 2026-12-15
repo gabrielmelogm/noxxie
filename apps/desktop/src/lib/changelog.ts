@@ -24,6 +24,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.1.0-beta.8",
+    date: "2026-12-11",
+    added: [
+      {
+        "pt-BR": "Agora você pode criar canais e salas de voz privados, que só os cargos e as pessoas que você escolher conseguem ver e entrar.",
+        en: "You can now create private channels and voice rooms that only the roles and people you choose can see and join.",
+        es: "Ahora puedes crear canales y salas de voz privados, que solo los roles y las personas que elijas pueden ver y entrar.",
+      },
+      {
+        "pt-BR": "Agora você pode silenciar um canal por 8 horas, 1 dia, 7 dias ou até reativar, clicando nele com o botão direito. Menções diretas a você continuam avisando.",
+        en: "You can now mute a channel for 8 hours, 1 day, 7 days or until you turn it back on, by right-clicking it. Direct mentions of you still notify you.",
+        es: "Ahora puedes silenciar un canal por 8 horas, 1 día, 7 días o hasta que lo reactives, haciendo clic derecho sobre él. Las menciones directas a ti siguen avisándote.",
+      },
+    ],
+  },
+  {
     version: "0.1.0-beta.7",
     date: "2026-12-10",
     added: [

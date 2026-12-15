@@ -403,6 +403,10 @@ pub(crate) async fn leave(
         serde_json::json!({ "type": "server.left", "serverId": id, "serverName": server.name }),
     );
     state.realtime.remove_from_server(id, Some(user.id));
+    // The new owner sees every private channel.
+    if owner {
+        crate::privacy::resync_if_private(&state, id).await?;
+    }
     if let Some((channel, row)) = notice {
         let view = crate::messages::view_one(&state.db, row).await?;
         crate::messages::publish_to_members(&state, id, &channel, &view).await?;
@@ -411,7 +415,8 @@ pub(crate) async fn leave(
 }
 
 /// The server's first text channel, where notices go, as clients show it.
-/// Channels still being imported from Discord are skipped.
+/// Channels still being imported from Discord, and private ones (not
+/// everyone sees them), are skipped.
 async fn general_channel(
     state: &AppState,
     tx: &sea_orm::DatabaseTransaction,
@@ -421,6 +426,7 @@ async fn general_channel(
     Ok(channel::Entity::find()
         .filter(channel::Column::ServerId.eq(server))
         .filter(channel::Column::Kind.eq("text"))
+        .filter(channel::Column::Private.eq(false))
         .order_by_asc(channel::Column::CreatedAt)
         .order_by_asc(channel::Column::Id)
         .all(tx)

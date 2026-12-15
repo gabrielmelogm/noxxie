@@ -110,3 +110,27 @@ describe("typing label", () => {
     expect(typingLabel([friend, { name: "Bruno" }, { name: "Caio" }])).toBe("Várias pessoas estão digitando…");
   });
 });
+
+describe("silenced channels", () => {
+  it("count on the server's badge only where a message names the user", async () => {
+    vi.spyOn(api, "reads").mockResolvedValue([
+      { channelId: "geral", serverId: "server-1", lastReadId: "10", unread: 2 },
+      { channelId: "memes", serverId: "server-1", lastReadId: "10", unread: 5 },
+    ]);
+    vi.spyOn(api, "markRead").mockResolvedValue({ channelId: "", lastReadId: "" });
+    const live = realtime();
+    const muted = new Set(["memes"]);
+    const hook = renderHook(() => useUnread(live.client, 1, { userId: me.id, muted }));
+    await waitFor(() => expect(hook.result.current.serverUnread["server-1"]).toBe(2));
+    // The channel's own count stays: the list still shows what is new there.
+    expect(hook.result.current.counts.memes).toBe(5);
+    live.emit({ type: "message.created", message: chat("20", "memes"), serverId: "server-1" });
+    expect(hook.result.current.serverUnread["server-1"]).toBe(2);
+    live.emit({ type: "message.created", message: { ...chat("21", "memes"), content: `<@${me.id}> oi` }, serverId: "server-1" });
+    expect(hook.result.current.serverUnread["server-1"]).toBe(3);
+    expect(hook.result.current.mentions.memes).toBe(1);
+    // Read: the mention is gone too.
+    act(() => hook.result.current.markRead("memes", "21"));
+    expect(hook.result.current.serverUnread["server-1"]).toBe(2);
+  });
+});

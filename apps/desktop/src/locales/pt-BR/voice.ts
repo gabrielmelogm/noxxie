@@ -180,6 +180,7 @@ export default {
   callReplaced: "Sua chamada foi aberta em outra aba ou dispositivo.",
   movedYou: "{name} moveu você para {room}.",
   disconnectedYou: "{name} desconectou você da chamada.",
+  lostRoomAccess: "Você saiu de {room}: seu acesso a essa sala privada foi removido.",
   screenTakenByTest: "O teste de compartilhamento de tela assumiu a captura.",
   screenTakenByCall: "O compartilhamento de tela da chamada assumiu a captura.",
   screenSendUnsupported: "Este ambiente não consegue enviar a tela pela chamada.",

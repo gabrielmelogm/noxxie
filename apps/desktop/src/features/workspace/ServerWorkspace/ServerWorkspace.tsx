@@ -24,6 +24,7 @@ import { useRealtime } from "@/hooks/useRealtime";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { isCompact, useCompact } from "@/hooks/useCompact";
 import { synced } from "@/lib/realtime";
+import { useMutes } from "@/hooks/useMutes";
 import { useUnread } from "@/hooks/useUnread";
 import { useVoice } from "@/hooks/useVoice";
 import { GameOverlayHost } from "@/hooks/useGameOverlay";
@@ -161,7 +162,8 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     if (view === "dms" && dialog && !dialog.contains(document.activeElement)) dialog.focus();
   }, [view]);
   const [dmExpanded, setDmExpanded] = useState(false);
-  const unread = useUnread(realtime.client, serverSync, { userId: user.id });
+  const mutes = useMutes(realtime.client, accountSync);
+  const unread = useUnread(realtime.client, serverSync, { userId: user.id, muted: mutes.muted });
   const server = servers.find(s => s.id === selected);
   const rolesValue = useMemo<ServerRoles | null>(() => {
     if (!server) return null;
@@ -229,6 +231,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     viewingChannelId: compact && (view === "dms" ? dmPane : pane) === "list" ? null
       : view === "dms" ? conversation?.channel.id ?? null : view === "server" && channel && channel.type !== "dm" ? channel.id : null,
     channels,
+    muted: mutes.muted,
   });
 
   useEffect(() => realtime.client.onEvent(event => {
@@ -239,6 +242,13 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       setChannels(current => current.map(c => c.id === event.channel.id ? { ...c, ...event.channel } : c));
     }
     if (event.type === "channel.deleted" && event.serverId === selected) dropChannel(event.channelId);
+    // Who sees the private channels changed: some may appear, others go away.
+    if (event.type === "channels.changed" && event.serverId === selected) {
+      void api.channels(event.serverId).then(result => {
+        for (const gone of channelsRef.current.filter(c => !result.some(r => r.id === c.id))) dropChannel(gone.id);
+        setChannels(current => result.map(next => ({ ...current.find(c => c.id === next.id), ...next })));
+      }).catch(() => {});
+    }
     // An imported channel opens for messages when its import is done.
     if (event.type === "discord.import" && event.serverId === selected) {
       const readOnly = event.import.phase === "history";
@@ -621,6 +631,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       onCreate={managesChannels ? type => setDialog({ kind: "channel", server, channelType: type }) : undefined}
       onEdit={managesChannels ? next => setDialog({ kind: "edit-channel", server, channel: next }) : undefined}
       onDelete={managesChannels ? next => setDeletingChannel({ channel: next, busy: false, error: "" }) : undefined}
+      mutes={mutes.active} onMute={(next, duration) => mutes.mute(next.id, duration)} onUnmute={next => mutes.unmute(next.id)}
       onInvite={selfAccess && can(selfAccess, "createInvite") ? () => setDialog({ kind: "invite", server }) : undefined} onReload={() => setChannelReload(n => n + 1)}
       onSettings={selfAccess && settingsPages(selfAccess).length ? () => setServerSettingsOpen(true) : undefined} /> : <aside className="sidebar">
       <div className="sidebar-title"><h2>{t("yourSpace")}</h2></div>
@@ -636,6 +647,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
         channelError && !channel ? <div className="empty-state"><p role="alert">{channelError}</p><button className="button secondary" onClick={() => setChannelReload(n => n + 1)}>{tc("retry")}</button></div>
         : channelLoading && !channel ? <div className="empty-state" role="status">{t("loadingChannels")}</div>
         : channel?.type === "text" ? <main className="channel-main"><ChannelHeader channel={channel} memberCount={members.members.length}
+          mute={mutes.active[channel.id]} onUnmute={() => void mutes.unmute(channel.id).catch(() => {})}
           tab={pinsOpen === channel.id ? "pins" : "chat"} onTab={tab => setPinsOpen(tab === "pins" ? channel.id : null)} pinCount={pins.pins.length}
           detailsOpen={detailsOpen} onDetails={() => setDetailsOpen(open => !open)} back={backToChannels} />
           {pinsOpen === channel.id ? <PinnedMessages channel={channel} pins={pins} self={user}
@@ -730,6 +742,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       onOpen={id => { setSelected(id); show("server"); }} onDone={() => setOnboarding(null)} />}
     {dialog && !loading && <ServerDialog mode={dialog} realtime={realtime.client} onClose={() => setDialog(null)} onServer={acceptServer}
       friends={friends.friends} memberIds={dialog.kind === "invite" && dialog.server.id === selected ? members.members.map(member => member.user.id) : []}
+      members={members.members} roles={serverRoles.roles} selfId={user.id}
       onInviteFriend={async (person, url) => {
         const conversation = dms.conversations.find(dm => dm.user.id === person.id) ?? await dms.open(person.id);
         await api.sendMessage(conversation.channel.id, crypto.randomUUID(), url);

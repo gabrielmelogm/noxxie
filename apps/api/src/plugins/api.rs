@@ -1,6 +1,6 @@
 //! The API plugins call with their installation token (`/plugin/v1`). Every
 //! route requires the feature it needs and only reaches the installation's
-//! server. The message logic is the same as people's (see [`crate::messages`]).
+//! server, where private channels don't exist for plugins. The message logic is the same as people's (see [`crate::messages`]).
 
 use super::{features::Feature, Installation};
 use crate::messages::{self, Draft, History, MessageView, Page, Sender};
@@ -14,7 +14,8 @@ fn no_access() -> ApiError {
     )
 }
 
-/// A channel with messages on the installation's server.
+/// A channel with messages on the installation's server. Private ones
+/// answer as if they did not exist (see [`crate::privacy`]).
 async fn channel_of(
     state: &AppState,
     installation: &Installation,
@@ -23,9 +24,12 @@ async fn channel_of(
     let channel = channel::Entity::find_by_id(id)
         .one(&state.db)
         .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Canal não encontrado.".into()))?;
+        .ok_or_else(crate::privacy::not_found)?;
     if channel.server_id != Some(installation.server) {
         return Err(no_access());
+    }
+    if channel.private {
+        return Err(crate::privacy::not_found());
     }
     if !kind_allows(MESSAGES, &channel.kind) {
         return Err(ApiError::bad(
@@ -35,7 +39,7 @@ async fn channel_of(
     Ok(channel)
 }
 
-/// `GET /plugin/v1/channels`: the server's channels.
+/// `GET /plugin/v1/channels`: the server's channels, without the private ones.
 pub(crate) async fn channels(
     State(state): State<AppState>,
     Extension(installation): Extension<Installation>,
@@ -43,6 +47,7 @@ pub(crate) async fn channels(
     installation.require(Feature::ChannelsRead)?;
     let channels = channel::Entity::find()
         .filter(channel::Column::ServerId.eq(installation.server))
+        .filter(channel::Column::Private.eq(false))
         .order_by_asc(channel::Column::CreatedAt)
         .order_by_asc(channel::Column::Id)
         .all(&state.db)

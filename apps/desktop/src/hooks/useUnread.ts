@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReadState } from "@noxxie/shared";
 import { api } from "@/lib/api";
+import { mentionsUser } from "@/lib/mutes";
 import type { Realtime } from "@/lib/realtime";
 
 type Reads = Record<string, ReadState>;
@@ -12,8 +13,14 @@ const newer = (a: string, b: string) => BigInt(a) > BigInt(b);
  * in the API, so they follow the user across devices and restarts; this keeps
  * a live copy, reloaded on each (re)connection and server switch.
  */
-export function useUnread(realtime: Realtime, revision: number, { userId }: { userId: string }) {
+export function useUnread(realtime: Realtime, revision: number, { userId, muted }: {
+  userId: string;
+  /** Silenced channels: they count on the server's badge only where they name the user. */
+  muted?: ReadonlySet<string>;
+}) {
   const [reads, setReads] = useState<Reads>({});
+  // Unread messages that name the user, per channel, since this app opened.
+  const [mentions, setMentions] = useState<Record<string, number>>({});
   const [reload, setReload] = useState(0);
   /** Whether the markers were fetched once (or failed to be), so a chat can open where the user left off. */
   const [loaded, setLoaded] = useState(false);
@@ -50,6 +57,7 @@ export function useUnread(realtime: Realtime, revision: number, { userId }: { us
       // A channel we do not know yet (a new conversation): ask the API.
       if (!read) { setReload(n => n + 1); return; }
       if (!newer(message.id, read.lastReadId)) return;
+      if (mentionsUser(message.content, userId)) setMentions(all => ({ ...all, [message.channelId]: (all[message.channelId] || 0) + 1 }));
       setReads(all => ({ ...all, [message.channelId]: { ...all[message.channelId], unread: Math.min(all[message.channelId].unread + 1, 100) } }));
     }
     if (event.type === "read.updated") {
@@ -58,6 +66,7 @@ export function useUnread(realtime: Realtime, revision: number, { userId }: { us
         if (!read || !newer(event.lastReadId, read.lastReadId)) return all;
         const seen = latest.current.get(event.channelId);
         const caughtUp = !seen || !newer(seen, event.lastReadId);
+        if (caughtUp) setMentions(all => all[event.channelId] ? { ...all, [event.channelId]: 0 } : all);
         return { ...all, [event.channelId]: { ...read, lastReadId: event.lastReadId, unread: caughtUp ? 0 : read.unread } };
       });
     }
@@ -83,6 +92,7 @@ export function useUnread(realtime: Realtime, revision: number, { userId }: { us
   const markRead = useCallback((channelId: string, messageId: string, remaining = 0) => {
     const read = current.current[channelId];
     if (read && !newer(messageId, read.lastReadId)) return;
+    if (remaining <= 0) setMentions(all => all[channelId] ? { ...all, [channelId]: 0 } : all);
     setReads(all => ({
       ...all,
       [channelId]: { channelId, serverId: all[channelId]?.serverId ?? null, lastReadId: messageId, unread: Math.min(Math.max(remaining, 0), 100) },
@@ -94,11 +104,12 @@ export function useUnread(realtime: Realtime, revision: number, { userId }: { us
   const counts = useMemo(() => Object.fromEntries(Object.values(reads).map(read => [read.channelId, read.unread])), [reads]);
   const dmUnread = useMemo(() => Object.values(reads).reduce((sum, read) => read.serverId === null ? sum + read.unread : sum, 0), [reads]);
 
-  /** Unread messages per server, for the server list. */
+  /** Unread messages per server, for the server list; a silenced channel counts only the messages that name the user. */
   const serverUnread = useMemo(() => Object.values(reads).reduce<Record<string, number>>((sums, read) => {
-    if (read.serverId !== null && read.unread > 0) sums[read.serverId] = (sums[read.serverId] || 0) + read.unread;
+    const count = muted?.has(read.channelId) ? Math.min(mentions[read.channelId] || 0, read.unread) : read.unread;
+    if (read.serverId !== null && count > 0) sums[read.serverId] = (sums[read.serverId] || 0) + count;
     return sums;
-  }, {}), [reads]);
+  }, {}), [reads, muted, mentions]);
 
-  return { counts, dmUnread, serverUnread, markRead, reads, loaded };
+  return { counts, mentions, dmUnread, serverUnread, markRead, reads, loaded };
 }

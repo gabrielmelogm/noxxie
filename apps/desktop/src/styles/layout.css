@@ -29,6 +29,9 @@
 .tab-count { margin-left: 6px; padding: 1px 6px; border-radius: var(--radius-full); background: var(--fill); color: var(--ink-muted); font-size: 11px; font-weight: 700; }
 
 .channel-header-actions { display: flex; align-items: center; gap: 4px; }
+.channel-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; margin-right: 4px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--fill); color: var(--ink-muted); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; }
+button.channel-pill { cursor: pointer; }
+button.channel-pill:hover { background: var(--brand-soft); color: var(--brand-text); }
 .details-panel { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 12px; overflow-y: auto; }
 .details-panel .detail-card { padding: 4px; border-radius: 0; background: none; box-shadow: none; }
 /* Room the content leaves for a floating side panel; on narrow windows the panel covers it instead. */

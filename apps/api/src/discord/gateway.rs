@@ -233,9 +233,13 @@ pub async fn dispatch(state: &AppState, event: &str, data: &Value) {
                 .exec_with_returning(&state.db)
                 .await;
             match result {
-                Ok(rows) => rows
-                    .into_iter()
-                    .for_each(|row| super::sync::publish(state, &row)),
+                Ok(rows) => {
+                    for row in rows {
+                        if let Err(error) = super::sync::publish(state, &row).await {
+                            tracing::warn!(?error, "Não foi possível avisar o fim da importação");
+                        }
+                    }
+                }
                 Err(error) => tracing::warn!(
                     ?error,
                     "Não foi possível marcar as importações do servidor removido"

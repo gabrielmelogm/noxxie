@@ -72,14 +72,16 @@ pub(crate) async fn require_participant(
 }
 
 /// Sends an event about a channel to whoever can see it: the server's
-/// audience, or both people of a direct conversation.
+/// audience (only who sees a private channel), or both people of a direct
+/// conversation.
 pub(crate) async fn publish(
     state: &AppState,
     channel: &channel::Model,
     payload: serde_json::Value,
 ) -> ApiResult<()> {
     match channel.server_id {
-        Some(server) => state.realtime.publish_server(server, payload),
+        // A private channel reaches only who sees it.
+        Some(server) => crate::privacy::publish(state, server, channel, payload).await?,
         None => {
             if let Some(dm) = dm_channel::Entity::find_by_id(channel.id)
                 .one(&state.db)
@@ -229,6 +231,7 @@ pub(crate) async fn open(
         created_by: Set(Some(user.id)),
         created_at: Set(Utc::now()),
         source: Set("local".into()),
+        private: Set(false),
     }
     .insert(&tx)
     .await?;

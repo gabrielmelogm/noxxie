@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, ChevronRight, Copy, ExternalLink, LinkIcon, MessageSquareText, PenLine, Plus, Search, Volume2, X } from "lucide-react";
-import type { Channel, DiscordStatus, Friend, Invite, InviteLifetime, Server, User } from "@noxxie/shared";
+import type { Channel, ChannelAccess, DiscordStatus, Friend, Invite, InviteLifetime, Role, Server, ServerMember, User } from "@noxxie/shared";
 import { api, message, parseInvite } from "@/lib/api";
 import { openExternal } from "@/lib/external";
 import type { Realtime } from "@/lib/realtime";
 import { DiscordGuildPicker } from "@/features/discord/DiscordGuildPicker";
+import { ChannelAccessFields } from "@/features/servers/ChannelAccess";
 import { DEFAULT_INVITE_LIFETIME, expiresIn, INVITE_LIFETIMES, INVITE_MAX_USES, usesLimit } from "@/lib/invites";
 import { lower, useT } from "@/i18n";
 import { common } from "@/locales/common";
@@ -20,10 +21,17 @@ export type DialogMode =
   | { kind: "join"; code?: string }
   | { kind: "invite"; server: Server }
   | { kind: "channel"; server: Server; channelType?: Channel["type"] }
-  /** Renaming a text or voice channel. */
+  /** Renaming a text or voice channel, and choosing who sees it. */
   | { kind: "edit-channel"; server: Server; channel: Channel };
 
-export function ServerDialog({ mode, onClose, onServer, onChannel, onOpenServer, realtime, friends = [], memberIds = [], onInviteFriend }: {
+const PUBLIC: ChannelAccess = { private: false, roles: [], members: [] };
+
+function sameAccess(a: ChannelAccess, b: ChannelAccess) {
+  const same = (x: string[], y: string[]) => x.length === y.length && x.every(id => y.includes(id));
+  return a.private === b.private && (!a.private || (same(a.roles, b.roles) && same(a.members, b.members)));
+}
+
+export function ServerDialog({ mode, onClose, onServer, onChannel, onOpenServer, realtime, friends = [], memberIds = [], onInviteFriend, members = [], roles = [], selfId }: {
   mode: DialogMode;
   onClose: () => void;
   onServer: (server: Server) => void;
@@ -34,6 +42,11 @@ export function ServerDialog({ mode, onClose, onServer, onChannel, onOpenServer,
   friends?: Friend[];
   memberIds?: string[];
   onInviteFriend?: (user: User, url: string) => Promise<void>;
+  /** The server's members and roles, to choose who sees a private channel. */
+  members?: ServerMember[];
+  roles?: Role[];
+  /** The signed-in user: whoever creates a private channel keeps access to it. */
+  selfId?: string;
 }) {
   const t = useT(servers);
   const ref = useRef<HTMLDialogElement>(null);
@@ -51,6 +64,19 @@ export function ServerDialog({ mode, onClose, onServer, onChannel, onOpenServer,
   const [sentTo, setSentTo] = useState<string[]>([]);
   const [lifetime, setLifetime] = useState<InviteLifetime>(DEFAULT_INVITE_LIFETIME);
   const [maxUses, setMaxUses] = useState<number | null>(null);
+  const [access, setAccess] = useState<ChannelAccess>(PUBLIC);
+  // Who saw the channel when the dialog opened (editing); null while it loads.
+  const [savedAccess, setSavedAccess] = useState<ChannelAccess | null>(mode.kind === "edit-channel" ? null : PUBLIC);
+  const [accessError, setAccessError] = useState("");
+  const editingId = mode.kind === "edit-channel" ? mode.channel.id : null;
+  useEffect(() => {
+    if (!editingId) return;
+    const controller = new AbortController();
+    api.channelAccess(editingId, controller.signal)
+      .then(found => { if (!controller.signal.aborted) { setAccess(found); setSavedAccess(found); } })
+      .catch(() => { if (!controller.signal.aborted) setAccessError(t("accessUnavailable")); });
+    return () => controller.abort();
+  }, [editingId, t]);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -102,10 +128,18 @@ export function ServerDialog({ mode, onClose, onServer, onChannel, onOpenServer,
         setInvite(result);
         onServer(result.server);
       } else if (mode.kind === "channel") {
-        onChannel(await api.createChannel(mode.server.id, value.trim(), channelType));
+        onChannel(await api.createChannel(mode.server.id, value.trim(), channelType,
+          access.private ? { roles: access.roles, members: access.members } : undefined));
         onClose();
       } else if (mode.kind === "edit-channel") {
-        if (value.trim() !== mode.channel.name) onChannel(await api.renameChannel(mode.channel.id, value.trim()));
+        let channel = mode.channel;
+        if (value.trim() !== channel.name) channel = await api.renameChannel(channel.id, value.trim());
+        if (savedAccess && !sameAccess(access, savedAccess)) {
+          const saved = await api.setChannelAccess(channel.id, access);
+          setSavedAccess(saved);
+          channel = { ...channel, private: saved.private };
+        }
+        if (channel !== mode.channel) onChannel(channel);
         onClose();
       } else if (mode.kind === "invite") {
         const created = await api.createInvite(mode.server.id, { expiresIn: lifetime, maxUses });
@@ -241,8 +275,16 @@ export function ServerDialog({ mode, onClose, onServer, onChannel, onOpenServer,
           value={value} onChange={e => { setValue(e.target.value); if (mode.kind === "join") setInvite(null); }} />
         {naming && <small>{t("channelNameHelp")}</small>}
       </div>
+      {mode.kind === "channel" && <ChannelAccessFields value={access} onChange={setAccess} members={members} roles={roles}
+        creatorId={selfId} disabled={busy} />}
+      {mode.kind === "edit-channel" && (savedAccess
+        ? <>
+          <ChannelAccessFields value={access} onChange={setAccess} members={members} roles={roles} disabled={busy} />
+          {savedAccess.private && access.private && <p className="field-help">{t("privateAccessWarning")}</p>}
+        </>
+        : <p className={accessError ? "inline-error" : "muted"} role="status">{accessError || t("loadingAccess")}</p>)}
       {mode.kind === "join" && invite && <div className={styles.invitePreview}><Avatar name={invite.server.name} src={invite.server.icon} size="lg" square /><div><small>{t("invitedTo")}</small><strong>{invite.server.name}</strong></div></div>}
-      <button className="button primary full large" disabled={busy || !value.trim()}>{mode.kind === "join" ? null : mode.kind === "edit-channel" ? <Check size={16} /> : <Plus size={16} />}{busy ? t("wait") : mode.kind === "create" ? t("createServer") : mode.kind === "channel" ? t("createChannel") : mode.kind === "edit-channel" ? common.t("save") : invite ? t("acceptInvite") : t("viewInvite")}</button>
+      <button className="button primary full large" disabled={busy || !value.trim()}>{mode.kind === "join" ? null : mode.kind === "edit-channel" ? <Check size={16} /> : <Plus size={16} />}{busy ? t("wait") : mode.kind === "create" ? t("createServer") : mode.kind === "channel" ? (access.private ? t("createPrivateChannel") : t("createChannel")) : mode.kind === "edit-channel" ? common.t("save") : invite ? t("acceptInvite") : t("viewInvite")}</button>
     </form>}
     {error && <p className="inline-error" role="alert">{error}</p>}
   </dialog>;

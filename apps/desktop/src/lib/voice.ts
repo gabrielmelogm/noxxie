@@ -1873,6 +1873,10 @@ export class Voice {
         void this.join(event.to);
         this.notify(voice.t("movedYou", { name: event.by.name, room: event.to.name }));
       }
+      if (event.reason === "access") {
+        playLeaveSound();
+        this.notify(voice.t("lostRoomAccess", { room: channel.name }));
+      }
       if (event.reason === "disconnected") {
         playLeaveSound();
         this.notify(voice.t("disconnectedYou", { name: event.by.name }));

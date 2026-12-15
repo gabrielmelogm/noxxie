@@ -156,6 +156,7 @@ fn bad_option(name: &str, problem: &str) -> ApiError {
 async fn resolve_options(
     state: &AppState,
     server: Uuid,
+    user: Uuid,
     command: &super::manifest::Command,
     mut given: HashMap<String, OptionValue>,
 ) -> ApiResult<Map<String, Value>> {
@@ -218,6 +219,19 @@ async fn resolve_options(
                     .await?
                     .filter(|c| c.server_id == Some(server))
                     .ok_or_else(|| bad_option(&option.name, "deve ser um canal do servidor."))?;
+                // A private channel is named to nobody who doesn't see it,
+                // and never to the plugin.
+                if channel.private {
+                    let seen = crate::privacy::can_view(&state.db, &channel, user).await?;
+                    return Err(bad_option(
+                        &option.name,
+                        if seen {
+                            "não pode ser um canal privado."
+                        } else {
+                            "deve ser um canal do servidor."
+                        },
+                    ));
+                }
                 json!({ "id": channel.id, "name": channel.name, "type": channel.kind })
             }
             _ => return Err(bad_option(&option.name, "tem um valor do tipo errado.")),
@@ -241,6 +255,19 @@ fn interaction_locale(sent: Option<Language>, saved: Option<&str>) -> &'static s
 #[derive(Serialize)]
 pub(crate) struct Started {
     id: Uuid,
+}
+
+/// The room, unless it is private: plugins can't enter those, nor learn who
+/// is in them.
+async fn public_room(state: &AppState, room: Option<Uuid>) -> ApiResult<Option<Uuid>> {
+    let Some(room) = room else {
+        return Ok(None);
+    };
+    Ok(channel::Entity::find_by_id(room)
+        .one(&state.db)
+        .await?
+        .filter(|c| !c.private)
+        .map(|c| c.id))
 }
 
 /// `POST /channels/{id}/commands`: someone uses a plugin's command here.
@@ -272,7 +299,8 @@ pub(crate) async fn run(
         .flatten()
         .find(|c| c.name == input.command)
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Comando não encontrado.".into()))?;
-    let options = resolve_options(&state, server, command, input.options).await?;
+    let options = resolve_options(&state, server, user.id, command, input.options).await?;
+    let voice_room = public_room(&state, state.realtime.user_room(user.id, server)).await?;
     let interaction = Uuid::new_v4();
     let payload = json!({
         "type": "interaction.create",
@@ -282,7 +310,7 @@ pub(crate) async fn run(
             "user": { "id": user.id, "name": user.name, "avatar": user.avatar },
             "locale": interaction_locale(input.locale, user.language.as_deref()),
             // Where the person is talking, for plugins that play in voice rooms.
-            "voiceChannelId": state.realtime.user_room(user.id, server),
+            "voiceChannelId": voice_room,
         }
     });
     if !state
@@ -319,7 +347,8 @@ pub(crate) struct Reply {
 }
 
 /// `POST /plugin/v1/interactions/{id}/reply`: the plugin answers in the
-/// channel where its command was used.
+/// channel where its command was used. This is the only way a plugin writes
+/// in a private channel: someone who sees it called the plugin there.
 pub(crate) async fn reply(
     State(state): State<AppState>,
     Extension(installation): Extension<Installation>,

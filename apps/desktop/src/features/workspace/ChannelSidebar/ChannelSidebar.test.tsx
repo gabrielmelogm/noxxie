@@ -129,3 +129,40 @@ describe("voice rooms", () => {
     expect(screen.queryByRole("menuitem", { name: "Chamar para sala" })).toBeNull();
   });
 });
+
+describe("private and silenced channels", () => {
+  it("marks private channels and silences one from the menu", async () => {
+    const user = userEvent.setup();
+    const onMute = vi.fn(async () => {});
+    sidebar({ channels: [{ ...channels[0], private: true }, channels[1]], onMute, onUnmute: vi.fn(async () => {}) });
+    expect(screen.getByLabelText("Canal privado")).toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByRole("button", { name: /geral/ }));
+    expect(screen.getByText("Menções diretas a você continuam notificando.")).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Por 8 horas/ })).toHaveTextContent(/até/);
+    expect(screen.getByRole("menuitem", { name: "Até eu reativar" })).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: /Por 1 dia/ }));
+    expect(onMute).toHaveBeenCalledWith(expect.objectContaining({ id: "text-1" }), "1d");
+  });
+
+  it("dims a silenced channel and turns it back on", async () => {
+    const user = userEvent.setup();
+    const onUnmute = vi.fn(async () => {});
+    sidebar({ mutes: { "voice-1": { until: null } }, onMute: vi.fn(async () => {}), onUnmute });
+    expect(screen.getByRole("region", { name: "sala" })).toHaveClass("muted");
+    expect(screen.getByLabelText("Silenciado até você reativar")).toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByRole("region", { name: "sala" }));
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByText("Silenciado até você reativar")).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: /Por 8 horas/ })).toBeNull();
+    await user.click(within(menu).getByRole("menuitem", { name: "Reativar notificações" }));
+    expect(onUnmute).toHaveBeenCalledWith(channels[1]);
+  });
+
+  it("says so when silencing fails", async () => {
+    const user = userEvent.setup();
+    sidebar({ onMute: vi.fn(async () => { throw new Error("offline"); }) });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "geral" }));
+    await user.click(screen.getByRole("menuitem", { name: /Por 7 dias/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível mudar as notificações do canal.");
+  });
+});

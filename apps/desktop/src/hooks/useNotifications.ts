@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Channel, ChosenStatus, RealtimeEvent, User } from "@noxxie/shared";
 import { mentionText } from "@/lib/mentions";
+import { mentionsUser } from "@/lib/mutes";
 import type { Realtime } from "@/lib/realtime";
 import type { VoiceState } from "@/lib/voice";
 import { notifications } from "@/locales/notifications";
@@ -45,7 +46,7 @@ function messageTitle(event: Extract<RealtimeEvent, { type: "message.created" }>
  * (or in the room chat of the call we are in), or enters a voice room of them while we are not in a call. In a call, someone connecting
  * to ours plays a cue with no notification. "Do not disturb" silences all but that cue.
  */
-export function useNotifications({ realtime, user, status, voiceState, viewingChannelId, channels }: {
+export function useNotifications({ realtime, user, status, voiceState, viewingChannelId, channels, muted }: {
   realtime: Realtime;
   user: User;
   status: ChosenStatus;
@@ -54,12 +55,14 @@ export function useNotifications({ realtime, user, status, voiceState, viewingCh
   viewingChannelId: string | null;
   /** Channels of the server on screen: name messages that arrive without one. */
   channels: Channel[];
+  /** Channels the user silenced: no sound nor notification, unless a message names the user. */
+  muted?: ReadonlySet<string>;
 }) {
-  const latest = useRef({ user, status, voiceState, viewingChannelId, channels });
-  latest.current = { user, status, voiceState, viewingChannelId, channels };
+  const latest = useRef({ user, status, voiceState, viewingChannelId, channels, muted });
+  latest.current = { user, status, voiceState, viewingChannelId, channels, muted };
 
   useEffect(() => realtime.onEvent((event: RealtimeEvent) => {
-    const { user, status, voiceState, viewingChannelId, channels } = latest.current;
+    const { user, status, voiceState, viewingChannelId, channels, muted } = latest.current;
     const prefs = notificationPrefs();
     const quiet = status === "dnd";
 
@@ -69,6 +72,8 @@ export function useNotifications({ realtime, user, status, voiceState, viewingCh
       if (quiet || message.author.id === user.id || message.kind) return;
       // A voice room's chat only concerns who is in that call.
       if (event.channelType === "voice" && voiceState.channel?.id !== message.channelId) return;
+      // Silenced: only a message naming the user gets through (@everyone does not).
+      if (muted?.has(message.channelId) && !mentionsUser(message.content, user.id)) return;
       const background = !focused();
       if (!background && message.channelId === viewingChannelId) return;
       if (prefs.messageSounds) playNotificationSound();
@@ -86,7 +91,7 @@ export function useNotifications({ realtime, user, status, voiceState, viewingCh
         if (event.channelId === call.id && !voiceState.deafened) playVoiceConnectSound();
         return;
       }
-      if (quiet) return;
+      if (quiet || muted?.has(event.channelId)) return;
       playNotificationSound();
       if (!focused() && prefs.desktop) {
         void showDesktopNotification(notifications.t("joinedVoice", { name: event.user.name, channel: event.channelName }), event.serverName, event.user.name);

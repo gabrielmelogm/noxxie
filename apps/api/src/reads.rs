@@ -20,7 +20,8 @@ pub(crate) struct ReadView {
     unread: i64,
 }
 
-/// Read state of every text channel and conversation the user can see.
+/// Read state of every text channel and conversation the user can see
+/// (private channels only for who sees them).
 pub(crate) async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<UserView>,
@@ -31,11 +32,11 @@ pub(crate) async fn list(
         .db
         .query_all(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            r#"WITH visible AS (
+            concat!(r#"WITH visible AS (
                    SELECT c.id AS channel_id, c.server_id, m.joined_at AS since
                    FROM channels c
                    JOIN members m ON m.server_id = c.server_id AND m.user_id = $1
-                   WHERE c.type = 'text'
+                   WHERE c.type = 'text' AND "#, crate::privacy::sees!(), r#"
                    UNION ALL
                    SELECT d.channel_id, NULL::uuid, NULL::timestamptz
                    FROM dm_channels d WHERE d.user_a = $1 OR d.user_b = $1
@@ -53,7 +54,7 @@ pub(crate) async fn list(
                          AND (r.channel_id IS NOT NULL OR v.since IS NULL OR msg.created_at > v.since)
                        LIMIT $2
                    ) capped
-               ) unread"#,
+               ) unread"#),
             [user.id.into(), UNREAD_CAP.into()],
         ))
         .await?;
