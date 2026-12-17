@@ -17,23 +17,24 @@ const MAC_DISK_IMAGE = "/download/mac";
  */
 export type PlatformStatus = "stable" | "beta" | "alpha" | "soon";
 
-/** Download links. Override them with NEXT_PUBLIC_DOWNLOAD_* at build time. */
-export const PLATFORMS: Record<Platform, { name: string; detail: string; href: string; status: PlatformStatus }> = {
+/**
+ * Download links. Override them with NEXT_PUBLIC_DOWNLOAD_* at build time.
+ * The texts (each platform's detail and the status badge) are in
+ * i18n/dictionaries/download.ts.
+ */
+export const PLATFORMS: Record<Platform, { name: string; href: string; status: PlatformStatus }> = {
   windows: {
     name: "Windows",
-    detail: "Windows 10 e 11 · instalador .exe",
     href: process.env.NEXT_PUBLIC_DOWNLOAD_WINDOWS || WINDOWS_INSTALLER,
     status: "stable",
   },
   mac: {
     name: "macOS",
-    detail: "macOS 14 ou mais novo · imagem .dmg",
     href: process.env.NEXT_PUBLIC_DOWNLOAD_MAC || MAC_DISK_IMAGE,
     status: "beta",
   },
   linux: {
     name: "Linux",
-    detail: "AppImage, .deb, .rpm ou Flatpak · x86_64",
     // The Linux button opens LINUX_PACKAGES instead of linking here.
     href: process.env.NEXT_PUBLIC_DOWNLOAD_LINUX || RELEASES,
     status: "beta",
@@ -42,14 +43,17 @@ export const PLATFORMS: Record<Platform, { name: string; detail: string; href: s
 
 /**
  * The Linux packages, each redirecting to a signed link
- * (src/app/download/linux/[format]/route.ts).
+ * (src/app/download/linux/[format]/route.ts). The hint under each one is in
+ * i18n/dictionaries/download.ts.
  */
 export const LINUX_PACKAGES = [
-  { id: "appimage", label: "AppImage", ext: ".AppImage", hint: "Qualquer distro · sem instalação", href: "/download/linux/appimage" },
-  { id: "deb", label: "Debian / Ubuntu", ext: ".deb", hint: "Ubuntu, Debian, Mint, Pop!_OS", href: "/download/linux/deb" },
-  { id: "rpm", label: "Fedora / RHEL", ext: ".rpm", hint: "Fedora, RHEL, openSUSE", href: "/download/linux/rpm" },
-  { id: "flatpak", label: "Flatpak", ext: ".flatpak", hint: "Silverblue, Bazzite, SteamOS · isolado", href: "/download/linux/flatpak" },
+  { id: "appimage", label: "AppImage", ext: ".AppImage", href: "/download/linux/appimage" },
+  { id: "deb", label: "Debian / Ubuntu", ext: ".deb", href: "/download/linux/deb" },
+  { id: "rpm", label: "Fedora / RHEL", ext: ".rpm", href: "/download/linux/rpm" },
+  { id: "flatpak", label: "Flatpak", ext: ".flatpak", href: "/download/linux/flatpak" },
 ] as const;
+
+export type LinuxPackageId = (typeof LINUX_PACKAGES)[number]["id"];
 
 export const isAvailable = (platform: Platform) => PLATFORMS[platform].status !== "soon";
 

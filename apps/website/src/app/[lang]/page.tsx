@@ -1,8 +1,11 @@
 import type { CSSProperties, ReactNode } from "react";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { isLocale } from "@/i18n/config";
+import { alternates, isLocale, ogLocales } from "@/i18n/config";
+import { COMMON } from "@/i18n/dictionaries/common";
+import { HOME, type FeatureId, type SpeedId } from "@/i18n/dictionaries/home";
 import { AppMockup } from "@/components/AppMockup";
-import { AppIcon, NoxxieMark, Wordmark } from "@/components/Brand";
+import { AppIcon, NoxxieMark } from "@/components/Brand";
 import { DownloadCards, HeroDownload } from "@/components/Download";
 import { MotionVars } from "@/components/MotionVars";
 import { Reveal } from "@/components/Reveal";
@@ -20,56 +23,40 @@ function Icon({ children }: { children: ReactNode }) {
   );
 }
 
-const FEATURES = [
-  {
-    title: "Servidores para cada turma",
-    text: "Crie servidores com canais de texto e de voz e convide seus amigos com um link.",
-    icon: <Icon><path d="M4 6h16M4 12h16M4 18h10" /></Icon>,
-  },
-  {
-    title: "Voz clara, sem esforço",
-    text: "Áudio de baixa latência com indicação de quem está falando, direto na sala.",
-    icon: <Icon><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></Icon>,
-  },
-  {
-    title: "Compartilhe a tela",
-    text: "Mostre um jogo, um código ou uma apresentação para a sala inteira em segundos.",
-    icon: <Icon><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></Icon>,
-  },
-  {
-    title: "Traga seus servidores do Discord",
-    text: "Importe a estrutura dos seus servidores e veja a atividade dos seus amigos.",
-    icon: <Icon><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></Icon>,
-  },
-  {
-    title: "Saiba quem chegou",
-    text: "Alertas quando alguém entra na sala de voz e sons discretos durante a chamada.",
-    icon: <Icon><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0" /></Icon>,
-  },
-  {
-    title: "Do seu jeito",
-    text: "Tema claro, escuro ou importe temas da comunidade com as suas cores.",
-    icon: <Icon><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" /></Icon>,
-  },
-];
+// The texts, in the order shown, are in i18n/dictionaries/home.tsx.
+const FEATURE_ICONS: Record<FeatureId, ReactNode> = {
+  servers: <Icon><path d="M4 6h16M4 12h16M4 18h10" /></Icon>,
+  voice: <Icon><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></Icon>,
+  screen: <Icon><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></Icon>,
+  discord: <Icon><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></Icon>,
+  alerts: <Icon><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0" /></Icon>,
+  themes: <Icon><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" /></Icon>,
+};
 
-const SPEED = [
-  {
-    title: "Jogue sem travar",
-    text: "A chamada usa pouco do seu computador, então o jogo, o vídeo ou o trabalho continuam fluindo.",
-    icon: <Icon><path d="M3 12h4l3-8 4 16 3-8h4" /></Icon>,
-  },
-  {
-    title: "Feito para ficar aberto",
-    text: "Muitos apps carregam um navegador inteiro escondido. O noxxie não, então ocupa menos espaço e menos memória.",
-    icon: <Icon><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18" /></Icon>,
-  },
-  {
-    title: "Mensagens na hora",
-    text: "Nossos servidores também são feitos em Rust, para suas mensagens e avisos chegarem sem demora.",
-    icon: <Icon><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></Icon>,
-  },
-];
+const SPEED_ICONS: Record<SpeedId, ReactNode> = {
+  games: <Icon><path d="M3 12h4l3-8 4 16 3-8h4" /></Icon>,
+  light: <Icon><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18" /></Icon>,
+  messages: <Icon><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></Icon>,
+};
+
+const keys = <K extends string>(record: Record<K, unknown>) => Object.keys(record) as K[];
+
+export async function generateMetadata({ params }: PageProps<"/[lang]">): Promise<Metadata> {
+  const { lang } = await params;
+  if (!isLocale(lang)) return {};
+  const { meta } = COMMON[lang];
+  return {
+    title: meta.title,
+    description: meta.description,
+    alternates: alternates(lang, "/"),
+    openGraph: {
+      title: meta.title,
+      description: meta.ogDescription,
+      type: "website",
+      ...ogLocales(lang),
+    },
+  };
+}
 
 function Background() {
   return (
@@ -87,6 +74,7 @@ function Background() {
 export default async function Home({ params }: PageProps<"/[lang]">) {
   const { lang } = await params;
   if (!isLocale(lang)) notFound();
+  const t = HOME[lang];
   return (
     <>
       <MotionVars />
@@ -100,68 +88,70 @@ export default async function Home({ params }: PageProps<"/[lang]">) {
           <div className="flex flex-col items-center text-center lg:items-start lg:text-left">
             <Reveal>
               <span className="inline-flex items-center gap-2 rounded-full border border-line bg-surface/80 py-1 pl-1 pr-3.5 text-xs font-bold text-ink-muted">
-                <span className="rounded-full bg-brand px-2 py-0.5 text-[0.65rem] uppercase tracking-wider text-on-brand">Beta</span>
-                Grátis para Windows, Linux e macOS (beta)
+                <span className="rounded-full bg-brand px-2 py-0.5 text-[0.65rem] uppercase tracking-wider text-on-brand">{t.hero.beta}</span>
+                {t.hero.badge}
               </span>
             </Reveal>
             <Reveal delay={80}>
               <h1 className="mt-6 text-5xl font-extrabold leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">
-                Sua turma,
+                {t.hero.title}
                 <br />
-                <span className="text-brand-text">sua voz, sua tela.</span>
+                <span className="text-brand-text">{t.hero.titleAccent}</span>
               </h1>
             </Reveal>
             <Reveal delay={160}>
               <p className="mt-6 max-w-lg text-lg leading-relaxed text-ink-muted">
-                Crie servidores, entre numa sala de voz com seus amigos e compartilhe a tela em um clique.
-                Tudo num app leve, feito para ficar aberto o dia todo.
+                {t.hero.text}
               </p>
             </Reveal>
             <Reveal delay={240} className="mt-10">
-              <HeroDownload />
+              <HeroDownload locale={lang} />
             </Reveal>
           </div>
 
           <Reveal delay={200} className="mt-6 px-4 sm:px-10 lg:mt-0 lg:px-0">
-            <AppMockup />
+            <AppMockup t={t.mockup} />
           </Reveal>
         </section>
 
         {/* Features */}
         <section id="recursos" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-24 sm:px-6">
           <Reveal className="mx-auto max-w-2xl text-center">
-            <p className="text-sm font-bold uppercase tracking-[0.2em] text-brand-text">Recursos</p>
-            <h2 className="mt-3 text-4xl font-extrabold tracking-tight sm:text-5xl">Tudo que a conversa precisa</h2>
-            <p className="mt-4 text-lg text-ink-muted">Do papo rápido à noite inteira de jogatina, sem complicação.</p>
+            <p className="text-sm font-bold uppercase tracking-[0.2em] text-brand-text">{t.features.eyebrow}</p>
+            <h2 className="mt-3 text-4xl font-extrabold tracking-tight sm:text-5xl">{t.features.title}</h2>
+            <p className="mt-4 text-lg text-ink-muted">{t.features.text}</p>
           </Reveal>
           <div className="mt-16 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {FEATURES.map((feature, i) => (
-              <Reveal key={feature.title} delay={(i % 3) * 90}>
-                <TiltCard className="h-full rounded-3xl border border-line bg-surface/80 p-7 backdrop-blur hover:border-brand-text/30">
-                  <div className="pop grid size-12 place-items-center rounded-2xl bg-brand-soft text-brand-text [--pop:50px]">{feature.icon}</div>
-                  <h3 className="pop mt-6 text-xl font-bold [--pop:30px]">{feature.title}</h3>
-                  <p className="pop mt-2 leading-relaxed text-ink-muted [--pop:15px]">{feature.text}</p>
-                </TiltCard>
-              </Reveal>
-            ))}
+            {keys(t.features.items).map((id, i) => {
+              const feature = t.features.items[id];
+              return (
+                <Reveal key={id} delay={(i % 3) * 90}>
+                  <TiltCard className="h-full rounded-3xl border border-line bg-surface/80 p-7 backdrop-blur hover:border-brand-text/30">
+                    <div className="pop grid size-12 place-items-center rounded-2xl bg-brand-soft text-brand-text [--pop:50px]">{FEATURE_ICONS[id]}</div>
+                    <h3 className="pop mt-6 text-xl font-bold [--pop:30px]">{feature.title}</h3>
+                    <p className="pop mt-2 leading-relaxed text-ink-muted [--pop:15px]">{feature.text}</p>
+                  </TiltCard>
+                </Reveal>
+              );
+            })}
           </div>
         </section>
 
         {/* Parallax statement */}
-        <section className="relative overflow-hidden py-32" aria-label="Destaque">
+        <section className="relative overflow-hidden py-32" aria-label={t.statement.label}>
           <div className="pointer-events-none absolute inset-0" aria-hidden="true">
             <p className="parallax absolute left-[-5%] top-6 whitespace-nowrap text-[9rem] font-extrabold leading-none text-ink/[0.04] sm:text-[13rem]" style={depth(-0.6)}>
-              voz · tela · amigos · voz · tela
+              {t.statement.backdrop[0]}
             </p>
             <p className="parallax absolute bottom-4 right-[-5%] whitespace-nowrap text-[9rem] font-extrabold leading-none text-brand-text/10 sm:text-[13rem]" style={depth(0.5)}>
-              servidores · salas · temas
+              {t.statement.backdrop[1]}
             </p>
           </div>
           <Reveal className="relative mx-auto max-w-3xl px-4 text-center sm:px-6">
             <h2 className="text-4xl font-extrabold leading-tight tracking-tight sm:text-6xl">
-              Feito para ficar <span className="text-brand-text">sempre aberto</span>, sem pesar no seu PC.
+              {t.statement.title}
             </h2>
-            <p className="mt-6 text-lg text-ink-muted">Entre com sua conta Google e pronto: seus servidores e amigos estão a um clique.</p>
+            <p className="mt-6 text-lg text-ink-muted">{t.statement.text}</p>
           </Reveal>
         </section>
 
@@ -170,27 +160,27 @@ export default async function Home({ params }: PageProps<"/[lang]">) {
           <Reveal>
             <div className="grid gap-10 rounded-3xl border border-line bg-surface/80 p-8 backdrop-blur sm:p-10 lg:grid-cols-2 lg:gap-14">
               <div>
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-brand-text">Leve e rápido</p>
-                <h2 id="speed-title" className="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">Rápido por dentro, leve no seu PC.</h2>
-                <p className="mt-4 leading-relaxed text-ink-muted">
-                  O noxxie é feito em Rust, uma linguagem usada para criar programas rápidos e econômicos. Na prática: o app abre
-                  rápido e não deixa seu computador lento, mesmo com a chamada rolando.
-                </p>
+                <p className="text-xs font-bold uppercase tracking-[0.2em] text-brand-text">{t.speed.eyebrow}</p>
+                <h2 id="speed-title" className="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">{t.speed.title}</h2>
+                <p className="mt-4 leading-relaxed text-ink-muted">{t.speed.text}</p>
                 <p className="mt-8 flex items-end gap-4">
-                  <span className="text-5xl font-extrabold tracking-tight text-brand-text">~25 ms</span>
-                  <span className="max-w-[14rem] pb-1 text-sm leading-snug text-ink-subtle">para preparar cada imagem da sua tela. Mais rápido que um piscar de olhos.</span>
+                  <span className="text-5xl font-extrabold tracking-tight text-brand-text">{t.speed.stat}</span>
+                  <span className="max-w-[14rem] pb-1 text-sm leading-snug text-ink-subtle">{t.speed.statText}</span>
                 </p>
               </div>
               <ul className="flex flex-col divide-y divide-line">
-                {SPEED.map(item => (
-                  <li key={item.title} className="flex gap-4 py-5 first:pt-0 last:pb-0">
-                    <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-text">{item.icon}</span>
-                    <span>
-                      <span className="block font-bold">{item.title}</span>
-                      <span className="mt-1 block text-sm leading-relaxed text-ink-muted">{item.text}</span>
-                    </span>
-                  </li>
-                ))}
+                {keys(t.speed.items).map(id => {
+                  const item = t.speed.items[id];
+                  return (
+                    <li key={id} className="flex gap-4 py-5 first:pt-0 last:pb-0">
+                      <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-text">{SPEED_ICONS[id]}</span>
+                      <span>
+                        <span className="block font-bold">{item.title}</span>
+                        <span className="mt-1 block text-sm leading-relaxed text-ink-muted">{item.text}</span>
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           </Reveal>
@@ -200,11 +190,11 @@ export default async function Home({ params }: PageProps<"/[lang]">) {
         <section id="download" className="relative mx-auto max-w-5xl scroll-mt-20 px-4 pb-32 pt-12 sm:px-6">
           <Reveal className="mx-auto max-w-2xl text-center">
             <AppIcon className="mx-auto size-22 shadow-[0_24px_60px_-14px_color-mix(in_srgb,var(--color-glow)_55%,transparent)]" />
-            <h2 className="mt-8 text-4xl font-extrabold tracking-tight sm:text-5xl">Baixe o <Wordmark /></h2>
-            <p className="mt-4 text-lg text-ink-muted">Grátis e em beta. Escolha seu sistema e chame a turma.</p>
+            <h2 className="mt-8 text-4xl font-extrabold tracking-tight sm:text-5xl">{t.download.title}</h2>
+            <p className="mt-4 text-lg text-ink-muted">{t.download.text}</p>
           </Reveal>
           <Reveal delay={120} className="mt-16">
-            <DownloadCards />
+            <DownloadCards locale={lang} />
           </Reveal>
         </section>
       </main>
