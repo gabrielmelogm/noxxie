@@ -11,6 +11,7 @@ import { SEPARATOR, useContextMenu, type MenuEntry } from "@/shared/ContextMenu"
 import { friendshipWith } from "@/features/dms/Friends";
 import { BanDialog, canBanUser, RoleBadges, useCanBan, useServerRoles } from "@/features/servers/ServerRoles";
 import { useT } from "@/i18n";
+import { showsProBadge } from "@/lib/plans";
 import { profile } from "@/locales/profile";
 import { Avatar, ProTag } from "@/shared/ui";
 import styles from "./ProfileCard.module.css";
@@ -100,7 +101,7 @@ export function ProfileSummary({ user, subtitle, onAvatarClick }: { user: User; 
   return <>
     <ProfileBanner user={user} />
     {avatar("online")}
-    <strong>{user.name}{user.pro && <ProTag />}</strong>
+    <strong>{user.name}{showsProBadge(user, "profile") && <ProTag />}</strong>
     {(subtitle ?? user.pronouns) && <span>{subtitle ?? user.pronouns}</span>}
     {(activity || room) && <div className="detail-card"><h3 className="eyebrow">{t("now")}</h3>
       {activity && <ActivityLine activity={activity} />}

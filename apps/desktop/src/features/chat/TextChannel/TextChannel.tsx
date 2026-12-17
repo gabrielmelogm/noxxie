@@ -9,6 +9,7 @@ import { fileProblem, MAX_FILES_PER_MESSAGE, uploadFile } from "@/lib/files";
 import { useHoldAwake } from "@/lib/traySleep";
 import type { Realtime } from "@/lib/realtime";
 import { encodeMentions, everyoneMatches, mentionMatches, mentionQuery, mentionsEveryone, mentionText } from "@/lib/mentions";
+import { showsProBadge } from "@/lib/plans";
 import { nameColor, type MemberBadge } from "@/lib/roles";
 import { EmojiPicker } from "@/features/chat/EmojiPicker";
 import { GifImage, GifPicker } from "@/features/chat/GifPicker";
@@ -17,7 +18,7 @@ import { applyReaction, DeleteMessageDialog, MentionSuggestions, MessageToolbar,
 import { Attachments, fileSize, ImageThumb, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, type Media } from "@/features/chat/MessageContent";
 import { ProfileButton } from "@/features/profile/ProfileCard";
 import { TopRoleBadge, useCan, useServerRoles } from "@/features/servers/ServerRoles";
-import { Avatar } from "@/shared/ui";
+import { Avatar, ProTag } from "@/shared/ui";
 import { chat } from "@/locales/chat";
 import { common } from "@/locales/common";
 import styles from "./TextChannel.module.css";
@@ -191,7 +192,7 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
       {item.replyTo && <ReplyQuote reply={item.replyTo} onJump={replyKnown ? () => actions.jumpTo(item.replyTo!.id) : undefined} />}
       {grouped ? <span className={styles.messageGutter} /> : <ProfileButton user={item.author} className="avatar-trigger" title={t("profileOf", { name: item.author.name })}><Avatar name={item.author.name} src={item.author.avatar} still={item.author.avatarStill} /></ProfileButton>}
       <div className={styles.messageBody}>
-        {!grouped && <div className={styles.messageMeta}><strong style={{ color: nameColor(badge) }}><ProfileButton user={item.author} /></strong><TopRoleBadge badge={badge} />{item.discordId && <span className={styles.sourceTag} title={t("importedFromDiscord")}>Discord</span>}<time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{messageTime(item.createdAt)}</time>{item.pinnedAt && <PinnedTag at={item.pinnedAt} />}</div>}
+        {!grouped && <div className={styles.messageMeta}><strong style={{ color: nameColor(badge) }}><ProfileButton user={item.author} /></strong>{showsProBadge(own && self ? self : item.author, "messages") && <ProTag />}<TopRoleBadge badge={badge} />{item.discordId && <span className={styles.sourceTag} title={t("importedFromDiscord")}>Discord</span>}<time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{messageTime(item.createdAt)}</time>{item.pinnedAt && <PinnedTag at={item.pinnedAt} />}</div>}
         {grouped && item.pinnedAt && <div className={styles.messageMeta}><PinnedTag at={item.pinnedAt} /></div>}
         {editing ? <form className={styles.messageEdit} onSubmit={event => { event.preventDefault(); actions.saveEdit(item); }}>
           <label className="sr-only" htmlFor={`edit-${item.id}`}>{t("editMessage")}</label>

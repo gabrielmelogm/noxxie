@@ -26,6 +26,7 @@
 .message-meta { display: flex; align-items: baseline; gap: 8px; }
 .message-meta strong { font-size: 15px; font-weight: 700; }
 .message-meta time, .message-meta span { color: var(--ink-subtle); font-size: 12px; }
+.message-meta :global(.pro-tag) { align-self: center; color: var(--on-brand); font-size: 10px; }
 .message-body p { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pending-message { opacity: .7; }
 .message-error { margin-top: 4px; color: var(--danger-text); font-size: 13px; }

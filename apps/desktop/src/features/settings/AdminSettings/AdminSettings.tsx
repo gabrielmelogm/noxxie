@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Search } from "lucide-react";
-import type { AdminConfig, PlanLimits, PlanName, Plans, ProUser } from "@noxxie/shared";
+import type { AdminConfig, PlanLimits, PlanName, Plans, Pricing, ProUser } from "@noxxie/shared";
 import { formatDate, formatDateTime, useT } from "@/i18n";
 import { api, message } from "@/lib/api";
-import { plansErrors, plansValid, SCREEN_FPS, SCREEN_HEIGHTS, type LimitField } from "@/lib/plans";
+import { centsToText, parsePriceCents, plansErrors, plansValid, pricingErrors, SCREEN_FPS, SCREEN_HEIGHTS, type LimitField } from "@/lib/plans";
 import type { Realtime } from "@/lib/realtime";
 import { common } from "@/locales/common";
 import { plans as planMessages } from "@/locales/plans";
-import { Avatar, ProTag } from "@/shared/ui";
+import { Avatar, ProTag, Switch } from "@/shared/ui";
 import styles from "./AdminSettings.module.css";
 
 const MB = 1024 ** 2;
@@ -45,6 +45,7 @@ function fromDraft(draft: Draft): PlanLimits {
 export function AdminSettings({ realtime }: { realtime?: Realtime }) {
   return <>
     <PlansEditor realtime={realtime} />
+    <PricingEditor realtime={realtime} />
     <ProUsers />
   </>;
 }
@@ -156,6 +157,105 @@ function PlansEditor({ realtime }: { realtime?: Realtime }) {
   </section>;
 }
 
+/** The price of Pro as the form edits it: the value in reais as typed. */
+type PricingDraft = { price: string; periodDays: string; checkoutAvailable: boolean };
+
+const toPricingDraft = (pricing: Pricing): PricingDraft =>
+  ({ price: centsToText(pricing.priceCents), periodDays: String(pricing.periodDays), checkoutAvailable: pricing.checkoutAvailable });
+
+/** The price of Pro, its period and whether people can subscribe. */
+function PricingEditor({ realtime }: { realtime?: Realtime }) {
+  const t = useT(planMessages);
+  const tc = useT(common);
+  const [draft, setDraft] = useState<PricingDraft | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback((signal?: AbortSignal) => api.adminConfig(signal)
+    .then(result => {
+      if (signal?.aborted) return;
+      setDraft(toPricingDraft(result.pricing));
+      setDirty(false); setTouched(false); setError("");
+    })
+    .catch(cause => { if (!signal?.aborted) setError(message(cause)); }), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+  useEffect(() => realtime?.onEvent(event => {
+    if (event.type === "config.updated" && !dirty && !saving) void load();
+  }), [realtime, load, dirty, saving]);
+
+  if (!draft) {
+    return <section aria-labelledby="pricing-title">
+      <h2 id="pricing-title" className="settings-section-title">{t("pricingTitle")}</h2>
+      {error ? <p className="inline-error" role="alert">{error}</p> : <p className="field-help" role="status">{t("loading")}</p>}
+    </section>;
+  }
+
+  const pricing: Pricing = {
+    priceCents: parsePriceCents(draft.price),
+    currency: "BRL",
+    periodDays: draft.periodDays.trim() === "" ? NaN : Number(draft.periodDays),
+    checkoutAvailable: draft.checkoutAvailable,
+  };
+  const errors = pricingErrors(pricing);
+  const valid = !errors.priceCents && !errors.periodDays;
+
+  function change(next: Partial<PricingDraft>) {
+    setDraft(current => current && { ...current, ...next });
+    setDirty(true); setSaved(false);
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setTouched(true); setSaved(false);
+    if (!valid) { setError(t("fixErrors")); return; }
+    setSaving(true); setError("");
+    try {
+      const result = await api.saveAdminPricing(pricing);
+      setDraft(toPricingDraft(result.pricing));
+      setDirty(false); setTouched(false); setSaved(true);
+    } catch (cause) { setError(message(cause)); }
+    finally { setSaving(false); }
+  }
+
+  const priceError = (touched || draft.price !== "") && errors.priceCents;
+  const periodError = (touched || draft.periodDays !== "") && errors.periodDays;
+  return <section aria-labelledby="pricing-title">
+    <h2 id="pricing-title" className="settings-section-title">{t("pricingTitle")}</h2>
+    <p className="field-help">{t("pricingHelp")}</p>
+    <form className={styles.plansForm} noValidate onSubmit={save}>
+      <div className={styles.pricingFields}>
+        <div className="field"><label htmlFor="pricing-price">{t("fieldPrice")}</label>
+          <input id="pricing-price" inputMode="decimal" maxLength={12} value={draft.price} disabled={saving} aria-invalid={!!priceError}
+            aria-describedby={priceError ? "pricing-price-error" : undefined} onChange={e => change({ price: e.target.value })} />
+          {priceError && <small id="pricing-price-error" className="field-error">{t(priceError)}</small>}
+        </div>
+        <div className="field"><label htmlFor="pricing-period">{t("fieldPeriod")}</label>
+          <input id="pricing-period" type="number" inputMode="numeric" min={1} max={365} step={1} value={draft.periodDays} disabled={saving}
+            aria-invalid={!!periodError} aria-describedby={periodError ? "pricing-period-error" : undefined} onChange={e => change({ periodDays: e.target.value })} />
+          {periodError && <small id="pricing-period-error" className="field-error">{t(periodError)}</small>}
+        </div>
+      </div>
+      <div className="switch-list">
+        <Switch id="pricing-checkout" checked={draft.checkoutAvailable} disabled={saving} onChange={value => change({ checkoutAvailable: value })}
+          label={t("checkoutAvailable")} description={t("checkoutAvailableHelp")} />
+      </div>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      {saved && !dirty && <p className="field-success" role="status">{t("pricingSaved")}</p>}
+      <div className="button-row">
+        <button className="button primary" type="submit" disabled={saving || !dirty}>{saving ? tc("saving") : t("savePricing")}</button>
+      </div>
+    </form>
+  </section>;
+}
+
 /** The end of the chosen day, in the user's time zone, or an error when out of range. */
 export function proUntil(value: string, now = Date.now()): { until: string | null } | { error: true } {
   if (!value) return { until: null };
@@ -255,7 +355,7 @@ function ProUserRow({ user, onChange }: { user: ProUser; onChange: (user: ProUse
     <Avatar name={user.name} src={user.avatar} size="sm" />
     <div className={styles.userText}>
       <strong>{user.name}{active && <ProTag />}</strong>
-      <small>{user.email} · {status}</small>
+      <small>{user.email} · {status}{active && user.proSince ? ` · ${t("statusSince", { date: formatDate(user.proSince) })}` : ""}</small>
     </div>
     <div className={styles.userActions}>
       <input id={dateId} type="date" aria-label={t("untilLabel", { name: user.name })} title={t("untilHelp")} value={date} disabled={busy}

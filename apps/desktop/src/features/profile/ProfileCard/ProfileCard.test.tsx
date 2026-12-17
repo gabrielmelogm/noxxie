@@ -54,6 +54,11 @@ describe("profile card, Pro badge", () => {
     expect(within(card).getByTitle("Plano Pro")).toHaveTextContent("Pro");
   });
 
+  it("shows none when the person chose other places", async () => {
+    const card = await show({ ...ana, pro: true, proBadgeIn: ["messages"] });
+    expect(within(card).queryByTitle("Plano Pro")).not.toBeInTheDocument();
+  });
+
   it("shows none otherwise", async () => {
     const card = await show(ana);
     expect(within(card).queryByTitle("Plano Pro")).not.toBeInTheDocument();
