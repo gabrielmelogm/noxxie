@@ -5,6 +5,7 @@ import { DownloadCards, HeroDownload } from "@/components/Download";
 import { MotionVars } from "@/components/MotionVars";
 import { Reveal } from "@/components/Reveal";
 import { SiteFooter } from "@/components/SiteFooter";
+import { SiteHeader } from "@/components/SiteHeader";
 import { TiltCard } from "@/components/TiltCard";
 
 const depth = (d: number) => ({ "--d": d }) as CSSProperties;
@@ -87,20 +88,7 @@ export default function Home() {
       <MotionVars />
       <Background />
 
-      <header className="sticky top-0 z-50 border-b border-line/70 bg-page/75 backdrop-blur-xl">
-        <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <a href="#" className="flex items-center gap-2.5 text-xl">
-            <NoxxieMark className="size-6" />
-            <Wordmark />
-            <span className="rounded-md bg-brand-soft px-1.5 py-0.5 text-[0.6rem] font-bold uppercase tracking-wider text-brand-text">Beta</span>
-          </a>
-          <div className="flex items-center gap-1 text-sm font-semibold sm:gap-2">
-            <a href="#recursos" className="hidden rounded-lg px-3 py-2 text-ink-muted transition-colors hover:text-ink sm:block">Recursos</a>
-            <a href="#download" className="hidden rounded-lg px-3 py-2 text-ink-muted transition-colors hover:text-ink sm:block">Download</a>
-            <a href="#download" className="rounded-xl bg-brand px-4 py-2 text-on-brand transition-colors hover:bg-brand-hover">Baixar</a>
-          </div>
-        </nav>
-      </header>
+      <SiteHeader />
 
       <main>
         {/* Hero */}

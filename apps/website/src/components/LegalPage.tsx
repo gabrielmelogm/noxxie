@@ -1,7 +1,6 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { NoxxieMark, Wordmark } from "@/components/Brand";
 import { SiteFooter } from "@/components/SiteFooter";
+import { SiteHeader } from "@/components/SiteHeader";
 
 /** Contact for privacy requests and questions about the terms. */
 export const LEGAL_CONTACT = "dev.gabrielmelo@gmail.com";
@@ -22,18 +21,7 @@ export function LegalPage({
 }) {
   return (
     <>
-      <header className="sticky top-0 z-50 border-b border-line/70 bg-page/75 backdrop-blur-xl">
-        <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5 text-xl">
-            <NoxxieMark className="size-6" />
-            <Wordmark />
-            <span className="rounded-md bg-brand-soft px-1.5 py-0.5 text-[0.6rem] font-bold uppercase tracking-wider text-brand-text">Beta</span>
-          </Link>
-          <Link href="/#download" className="rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-on-brand transition-colors hover:bg-brand-hover">
-            Baixar
-          </Link>
-        </nav>
-      </header>
+      <SiteHeader />
 
       <main className="mx-auto max-w-3xl px-4 pb-24 pt-14 sm:px-6">
         <p className="text-sm font-bold uppercase tracking-[0.2em] text-brand-text">Legal</p>
