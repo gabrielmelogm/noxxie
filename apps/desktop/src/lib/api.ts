@@ -144,9 +144,10 @@ export const api = {
   googleConfig: () => request<GoogleConfig>("/auth/google/config", { public: true }),
   googleLogin: (input: GoogleLogin) => request<AuthSession>("/auth/google", { method: "POST", body: input, public: true }),
   discordAuthConfig: () => request<{ enabled: boolean }>("/auth/discord/config", { public: true }),
-  discordAuthStart: (input: { platform: "desktop" | "web"; port?: number; state?: string }) =>
+  discordAuthStart: (input: { platform: "desktop"; port: number; state: string } | { platform: "web"; state: string; challenge: string }) =>
     request<{ url: string }>("/auth/discord/start", { method: "POST", body: input, public: true }),
-  discordLogin: (ticket: string) => request<AuthSession>("/auth/discord", { method: "POST", body: { ticket }, public: true }),
+  discordLogin: (ticket: string, verifier?: string) =>
+    request<AuthSession>("/auth/discord", { method: "POST", body: { ticket, verifier }, public: true }),
   me: (signal?: AbortSignal) => request<User>("/me", { signal }),
   updateProfile: (changes: ProfileUpdate) => request<User>("/me", { method: "PATCH", body: changes }),
   /** Turns Pro on for free while the app is in beta; answers with the account. */

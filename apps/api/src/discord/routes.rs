@@ -11,7 +11,7 @@ use crate::{
 };
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     Extension, Json,
 };
@@ -852,13 +852,20 @@ pub(crate) async fn callback(
         let result = match (query.error.is_some(), code) {
             (true, _) => Err("O login foi cancelado no Discord.".to_owned()),
             (false, None) => Err("O Discord não enviou a autorização. Tente de novo.".to_owned()),
-            (false, Some(code)) => login(&state, &discord, &code).await.map_err(|e| e.1),
+            (false, Some(code)) => login(&state, &discord, &code)
+                .await
+                .map(|user| discord.issue_ticket(user, target.challenge()))
+                .map_err(|e| e.1),
         };
         let location = match &result {
             Ok(ticket) => target.redirect(&state.web_url, Ok(ticket)),
             Err(error) => target.redirect(&state.web_url, Err(error)),
         };
-        return Redirect::to(&location).into_response();
+        return (
+            [(header::CACHE_CONTROL, "no-store")],
+            Redirect::to(&location),
+        )
+            .into_response();
     }
     if query.error.is_some() {
         return page(
@@ -894,6 +901,7 @@ pub(crate) struct LoginStart {
     platform: Platform,
     port: Option<u16>,
     state: Option<String>,
+    challenge: Option<String>,
 }
 
 /// Starts signing in with Discord. The app opens the URL in the browser;
@@ -909,7 +917,11 @@ pub(crate) async fn login_start(
             .port
             .zip(input.state.as_deref())
             .and_then(|(port, s)| LoginTarget::desktop(port, s)),
-        Platform::Web => input.state.as_deref().and_then(LoginTarget::web),
+        Platform::Web => input
+            .state
+            .as_deref()
+            .zip(input.challenge.as_deref())
+            .and_then(|(state, challenge)| LoginTarget::web(state, challenge)),
     }
     .ok_or_else(|| ApiError::bad("Requisição de login inválida."))?;
     let flow = discord.start_flow(Flow::Login { target });
@@ -926,6 +938,7 @@ pub(crate) async fn login_start(
 #[derive(Deserialize)]
 pub(crate) struct LoginFinish {
     ticket: String,
+    verifier: Option<String>,
 }
 
 /// Exchanges the ticket of a finished Discord sign-in for a session.
@@ -934,12 +947,14 @@ pub(crate) async fn login_finish(
     Json(input): Json<LoginFinish>,
 ) -> ApiResult<Json<AuthView>> {
     let discord = discord(&state)?;
-    let id = discord.take_ticket(&input.ticket).ok_or_else(|| {
-        ApiError(
-            StatusCode::UNAUTHORIZED,
-            "Este login expirou. Tente de novo.".into(),
-        )
-    })?;
+    let id = discord
+        .take_ticket(&input.ticket, input.verifier.as_deref())
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::UNAUTHORIZED,
+                "Este login expirou. Tente de novo.".into(),
+            )
+        })?;
     let user = user::Entity::find_by_id(id)
         .one(&state.db)
         .await?
@@ -965,9 +980,8 @@ fn discord_name(profile: &super::DiscordUser) -> String {
     .unwrap_or_else(|| "Usuário".into())
 }
 
-/// Finds (or creates) the noxxie account of a Discord user and returns
-/// a sign-in ticket for it.
-async fn login(state: &AppState, discord: &Discord, code: &str) -> ApiResult<String> {
+/// Finds or creates the noxxie account of a Discord user.
+async fn login(state: &AppState, discord: &Discord, code: &str) -> ApiResult<Uuid> {
     let token = discord
         .exchange(code, &redirect_uri(state))
         .await
@@ -1078,7 +1092,7 @@ async fn login(state: &AppState, discord: &Discord, code: &str) -> ApiResult<Str
         crate::profile::broadcast(state, &view).await?;
     }
     discord.refresh_links(&state.db).await?;
-    Ok(discord.issue_ticket(user.id))
+    Ok(user.id)
 }
 
 async fn link(state: &AppState, discord: &Discord, user: Uuid, code: &str) -> ApiResult<String> {

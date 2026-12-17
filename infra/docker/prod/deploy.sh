@@ -19,6 +19,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Compose must use the synced .env even in a manual deploy or rollback.
+unset ADMIN_EMAILS
+
 PROJECT=${COMPOSE_PROJECT_NAME:-disc-voice}
 # Quanto esperar a cor nova responder: as migrações rodam antes.
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-120}
@@ -128,22 +131,24 @@ rollback() {
     echo "::error::Nada para voltar: não há cor anterior registrada"
     exit 1
   fi
-  if [ "$previous" = legacy ]; then
-    docker start $(legacy) >/dev/null
-    sleep 5
-    point api
-    reload_caddy
-    rm -f .active-color .previous-color
-    retire "$active"
-    echo "API de volta no container antigo (api)"
-    return
+  local target=$previous
+  if [ "$target" = legacy ]; then
+    local container image
+    container=$(legacy)
+    image=$(docker inspect --format '{{.Image}}' "$container")
+    target=$(other "$active")
+    docker tag "$image" "disc-voice-api:$target"
   fi
-  docker compose start "api-$previous"
-  wait_healthy "api-$previous"
-  switch_to "$previous"
+  # Reuse the previous image, but apply today's .env, including revocations.
+  docker compose up -d --no-deps --force-recreate --pull never "api-$target"
+  if ! wait_healthy "api-$target"; then
+    docker compose stop -t 30 "api-$target"
+    return 1
+  fi
+  switch_to "$target"
   echo "$active" > .previous-color
   retire "$active"
-  echo "API de volta em api-$previous"
+  echo "API de volta em api-$target"
 }
 
 case "${1:-}" in
