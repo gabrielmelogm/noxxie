@@ -1,9 +1,11 @@
 mod account;
 mod activity;
 mod admin;
+pub mod app_links;
 pub mod discord;
 mod dms;
 mod entities;
+pub mod fcm;
 mod files;
 mod friends;
 pub mod google;
@@ -79,6 +81,14 @@ pub struct AppState {
     /// E-mail addresses (lowercase) of the people who may use the admin tab
     /// (see [`admin`]).
     admins: Arc<std::collections::HashSet<String>>,
+    /// Present when push notifications to the Android app are configured
+    /// (see [`fcm`]).
+    fcm: Option<Arc<fcm::Fcm>>,
+    /// Voice room arrivals pushed moments ago.
+    arrivals: Arc<push::Arrivals>,
+    /// Present when links to this site may open in the Android app (see
+    /// [`app_links`]).
+    app_links: Option<Arc<serde_json::Value>>,
 }
 
 impl AppState {
@@ -102,6 +112,9 @@ impl AppState {
             limits: None,
             apns: None,
             admins: Arc::default(),
+            fcm: None,
+            arrivals: Default::default(),
+            app_links: None,
         }
     }
 
@@ -188,6 +201,19 @@ impl AppState {
     /// Pushes notifications to the iPhone app through APNs.
     pub fn with_apns(mut self, apns: push::Apns) -> Self {
         self.apns = Some(Arc::new(apns));
+        self
+    }
+
+    /// Pushes notifications to the Android app through Firebase.
+    pub fn with_fcm(mut self, fcm: fcm::Fcm) -> Self {
+        self.fcm = Some(Arc::new(fcm));
+        self
+    }
+
+    /// Lets the Android app signed with these certificates open this site's
+    /// links (invites).
+    pub fn with_app_links(mut self, statements: serde_json::Value) -> Self {
+        self.app_links = Some(Arc::new(statements));
         self
     }
 
@@ -309,6 +335,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             axum::routing::put(mutes::mute).delete(mutes::unmute),
         )
         .route("/mutes", get(mutes::list))
+        .route("/push/config", get(push::config))
         .route("/push/devices", axum::routing::put(push::register))
         .route(
             "/push/devices/{token}",
@@ -392,6 +419,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
     );
 
     Router::new()
+        .route("/.well-known/assetlinks.json", get(app_links::serve))
         .nest(
             "/api",
             Router::new()

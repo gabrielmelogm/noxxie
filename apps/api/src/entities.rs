@@ -267,7 +267,7 @@ pub mod channel_mute {
 pub mod push_device {
     use sea_orm::entity::prelude::*;
 
-    /// An iPhone that gets push notifications, tied to the session that
+    /// A phone that gets push notifications, tied to the session that
     /// registered it (see `push.rs`).
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
     #[sea_orm(table_name = "push_devices")]

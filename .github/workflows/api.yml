@@ -146,6 +146,12 @@ jobs:
           APNS_KEY_ID: ${{ vars.APNS_KEY_ID }}
           APNS_TEAM_ID: ${{ vars.APNS_TEAM_ID }}
           APNS_KEY: ${{ secrets.APNS_KEY }}
+          # Push notifications to the Android app; the account is the JSON.
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
+          FCM_APP_ID: ${{ vars.FCM_APP_ID }}
+          FCM_API_KEY: ${{ vars.FCM_API_KEY }}
+          # Who may open this site's links on Android (fingerprints are public).
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
           FILES_ACCESS_KEY_ID: ${{ secrets.FILES_ACCESS_KEY_ID }}
           FILES_SECRET_ACCESS_KEY: ${{ secrets.FILES_SECRET_ACCESS_KEY }}
           # The Lightsail bucket from noxxie-infra (aws_lightsail_bucket.files).
@@ -177,6 +183,15 @@ jobs:
           else
             echo "::warning::APNS_KEY_ID/APNS_TEAM_ID/APNS_KEY are not set; the iPhone app gets no push notifications."
           fi
+          # The JSON goes in base64, on one line and without quotes or `$`.
+          if [ -n "$FCM_SERVICE_ACCOUNT" ] && [ -n "$FCM_APP_ID" ] && [ -n "$FCM_API_KEY" ]; then
+            sync FCM_SERVICE_ACCOUNT "$(printf '%s' "$FCM_SERVICE_ACCOUNT" | base64 -w0)"
+            sync FCM_APP_ID "$FCM_APP_ID"
+            sync FCM_API_KEY "$FCM_API_KEY"
+          else
+            echo "::warning::FCM_SERVICE_ACCOUNT/FCM_APP_ID/FCM_API_KEY are not set; the Android app gets no push notifications."
+          fi
+          if [ -n "$ANDROID_CERT_SHA256" ]; then sync ANDROID_CERT_SHA256 "$ANDROID_CERT_SHA256"; fi
           # Without it the backup stays off; no warning needed.
           if [ -n "$BACKUP_AGE_RECIPIENT" ]; then sync BACKUP_AGE_RECIPIENT "$BACKUP_AGE_RECIPIENT"; fi
           # Without the key the API keeps files on the instance's volume.

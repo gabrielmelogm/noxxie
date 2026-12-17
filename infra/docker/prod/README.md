@@ -14,6 +14,8 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 - Secret `RELEASE_NOTIFY_TOKEN` e variável opcional `BACKUP_AGE_RECIPIENT`: descritos abaixo.
 - Variável `ADMIN_EMAILS` (opcional): e-mails das contas que veem a aba **Administração** do app (limites dos planos e quem tem o Pro), separados por vírgula. O deploy grava o valor no `.env` do servidor. Sem ela, ninguém é administrador.
 - Variáveis `APNS_KEY_ID` e `APNS_TEAM_ID` e secret `APNS_KEY` (opcionais): notificações push do app do iPhone. `APNS_KEY` é o conteúdo do `.p8` criado em developer.apple.com > Keys com "Apple Push Notifications service" (exige o Apple Developer Program). O deploy grava as três no `.env` do servidor, com a chave numa linha só (`\n` no lugar das quebras). Sem elas, a API só avisa no log que as notificações estão desativadas.
+- Secret `FCM_SERVICE_ACCOUNT` (o JSON da conta de serviço do Firebase, como baixado) e variáveis `FCM_APP_ID` e `FCM_API_KEY` (opcionais): notificações push do app Android. O deploy grava o JSON em base64 no `.env` do servidor.
+- Variável `ANDROID_CERT_SHA256` (opcional): impressões SHA-256 dos certificados do app Android, separadas por vírgula. Com ela, os links de convite abrem direto no app.
 
 ## Deploy da API
 
