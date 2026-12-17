@@ -105,6 +105,9 @@ struct Ring {
     target: UserView,
     channel: Uuid,
     started: Instant,
+    /// Dropped with the call: whoever waits on the other side learns that it
+    /// stopped ringing, whatever the reason.
+    _ringing: Arc<watch::Sender<()>>,
 }
 
 /// Why a call stopped ringing.
@@ -492,14 +495,17 @@ impl Hub {
 
     /// Rings `target` into the room connection `id` is in (already checked
     /// to be `channel`, and the person a member who can join it). Returns
-    /// when it started, which identifies the call for its timeout.
+    /// when it started, which identifies the call for its timeout, and a
+    /// receiver that closes when it stops ringing. With `phone`, the person
+    /// gets it as a push notification and doesn't need to be connected.
     fn ring(
         &self,
         id: Uuid,
         target: UserView,
         channel: (Uuid, &str),
         server: (Uuid, &str),
-    ) -> ApiResult<Instant> {
+        phone: bool,
+    ) -> ApiResult<(Instant, watch::Receiver<()>)> {
         let clients = self.clients.lock().unwrap();
         let caller = clients.get(&id).ok_or_else(ApiError::unauthorized)?;
         if caller.voice.as_ref().is_none_or(|v| v.channel != channel.0) {
@@ -511,7 +517,7 @@ impl Hub {
             return Err(ApiError::bad("Essa pessoa já está na sala."));
         }
         let recipients = Self::connections_of(&clients, &[target.id]);
-        if recipients.is_empty() {
+        if recipients.is_empty() && !phone {
             return Err(ApiError::bad("Essa pessoa está offline agora."));
         }
         let started = Instant::now();
@@ -522,11 +528,13 @@ impl Hub {
             }
             rung.insert((caller.id, target.id), started);
         }
+        let (ringing, ended) = watch::channel(());
         let ring = Ring {
             caller: caller.clone(),
             target: target.clone(),
             channel: channel.0,
             started,
+            _ringing: Arc::new(ringing),
         };
         // A newer call from the same caller replaces one to another room.
         if let Some(old) = self
@@ -553,7 +561,7 @@ impl Hub {
             json!({ "type": "voice.ring.started", "user": target, "channelId": channel.0 }),
             false,
         );
-        Ok(started)
+        Ok((started, ended))
     }
 
     /// Ends a call that is still ringing; `started` picks one call (for its
@@ -647,6 +655,16 @@ impl Hub {
             .filter(|c| users.contains(&c.user.id))
             .filter(|c| c.voice.is_some() || statuses.get(&c.user.id) == Some(&Status::Dnd))
             .map(|c| c.user.id)
+            .collect()
+    }
+
+    /// Which of these accounts chose "do not disturb", connected or not.
+    pub(crate) fn do_not_disturb(&self, users: &HashSet<Uuid>) -> HashSet<Uuid> {
+        let statuses = self.statuses.lock().unwrap();
+        users
+            .iter()
+            .filter(|id| statuses.get(id) == Some(&Status::Dnd))
+            .copied()
             .collect()
     }
 
@@ -1278,18 +1296,49 @@ async fn ring(state: &AppState, id: Uuid, caller: &UserView, target: Uuid) -> Ap
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Pessoa não encontrada.".into()))?
         .into();
-    let started = state.realtime.ring(
+    let phones = crate::push::phones(state, target, channel.id).await?;
+    let (started, mut ended) = state.realtime.ring(
         id,
         person,
         (channel.id, &channel.name),
         (server.id, &server.name),
+        phones.is_some(),
     )?;
     let hub = state.realtime.clone();
-    let caller = caller.id;
+    let caller_id = caller.id;
     tokio::spawn(async move {
         tokio::time::sleep(RING_TIMEOUT).await;
-        hub.end_ring(caller, target, Some(started), RingEnd::Timeout);
+        hub.end_ring(caller_id, target, Some(started), RingEnd::Timeout);
     });
+    if let Some(phones) = phones {
+        let (db, caller) = (state.db.clone(), caller.clone());
+        tokio::spawn(async move {
+            // Tells this call from a later one to the same room, whose
+            // notification the end of this one must not remove.
+            let ring_id = Uuid::new_v4();
+            let expires = Utc::now() + RING_TIMEOUT;
+            phones
+                .tell(
+                    &db,
+                    &json!({
+                        "type": "voice.ring", "ringId": ring_id,
+                        "callerId": caller.id, "callerName": caller.name,
+                        "serverId": server.id, "serverName": server.name,
+                        "channelId": channel.id, "channelName": channel.name,
+                        "expiresAt": expires.timestamp_millis().to_string(),
+                    }),
+                )
+                .await;
+            // Nothing is ever sent: it only closes.
+            let _ = ended.changed().await;
+            phones
+                .tell(
+                    &db,
+                    &json!({ "type": "voice.ring.ended", "ringId": ring_id }),
+                )
+                .await;
+        });
+    }
     Ok(())
 }
 
@@ -1316,7 +1365,7 @@ async fn announce_arrival(
             "channelId": channel.id, "channelName": channel.name, "user": user
         }),
     );
-    // The iPhone app may be closed: the same alert goes as a push notification.
+    // The phone app may be closed: the same alert goes as a push notification.
     crate::push::voice_arrival(state, user, channel, &server, &members);
     Ok(())
 }
@@ -2176,10 +2225,10 @@ mod tests {
         let home = (server, "Servidor");
 
         // Only from inside the room.
-        assert!(hub.ring(caller, person(bia), place, home).is_err());
+        assert!(hub.ring(caller, person(bia), place, home, false).is_err());
         hub.join(caller, call.clone(), false, false, false).unwrap();
         let mut events = hub.events.subscribe();
-        hub.ring(caller, person(bia), place, home).unwrap();
+        hub.ring(caller, person(bia), place, home, false).unwrap();
         let rang = emitted(&mut events, "voice.ring");
         assert_eq!(rang.len(), 1);
         assert_eq!(rang[0].0, sorted(vec![phone, desktop]));
@@ -2188,10 +2237,12 @@ mod tests {
 
         // Calling again right away is throttled.
         assert_eq!(
-            hub.ring(caller, person(bia), place, home).unwrap_err().0,
+            hub.ring(caller, person(bia), place, home, false)
+                .unwrap_err()
+                .0,
             StatusCode::TOO_MANY_REQUESTS
         );
-        assert!(hub.ring(caller, person(ana), place, home).is_err());
+        assert!(hub.ring(caller, person(ana), place, home, false).is_err());
 
         // Joining from one device answers the call on all of them.
         hub.join(desktop, call, false, false, false).unwrap();
@@ -2222,11 +2273,22 @@ mod tests {
         hub.join(caller, call.clone(), false, false, false).unwrap();
         // Nobody to ring without a connection.
         assert!(hub
-            .ring(caller, person(Uuid::new_v4()), place, home)
+            .ring(caller, person(Uuid::new_v4()), place, home, false)
             .is_err());
-        hub.ring(caller, person(bia), place, home).unwrap();
-        let caio_started = hub.ring(caller, person(caio), place, home).unwrap();
-        hub.ring(caller, person(duda), place, home).unwrap();
+        hub.ring(caller, person(bia), place, home, false).unwrap();
+        let caio_started = hub
+            .ring(caller, person(caio), place, home, false)
+            .unwrap()
+            .0;
+        let (_, duda_ended) = hub.ring(caller, person(duda), place, home, false).unwrap();
+        // A phone with the app closed: no connection needed.
+        hub.ring(caller, person(Uuid::new_v4()), place, home, true)
+            .unwrap();
+        hub.rings
+            .lock()
+            .unwrap()
+            .retain(|_, ring| [bia, caio, duda].contains(&ring.target.id));
+        assert!(duda_ended.has_changed().is_ok(), "still ringing");
         let mut events = hub.events.subscribe();
 
         // Only the called person can decline, and only their own call.
@@ -2260,6 +2322,7 @@ mod tests {
         assert_eq!(ended[0].1["user"]["id"], duda.to_string());
         assert_eq!(ended[0].1["reason"], "cancelled");
         assert!(hub.rings.lock().unwrap().is_empty());
+        assert!(duda_ended.has_changed().is_err(), "the phone stops ringing");
     }
 
     #[test]
@@ -2272,15 +2335,27 @@ mod tests {
         for _ in 0..MAX_RINGS_PER_CALLER {
             let other = Uuid::new_v4();
             client(&hub, other);
-            hub.ring(caller, person(other), (call.id, "voz"), (server, "S"))
-                .unwrap();
+            hub.ring(
+                caller,
+                person(other),
+                (call.id, "voz"),
+                (server, "S"),
+                false,
+            )
+            .unwrap();
         }
         let other = Uuid::new_v4();
         client(&hub, other);
         assert_eq!(
-            hub.ring(caller, person(other), (call.id, "voz"), (server, "S"))
-                .unwrap_err()
-                .0,
+            hub.ring(
+                caller,
+                person(other),
+                (call.id, "voz"),
+                (server, "S"),
+                false
+            )
+            .unwrap_err()
+            .0,
             StatusCode::TOO_MANY_REQUESTS
         );
     }

@@ -8437,3 +8437,340 @@ async fn iphones_get_a_push_when_someone_enters_a_voice_room() {
         }
     }
 }
+
+/// A service account with a new RSA key, whose tokens come from `token_uri`.
+fn service_account(token_uri: String) -> String {
+    use aws_lc_rs::{
+        encoding::AsDer,
+        rsa::{KeyPair, KeySize},
+    };
+    use base64::engine::general_purpose::STANDARD;
+    let der = KeyPair::generate(KeySize::Rsa2048).unwrap();
+    let der = der.as_der().unwrap();
+    json!({
+        "project_id": "noxxie-test", "client_email": "push@noxxie-test.example",
+        "private_key": format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", STANDARD.encode(der.as_ref())),
+        "token_uri": token_uri
+    })
+    .to_string()
+}
+
+type Delivered = std::sync::Arc<std::sync::Mutex<Vec<Value>>>;
+
+/// A fake Firebase (and Google's token endpoint). Tokens that start with
+/// `dead` are answered like an app that was removed from the phone.
+async fn fake_firebase() -> (String, Delivered) {
+    use axum::http::HeaderMap;
+    let delivered: Delivered = Default::default();
+    let seen = delivered.clone();
+    let send = post(move |headers: HeaderMap, Json(body): Json<Value>| {
+        let seen = seen.clone();
+        async move {
+            assert_eq!(headers["authorization"], "Bearer firebase-token");
+            let message = body["message"].clone();
+            let dead = message["token"].as_str().unwrap().starts_with("dead");
+            seen.lock().unwrap().push(message);
+            if dead {
+                let error = json!({ "error": { "status": "NOT_FOUND", "details": [
+                    { "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED" }
+                ] } });
+                (StatusCode::NOT_FOUND, Json(error))
+            } else {
+                (StatusCode::OK, Json(json!({ "name": "ok" })))
+            }
+        }
+    });
+    let token = post(|body: String| async move {
+        assert!(body.contains("assertion="), "{body}");
+        Json(json!({ "access_token": "firebase-token", "expires_in": 3599 }))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let app = Router::new()
+            .route("/token", token)
+            .route("/v1/projects/noxxie-test/messages:send", send);
+        axum::serve(listener, app).await.unwrap();
+    });
+    (url, delivered)
+}
+
+/// What Firebase got, by token, once it has exactly `count`; then forgets it.
+async fn deliveries(delivered: &Delivered, count: usize) -> Vec<(String, Value)> {
+    let start = std::time::Instant::now();
+    while delivered.lock().unwrap().len() < count && start.elapsed().as_secs() < 5 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // A moment more to catch any extra one.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let mut got: Vec<_> = std::mem::take(&mut *delivered.lock().unwrap())
+        .into_iter()
+        .map(|message| {
+            assert_eq!(message["android"]["priority"], "HIGH");
+            for (key, value) in message["data"].as_object().unwrap() {
+                assert!(value.is_string(), "Firebase only takes strings: {key}");
+            }
+            let token = message["token"].as_str().unwrap();
+            (
+                token.split(':').next().unwrap().to_owned(),
+                message["data"].clone(),
+            )
+        })
+        .collect();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(got.len(), count, "{got:?}");
+    got
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn androids_get_messages_arrivals_and_calls() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let (firebase, delivered) = fake_firebase().await;
+    let fcm = disc_api::fcm::Fcm::new(disc_api::fcm::FcmConfig {
+        service_account: service_account(format!("{firebase}/token")),
+        app_id: "1:1234567890:android:abc123".into(),
+        api_key: "AIza-test".into(),
+        send_url: firebase,
+    })
+    .unwrap();
+    let state = AppState::new(
+        db.clone(),
+        "https://noxxie.example".into(),
+        fake_google().await,
+    );
+    let off = router(state.clone(), vec![]);
+    let app = router(state.with_fcm(fcm), vec![]);
+    let (ana, ana_id) = register(&app, "Ana").await;
+    let (bia, bia_id) = register(&app, "Bia").await;
+    let (caio, caio_id) = register(&app, "Caio").await;
+    let (dani, dani_id) = register(&app, "Dani").await;
+    let (eva, eva_id) = register(&app, "Eva").await;
+
+    // The app learns how to register from the API.
+    let config = call(&app, "GET", "/push/config", Some(&bia), None).await.1;
+    assert_eq!(
+        config["fcm"],
+        json!({ "projectId": "noxxie-test", "appId": "1:1234567890:android:abc123",
+                "apiKey": "AIza-test", "senderId": "1234567890" })
+    );
+    assert_eq!(
+        call(&off, "GET", "/push/config", Some(&bia), None).await.1,
+        json!({ "fcm": null })
+    );
+    assert_eq!(
+        call(&app, "GET", "/push/config", None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let created = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&ana),
+        Some(json!({ "name": "Turma" })),
+    )
+    .await
+    .1;
+    let server_id = created["server"]["id"].as_str().unwrap().to_owned();
+    let code = created["code"].as_str().unwrap();
+    for token in [&bia, &caio, &dani] {
+        call(
+            &app,
+            "POST",
+            &format!("/invites/{code}/join"),
+            Some(token),
+            None,
+        )
+        .await;
+    }
+    let mut channels = Vec::new();
+    for (name, kind, private) in [
+        ("papo", "text", false),
+        ("segredo", "text", true),
+        ("sala", "voice", false),
+    ] {
+        let (status, channel) = call(
+            &app,
+            "POST",
+            &format!("/servers/{server_id}/channels"),
+            Some(&ana),
+            Some(json!({ "name": name, "type": kind, "private": private })),
+        )
+        .await;
+        assert!(status.is_success(), "{channel}");
+        channels.push(channel["id"].as_str().unwrap().to_owned());
+    }
+    let [papo, segredo, sala] = &channels[..] else {
+        unreachable!()
+    };
+
+    // Case is kept: Firebase tokens are case-sensitive.
+    let phone = |name: &str| format!("{name}:APA91b{}", "aZ0_-".repeat(26));
+    let register_phone = |token: String| json!({ "token": token, "environment": "fcm" });
+    for (token, name) in [
+        (&ana, "Ana"),
+        (&bia, "Bia"),
+        (&caio, "Caio"),
+        (&dani, "dead"),
+        (&eva, "Eva"),
+    ] {
+        let body = Some(register_phone(phone(name)));
+        let (status, body) = call(&app, "PUT", "/push/devices", Some(token), body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    let bad = Some(register_phone("ab".repeat(40)));
+    assert_eq!(
+        call(&app, "PUT", "/push/devices", Some(&eva), bad).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    call(
+        &app,
+        "PUT",
+        &format!("/channels/{papo}/mute"),
+        Some(&caio),
+        Some(json!({ "duration": "forever" })),
+    )
+    .await;
+
+    let send = |channel: &str, content: String| {
+        let body = json!({ "clientId": Uuid::new_v4(), "content": content });
+        let (app, ana, path) = (
+            app.clone(),
+            ana.clone(),
+            format!("/channels/{channel}/messages"),
+        );
+        async move {
+            let sent = call(&app, "POST", &path, Some(&ana), Some(body.clone())).await;
+            assert_eq!(sent.0, StatusCode::OK, "{}", sent.1);
+            // Sent again after a lost answer: the phones hear about it once.
+            call(&app, "POST", &path, Some(&ana), Some(body)).await;
+            sent.1
+        }
+    };
+    // Not the author, not who silenced the channel, not who is out of the
+    // server. Dani's app was removed: the token is forgotten.
+    let message = send(papo, "oi,  pessoal".into()).await;
+    let got = deliveries(&delivered, 2).await;
+    assert_eq!((got[0].0.as_str(), got[1].0.as_str()), ("Bia", "dead"));
+    assert_eq!(
+        got[0].1,
+        json!({
+            "type": "message.created", "channelId": papo, "channelName": "papo",
+            "serverId": server_id, "serverName": "Turma", "messageId": message["id"],
+            "authorId": ana_id, "authorName": "Ana", "text": "oi, pessoal", "attachments": "0"
+        })
+    );
+    assert_eq!(devices_of(&db, &dani_id).await, 0);
+    // A mention gets through the silence.
+    send(papo, format!("<@{caio_id}> vem")).await;
+    let got = deliveries(&delivered, 2).await;
+    assert_eq!((got[0].0.as_str(), got[1].0.as_str()), ("Bia", "Caio"));
+    assert_eq!(got[1].1["text"], "@Caio vem");
+    // A private channel nobody else sees, and a voice room's chat.
+    send(segredo, "só eu".into()).await;
+    send(sala, "na chamada".into()).await;
+    deliveries(&delivered, 0).await;
+    // Direct messages reach only the other person.
+    let (status, dm) = call(
+        &app,
+        "POST",
+        "/dms",
+        Some(&ana),
+        Some(json!({ "userId": bia_id })),
+    )
+    .await;
+    assert!(status.is_success(), "{dm}");
+    let dm = dm["channel"]["id"].as_str().unwrap();
+    send(dm, "só para você".into()).await;
+    let got = deliveries(&delivered, 1).await;
+    assert_eq!(got[0].0, "Bia");
+    assert!(got[0].1["serverId"].is_null());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/api/realtime", listener.local_addr().unwrap());
+    let live_app = app.clone();
+    let live = tokio::spawn(async move {
+        axum::serve(listener, live_app).await.unwrap();
+    });
+    let (mut ana_ws, _) = socket(&url, &ana).await;
+    emit(
+        &mut ana_ws,
+        json!({ "type": "voice.join", "channelId": sala, "muted": false, "deafened": false }),
+    )
+    .await;
+    event(&mut ana_ws, "voice.joined").await;
+    let got = deliveries(&delivered, 2).await;
+    assert_eq!((got[0].0.as_str(), got[1].0.as_str()), ("Bia", "Caio"));
+    assert_eq!(got[0].1["type"], "voice.member.joined");
+    assert_eq!(got[0].1["userName"], "Ana");
+
+    // Bia has the app closed: the call rings on the phone, and stops there
+    // when Ana hangs up. Dani has no phone and is offline.
+    let ring = |id: &str| json!({ "type": "voice.ring", "userId": id });
+    emit(&mut ana_ws, ring(&dani_id)).await;
+    event(&mut ana_ws, "error").await;
+    emit(&mut ana_ws, ring(&bia_id)).await;
+    event(&mut ana_ws, "voice.ring.started").await;
+    let got = deliveries(&delivered, 1).await;
+    assert_eq!(got[0].0, "Bia");
+    assert_eq!(got[0].1["type"], "voice.ring");
+    assert_eq!(got[0].1["callerName"], "Ana");
+    assert_eq!(got[0].1["channelId"], sala.as_str());
+    emit(&mut ana_ws, json!({ "type": "voice.leave" })).await;
+    let ended = deliveries(&delivered, 1).await;
+    assert_eq!(
+        ended[0].1,
+        json!({ "type": "voice.ring.ended", "ringId": got[0].1["ringId"] })
+    );
+
+    // "Do not disturb" holds after the app closes.
+    let (mut bia_ws, _) = socket(&url, &bia).await;
+    emit(
+        &mut bia_ws,
+        json!({ "type": "presence.set", "status": "dnd" }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    drop(bia_ws);
+    send(papo, "silêncio".into()).await;
+    deliveries(&delivered, 0).await;
+
+    // Turning the notifications off removes the phone.
+    call(
+        &app,
+        "DELETE",
+        &format!("/push/devices/{}", phone("Bia")),
+        Some(&bia),
+        None,
+    )
+    .await;
+    assert_eq!(devices_of(&db, &bia_id).await, 0);
+
+    live.abort();
+    call(
+        &app,
+        "DELETE",
+        &format!("/servers/{server_id}"),
+        Some(&ana),
+        None,
+    )
+    .await;
+    for id in [ana_id, bia_id, caio_id, dani_id, eva_id] {
+        for sql in [
+            "DELETE FROM channels WHERE created_by = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
+            db.execute(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                [Uuid::parse_str(&id).unwrap().into()],
+            ))
+            .await
+            .unwrap();
+        }
+    }
+}

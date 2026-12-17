@@ -300,6 +300,27 @@ APNS_TOPIC=dev.noxxie.ios
 - O título segue o idioma da conta (português, inglês ou espanhol), como no desktop.
 - Sem as variáveis, a API só registra no log que as notificações estão desativadas.
 
+### Notificações push do Android
+
+O app Android fecha o WebSocket em segundo plano, então recebe pelo Firebase (FCM) as entradas em salas de voz, as mensagens e as chamadas.
+
+```dotenv
+FCM_SERVICE_ACCOUNT=<JSON da conta de serviço, em base64 numa linha só>
+# ou FCM_SERVICE_ACCOUNT_PATH=/caminho/conta.json
+FCM_APP_ID=1:<número>:android:<id>
+FCM_API_KEY=<current_key do google-services.json>
+ANDROID_CERT_SHA256=<AA:BB:...>
+```
+
+- Crie um projeto em [console.firebase.google.com](https://console.firebase.google.com) com um app Android de pacote `dev.noxxie.android`. O JSON sai de **Configurações do projeto → Contas de serviço → Gerar nova chave privada** e é um segredo; `FCM_APP_ID` e `FCM_API_KEY` são públicos.
+- O app busca esses dados públicos em `GET /api/push/config` (`{ "fcm": { projectId, appId, apiKey, senderId } }`, ou `null` sem Firebase), então o mesmo APK funciona com qualquer instância. Depois registra o token em `PUT /api/push/devices` com `"environment": "fcm"`. O resto é igual ao iPhone: o token fica ligado à sessão e some quando o Firebase diz que o app foi removido.
+- As mensagens do Firebase são só de dados (`type` e campos em texto): o app monta a notificação no idioma do aparelho.
+  - `message.created`: mensagens diretas e de canais de texto, com até 240 caracteres do texto. Não vai para quem escreveu, para quem está em "não perturbe" nem para quem silenciou o canal, a menos que a mensagem mencione a pessoa.
+  - `voice.member.joined`: as mesmas regras do iPhone.
+  - `voice.ring` e `voice.ring.ended`: uma chamada começou ou parou de tocar, com o mesmo `ringId`. Com um Android registrado, dá para chamar quem está com o app fechado; antes, a API respondia que a pessoa estava offline.
+- O texto das mensagens passa pelos servidores do Google.
+- `ANDROID_CERT_SHA256` publica `/.well-known/assetlinks.json`, que deixa os links de convite abrirem direto no app assinado com esses certificados.
+
 ### Arquivos nos chats
 
 O **+** do campo de mensagem (canais de texto, mensagens diretas e chat das salas de voz) anexa arquivos. Também dá para arrastar arquivos para o chat ou colar com Ctrl+V, inclusive um print da área de transferência (Print Screen, Win+Shift+S), que vira `Captura de tela <data e hora>.png`. O Ctrl+V funciona com o foco em qualquer parte do chat, fora de outros campos. Cada arquivo sobe assim que é escolhido, com barra de progresso e porcentagem; o envio da mensagem espera os uploads terminarem, e o X cancela um upload em andamento. A mensagem pode ir só com os arquivos, sem texto.

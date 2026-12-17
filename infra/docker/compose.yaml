@@ -45,6 +45,12 @@ services:
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}
       APNS_KEY: ${APNS_KEY:-}
       APNS_TOPIC: ${APNS_TOPIC:-}
+      # Push notifications to the Android app (Firebase), and the certificates
+      # of the app that may open this site's links; off without them.
+      FCM_SERVICE_ACCOUNT: ${FCM_SERVICE_ACCOUNT:-}
+      FCM_APP_ID: ${FCM_APP_ID:-}
+      FCM_API_KEY: ${FCM_API_KEY:-}
+      ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
       UPLOADS_DIR: /app/data/uploads
     volumes:
       # Media copied from Discord; must outlive the container.

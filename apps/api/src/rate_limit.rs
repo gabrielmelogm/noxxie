@@ -106,7 +106,7 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("DELETE", "/channels/{id}/messages/{message}") => per(30, 60),
         ("PUT" | "DELETE", "/channels/{id}/messages/{message}/pin") => per(20, 10),
         ("POST", "/channels/{id}/read") => per(120, 60),
-        // Registering an iPhone writes a row; the app does it once per launch.
+        // Registering a phone writes a row; the app does it once per launch.
         ("PUT", "/push/devices") | ("DELETE", "/push/devices/{token}") => per(10, 60),
         // A guessed bearer token would publish a fake update notice.
         ("POST", "/releases/notify") => per(5, 60),
