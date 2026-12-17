@@ -171,7 +171,7 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
           {page === "themes" && <Themes />}
           {page === "whatsnew" && <WhatsNew />}
           {page === "admin" && user.admin && <AdminSettings realtime={realtime} />}
-          {page === "pro" && <ProSettings user={user} realtime={realtime} onBadge={() => onPage("proBadge")} />}
+          {page === "pro" && <ProSettings user={user} onUserChange={onUserChange} realtime={realtime} onBadge={() => onPage("proBadge")} />}
           {page === "proBadge" && pro && <ProBadgeSettings user={user} onUserChange={onUserChange} realtime={realtime} onPlan={() => onPage("pro")} />}
         </div>
       </main>

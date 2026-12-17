@@ -121,12 +121,17 @@ export interface User {
   limits?: PlanLimits;
   /** Only on your own account: since when Pro is on (ISO), or null. Present only while Pro. */
   proSince?: string | null;
+  /** Only on your own account: how Pro was given (the beta's free Pro or an administrator), or null. Present only while Pro. */
+  proSource?: ProSource | null;
   /**
    * Where the "Pro" badge shows. On other people, sent only with `pro`; on your own
    * account, always. Absent from older servers: the badge shows on the profile only.
    */
   proBadgeIn?: ProBadgePlace[];
 }
+
+/** How an account got Pro: free during the beta, or granted by an administrator. */
+export type ProSource = "beta" | "admin";
 
 /** Places where the "Pro" badge may show. */
 export type ProBadgePlace = "profile" | "messages" | "members";
@@ -140,6 +145,8 @@ export interface Pricing {
   periodDays: number;
   /** Whether people can subscribe in the app; false while there is no payment. */
   checkoutAvailable: boolean;
+  /** Whether anyone may turn Pro on for free while the app is in beta (`POST /me/pro/trial`). */
+  betaFree: boolean;
 }
 
 /** The remote configuration everyone signed in can read (`GET /config`). */
@@ -189,6 +196,8 @@ export interface ProUser {
   proUntil: string | null;
   /** Since when Pro is on (ISO), or null. */
   proSince: string | null;
+  /** How Pro was given, or null without Pro. Absent from older servers. */
+  proSource?: ProSource | null;
 }
 
 /** Languages the app is translated into. */

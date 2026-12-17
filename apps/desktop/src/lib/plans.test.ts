@@ -45,7 +45,7 @@ describe("price", () => {
   });
 
   it("checks the ranges the API checks", () => {
-    const ok = { priceCents: 500, currency: "BRL" as const, periodDays: 30, checkoutAvailable: false };
+    const ok = { priceCents: 500, currency: "BRL" as const, periodDays: 30, checkoutAvailable: false, betaFree: false };
     expect(pricingErrors(ok)).toEqual({});
     expect(pricingErrors({ ...ok, priceCents: 0, periodDays: 366 })).toEqual({ priceCents: "invalidPrice", periodDays: "invalidPeriod" });
     expect(pricingErrors({ ...ok, priceCents: 100001, periodDays: 1.5 })).toEqual({ priceCents: "invalidPrice", periodDays: "invalidPeriod" });

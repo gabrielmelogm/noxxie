@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/core", async original => ({ ...await original<object>()
 const free = { screenMaxHeight: 720, screenMaxFps: 30, storageBytes: 524288000, roomCapacity: 10, roomScreens: 2 } as const;
 const pro = { screenMaxHeight: 1080, screenMaxFps: 60, storageBytes: 5368709120, roomCapacity: 20, roomScreens: 5 } as const;
 const plans: Plans = { free, pro };
-const pricing: Pricing = { priceCents: 500, currency: "BRL", periodDays: 30, checkoutAvailable: false };
+const pricing: Pricing = { priceCents: 500, currency: "BRL", periodDays: 30, checkoutAvailable: false, betaFree: true };
 const admin: User = { id: "admin", email: "admin@example.com", name: "Admin", plan: "free", admin: true, showProBadge: true, proUntil: null, limits: free };
 const bia: ProUser = { id: "bia", name: "Bia", email: "bia@example.com", avatar: null, plan: "free", pro: false, proUntil: null, proSince: null };
 
@@ -145,7 +145,7 @@ describe("administration page", () => {
     await user.click(screen.getByRole("button", { name: "Salvar preço" }));
     expect(await screen.findByText("Preço salvo.")).toBeInTheDocument();
     const [[, init]] = requests(fetch, "PUT", "/admin/config/pricing");
-    expect(JSON.parse(String(init!.body))).toEqual({ priceCents: 790, currency: "BRL", periodDays: 31, checkoutAvailable: true });
+    expect(JSON.parse(String(init!.body))).toEqual({ priceCents: 790, currency: "BRL", periodDays: 31, checkoutAvailable: true, betaFree: true });
     expect(price).toHaveValue("7,90");
   });
 
@@ -165,6 +165,42 @@ describe("administration page", () => {
     await user.click(screen.getByRole("button", { name: "Salvar preço" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Corrija os campos marcados antes de salvar.");
     expect(requests(fetch, "PUT", "/admin/config/pricing")).toHaveLength(0);
+  });
+
+  it("turns the beta's free Pro off", async () => {
+    const fetch = mockApi((path, init) => init?.method === "PUT" && path.endsWith("/admin/config/pricing")
+      ? { body: { plans, pricing: JSON.parse(String(init.body)), updatedAt: "2026-12-17T12:00:00Z" } } : undefined);
+    open(admin);
+    const user = userEvent.setup();
+    const betaFree = await screen.findByRole("switch", { name: /Pro grátis durante o beta/ });
+    expect(betaFree).toBeChecked();
+    await user.click(betaFree);
+    expect(betaFree).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Salvar preço" }));
+    expect(await screen.findByText("Preço salvo.")).toBeInTheDocument();
+    const [[, init]] = requests(fetch, "PUT", "/admin/config/pricing");
+    expect(JSON.parse(String(init!.body))).toEqual({ ...pricing, betaFree: false });
+    expect(betaFree).not.toBeChecked();
+  });
+
+  it("reads a configuration without betaFree as off", async () => {
+    const { betaFree: _, ...older } = pricing;
+    mockApi(path => path.endsWith("/admin/config") ? { body: { plans, pricing: older, updatedAt: null } } : undefined);
+    open(admin);
+    expect(await screen.findByRole("switch", { name: /Pro grátis durante o beta/ })).not.toBeChecked();
+  });
+
+  it("tells how each person got Pro", async () => {
+    const since = { plan: "pro" as const, pro: true, proUntil: null, proSince: "2026-12-17T12:00:00Z" };
+    mockApi(path => path.endsWith("/admin/users") ? { body: [
+      { ...bia, ...since, proSource: "beta" },
+      { ...bia, ...since, id: "caio", name: "Caio", email: "caio@example.com", proSource: "admin" },
+    ] } : undefined);
+    open(admin);
+    const list = await screen.findByRole("list", { name: "Quem tem o plano Pro" });
+    const [first, second] = within(list).getAllByRole("listitem");
+    expect(first).toHaveTextContent("bia@example.com · Pro · desde 17 de dezembro de 2026 · beta");
+    expect(second).toHaveTextContent("caio@example.com · Pro · desde 17 de dezembro de 2026 · admin");
   });
 
   it("reads the end date as the end of that day, in the future and within 10 years", () => {

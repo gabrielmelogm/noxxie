@@ -4,6 +4,7 @@ import type { PlanLimits, Plans, Pricing, User } from "@noxxie/shared";
 import { fileSize } from "@/features/chat/MessageContent";
 import { useRemoteConfig } from "@/hooks/useRemoteConfig";
 import { useT } from "@/i18n";
+import { api, message } from "@/lib/api";
 import { formatPrice, isPro } from "@/lib/plans";
 import type { Realtime } from "@/lib/realtime";
 import { plans as planMessages } from "@/locales/plans";
@@ -11,8 +12,9 @@ import { NoxxieMark, ProTag, SoonTag, Wordmark } from "@/shared/ui";
 import styles from "./ProSettings.module.css";
 
 /** The "noxxie Pro" page: what Pro gives, from the remote configuration, and its price. */
-export function ProSettings({ user, realtime, onBadge }: {
+export function ProSettings({ user, onUserChange, realtime, onBadge }: {
   user: User;
+  onUserChange: (user: User) => void;
   realtime?: Realtime;
   /** Opens the "Pro badge" page, for who already has Pro. */
   onBadge: () => void;
@@ -23,17 +25,19 @@ export function ProSettings({ user, realtime, onBadge }: {
     return error ? <p className="inline-error" role="alert">{error}</p> : <p className="field-help" role="status">{t("loading")}</p>;
   }
   return <>
-    <Hero plans={config.plans} pricing={config.pricing} pro={isPro(user)} onBadge={onBadge} />
+    <Hero user={user} plans={config.plans} pricing={config.pricing} onUserChange={onUserChange} onBadge={onBadge} />
     <Comparison plans={config.plans} />
     <InPractice limits={config.plans.pro} />
   </>;
 }
 
-function Hero({ plans, pricing, pro, onBadge }: { plans: Plans; pricing: Pricing; pro: boolean; onBadge: () => void }) {
+function Hero({ user, plans, pricing, onUserChange, onBadge }: {
+  user: User; plans: Plans; pricing: Pricing; onUserChange: (user: User) => void; onBadge: () => void;
+}) {
   const t = useT(planMessages);
-  // There is no payment yet: even when an administrator turns subscriptions on, the button only tells so.
-  const [notice, setNotice] = useState(false);
-  const soon = !pricing.checkoutAvailable;
+  const pro = isPro(user);
+  // While the app is in beta, anyone may turn Pro on for free (absent from older servers: no).
+  const trial = !pro && pricing.betaFree === true;
   return <section className={styles.hero} aria-labelledby="pro-hero-title">
     <div className={styles.heroText}>
       <span className={styles.brand}><NoxxieMark size={26} /><Wordmark /><ProTag /></span>
@@ -41,19 +45,55 @@ function Hero({ plans, pricing, pro, onBadge }: { plans: Plans; pricing: Pricing
       <p>{t("heroText", { height: String(plans.pro.screenMaxHeight), fps: plans.pro.screenMaxFps, storage: fileSize(plans.pro.storageBytes), people: plans.pro.roomCapacity })}</p>
     </div>
     <div className={styles.heroOffer}>
-      <p className={styles.price}><strong>{formatPrice(pricing)}</strong> <span>{t("pricePeriod", { count: pricing.periodDays })}</span></p>
-      {pro ? <>
-        <p className={styles.already} role="status">{t("alreadyPro")}</p>
-        <button type="button" className="link-button" onClick={onBadge}>{t("goToBadge")}</button>
-      </> : <>
-        <button type="button" className={`button primary large ${styles.subscribe}`} disabled={soon}
-          aria-describedby={soon ? "pro-checkout-soon" : undefined} onClick={() => setNotice(true)}>{t("subscribe")}</button>
-        {soon && <span id="pro-checkout-soon" className={styles.soon}><SoonTag /></span>}
-        {notice && <p className="field-help" role="status">{t("checkoutSoon")}</p>}
-        <small className={styles.renew}>{t("renewNote", { count: pricing.periodDays })}</small>
+      {trial ? <Trial pricing={pricing} onUserChange={onUserChange} onBadge={onBadge} /> : <>
+        <p className={styles.price}><strong>{formatPrice(pricing)}</strong> <span>{t("pricePeriod", { count: pricing.periodDays })}</span></p>
+        {pro ? <>
+          <p className={styles.already} role="status">{t(user.proSource === "beta" ? "alreadyProBeta" : "alreadyPro")}</p>
+          <button type="button" className="link-button" onClick={onBadge}>{t("goToBadge")}</button>
+        </> : <Subscribe pricing={pricing} />}
       </>}
     </div>
   </section>;
+}
+
+/** "Try it for free": turns Pro on at once while the app is in beta, then opens the badge page. */
+function Trial({ pricing, onUserChange, onBadge }: { pricing: Pricing; onUserChange: (user: User) => void; onBadge: () => void }) {
+  const t = useT(planMessages);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function start() {
+    setBusy(true); setError("");
+    try {
+      onUserChange(await api.startProTrial());
+      onBadge();
+    } catch (cause) {
+      setError(message(cause));
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <button type="button" className={`button primary large ${styles.subscribe}`} disabled={busy} aria-describedby="pro-beta-free"
+      onClick={() => void start()}>{t("tryFree")}</button>
+    <p id="pro-beta-free" className={styles.betaFree}>{t("betaFreeNote")}</p>
+    <small className={styles.renew}>{t("afterBeta", { price: formatPrice(pricing), period: t("pricePeriod", { count: pricing.periodDays }) })}</small>
+    {error && <p className="inline-error" role="alert">{error}</p>}
+  </>;
+}
+
+function Subscribe({ pricing }: { pricing: Pricing }) {
+  const t = useT(planMessages);
+  // There is no payment yet: even when an administrator turns subscriptions on, the button only tells so.
+  const [notice, setNotice] = useState(false);
+  const soon = !pricing.checkoutAvailable;
+  return <>
+    <button type="button" className={`button primary large ${styles.subscribe}`} disabled={soon}
+      aria-describedby={soon ? "pro-checkout-soon" : undefined} onClick={() => setNotice(true)}>{t("subscribe")}</button>
+    {soon && <span id="pro-checkout-soon" className={styles.soon}><SoonTag /></span>}
+    {notice && <p className="field-help" role="status">{t("checkoutSoon")}</p>}
+    <small className={styles.renew}>{t("renewNote", { count: pricing.periodDays })}</small>
+  </>;
 }
 
 function Comparison({ plans }: { plans: Plans }) {

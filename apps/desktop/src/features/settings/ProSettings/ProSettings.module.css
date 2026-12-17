@@ -10,6 +10,7 @@
 .price span { color: var(--ink-muted); font-size: 13px; }
 .subscribe { width: 100%; }
 .soon { margin-top: -2px; }
+.beta-free { color: var(--ink); font-size: 13px; font-weight: 600; }
 .renew { color: var(--ink-subtle); font-size: 12px; }
 .already { font-weight: 700; color: var(--brand-text); }
 

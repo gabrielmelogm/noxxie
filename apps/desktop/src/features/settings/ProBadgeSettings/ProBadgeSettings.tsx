@@ -76,14 +76,19 @@ function Subscription({ user, realtime, onPlan }: { user: User; realtime?: Realt
 
   const pricing = config?.pricing;
   const percent = gallery ? Math.min(100, (gallery.used / Math.max(1, gallery.quota)) * 100) : 0;
+  // Free while the app is in beta: no price and nothing to manage.
+  const beta = user.proSource === "beta";
   const renews = user.proUntil
     ? t("renewsOn", { date: formatDate(user.proUntil), count: pricing?.periodDays ?? 30 })
     : t("proNoEnd");
-  const dates = user.proSince ? `${t("subscribedOn", { date: formatDate(user.proSince) })} · ${renews}` : renews;
+  const dates = beta
+    ? user.proSince ? t("betaActivatedOn", { date: formatDate(user.proSince) }) : t("betaFreeWhile")
+    : user.proSince ? `${t("subscribedOn", { date: formatDate(user.proSince) })} · ${renews}` : renews;
   return <section className={styles.subscription} aria-labelledby="subscription-title">
     <h2 id="subscription-title" className="settings-section-title">{t("subscriptionTitle")}</h2>
     <dl className={styles.rows}>
-      {pricing && <div><dt>{t("subscriptionPlan")}</dt><dd>{formatPrice(pricing)} {t("pricePeriod", { count: pricing.periodDays })}</dd></div>}
+      {beta ? <div><dt>{t("subscriptionPlan")}</dt><dd>{t("betaPlan")}</dd></div>
+        : pricing && <div><dt>{t("subscriptionPlan")}</dt><dd>{formatPrice(pricing)} {t("pricePeriod", { count: pricing.periodDays })}</dd></div>}
       {gallery && <div><dt>{t("subscriptionStorage")}</dt><dd>{t("storageUsed", { used: fileSize(gallery.used), quota: fileSize(gallery.quota) })}</dd></div>}
     </dl>
     {gallery && <div className={styles.usage} role="meter" aria-label={t("subscriptionStorage")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
@@ -91,8 +96,10 @@ function Subscription({ user, realtime, onPlan }: { user: User; realtime?: Realt
     </div>}
     <p className={styles.dates}>{dates}</p>
     <div className="button-row">
-      <button type="button" className="button secondary small" disabled aria-describedby="manage-subscription-soon">{t("manageSubscription")}</button>
-      <span id="manage-subscription-soon"><SoonTag /></span>
+      {!beta && <>
+        <button type="button" className="button secondary small" disabled aria-describedby="manage-subscription-soon">{t("manageSubscription")}</button>
+        <span id="manage-subscription-soon"><SoonTag /></span>
+      </>}
       <button type="button" className="link-button" onClick={onPlan}>{t("seeWhatProIncludes")}</button>
     </div>
   </section>;

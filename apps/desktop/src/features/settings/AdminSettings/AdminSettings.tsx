@@ -158,10 +158,13 @@ function PlansEditor({ realtime }: { realtime?: Realtime }) {
 }
 
 /** The price of Pro as the form edits it: the value in reais as typed. */
-type PricingDraft = { price: string; periodDays: string; checkoutAvailable: boolean };
+type PricingDraft = { price: string; periodDays: string; checkoutAvailable: boolean; betaFree: boolean };
 
-const toPricingDraft = (pricing: Pricing): PricingDraft =>
-  ({ price: centsToText(pricing.priceCents), periodDays: String(pricing.periodDays), checkoutAvailable: pricing.checkoutAvailable });
+const toPricingDraft = (pricing: Pricing): PricingDraft => ({
+  price: centsToText(pricing.priceCents), periodDays: String(pricing.periodDays), checkoutAvailable: pricing.checkoutAvailable,
+  // Absent from older servers, which have no free Pro.
+  betaFree: pricing.betaFree === true,
+});
 
 /** The price of Pro, its period and whether people can subscribe. */
 function PricingEditor({ realtime }: { realtime?: Realtime }) {
@@ -203,6 +206,7 @@ function PricingEditor({ realtime }: { realtime?: Realtime }) {
     currency: "BRL",
     periodDays: draft.periodDays.trim() === "" ? NaN : Number(draft.periodDays),
     checkoutAvailable: draft.checkoutAvailable,
+    betaFree: draft.betaFree,
   };
   const errors = pricingErrors(pricing);
   const valid = !errors.priceCents && !errors.periodDays;
@@ -246,6 +250,8 @@ function PricingEditor({ realtime }: { realtime?: Realtime }) {
       <div className="switch-list">
         <Switch id="pricing-checkout" checked={draft.checkoutAvailable} disabled={saving} onChange={value => change({ checkoutAvailable: value })}
           label={t("checkoutAvailable")} description={t("checkoutAvailableHelp")} />
+        <Switch id="pricing-beta-free" checked={draft.betaFree} disabled={saving} onChange={value => change({ betaFree: value })}
+          label={t("betaFreeSwitch")} description={t("betaFreeSwitchHelp")} />
       </div>
       {error && <p className="inline-error" role="alert">{error}</p>}
       {saved && !dirty && <p className="field-success" role="status">{t("pricingSaved")}</p>}
@@ -355,7 +361,8 @@ function ProUserRow({ user, onChange }: { user: ProUser; onChange: (user: ProUse
     <Avatar name={user.name} src={user.avatar} size="sm" />
     <div className={styles.userText}>
       <strong>{user.name}{active && <ProTag />}</strong>
-      <small>{user.email} · {status}{active && user.proSince ? ` · ${t("statusSince", { date: formatDate(user.proSince) })}` : ""}</small>
+      <small>{user.email} · {status}{active && user.proSince ? ` · ${t("statusSince", { date: formatDate(user.proSince) })}` : ""}
+        {active && user.proSource && <> · <span className={styles.source}>{t(user.proSource === "beta" ? "sourceBeta" : "sourceAdmin")}</span></>}</small>
     </div>
     <div className={styles.userActions}>
       <input id={dateId} type="date" aria-label={t("untilLabel", { name: user.name })} title={t("untilHelp")} value={date} disabled={busy}
