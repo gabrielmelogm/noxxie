@@ -24,6 +24,34 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-alpha.1",
+    date: "2026-12-17",
+    added: [
+      {
+        "pt-BR": "Você já pode experimentar o noxxie Pro de graça durante o beta. Compartilhe a tela em até 1080p a 60 fps, tenha 5 GB de armazenamento e receba até 20 pessoas e 5 telas compartilhadas por sala nos seus servidores.",
+        en: "You can now try noxxie Pro for free during the beta. Share your screen at up to 1080p and 60 fps, get 5 GB of storage, and host up to 20 people and 5 shared screens per room on your servers.",
+        es: "Ya puedes probar noxxie Pro gratis durante la beta. Comparte tu pantalla hasta en 1080p a 60 fps, obtén 5 GB de almacenamiento y reúne hasta 20 personas y 5 pantallas compartidas por sala en tus servidores.",
+      },
+      {
+        "pt-BR": "Se você tem o Pro, pode escolher onde mostrar seu selo: no perfil, nas mensagens ou na lista de membros. Você também pode escondê-lo.",
+        en: "If you have Pro, you can choose where to show your badge: on your profile, in messages, or in the member list. You can also hide it.",
+        es: "Si tienes Pro, puedes elegir dónde mostrar tu insignia: en tu perfil, en los mensajes o en la lista de miembros. También puedes ocultarla.",
+      },
+    ],
+    improved: [
+      {
+        "pt-BR": "O noxxie ganhou suporte a avisos de mensagens e chamadas no Android e de novas entradas em salas de voz no iPhone, mesmo com o app fechado.",
+        en: "noxxie now supports message and call notifications on Android and alerts when someone joins a voice room on iPhone, even when the app is closed.",
+        es: "noxxie ahora admite notificaciones de mensajes y llamadas en Android y avisos cuando alguien entra a una sala de voz en iPhone, incluso con la app cerrada.",
+      },
+      {
+        "pt-BR": "O site agora está em português, inglês e espanhol. Nele você pode comparar os planos e conferir os downloads disponíveis para cada sistema.",
+        en: "The website is now available in Portuguese, English, and Spanish. You can compare plans and see which downloads are available for each operating system.",
+        es: "El sitio web ya está disponible en portugués, inglés y español. Puedes comparar los planes y ver qué descargas hay para cada sistema operativo.",
+      },
+    ],
+  },
+  {
     version: "0.1.0-beta.8",
     date: "2026-12-11",
     added: [
