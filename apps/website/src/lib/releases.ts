@@ -58,25 +58,31 @@ function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store" } });
 }
 
+/** The original Intel beta is still on GitHub even if neither DMG is in the bucket. */
+const FALLBACKS: Partial<Record<Download, string>> = {
+  mac: `${RELEASES_PAGE}/download/v0.1.0-beta.8/noxxie_0.1.0-beta.8_x64.dmg`,
+};
+
 /**
- * Redirects to a signed link for the file, or to GitHub releases when no
- * matching file can be served from the bucket.
+ * Redirects to a signed link for the file, or to its GitHub fallback when
+ * no matching file can be served from the bucket.
  */
 export async function redirectToDownload(download: Download): Promise<Response> {
+  const fallback = FALLBACKS[download] ?? RELEASES_PAGE;
   const s3Client = s3();
   if (!s3Client) {
     console.warn("RELEASES_ACCESS_KEY_ID/RELEASES_SECRET_ACCESS_KEY are not set; redirecting to GitHub releases.");
-    return redirect(RELEASES_PAGE);
+    return redirect(fallback);
   }
 
   let name: string = DOWNLOADS[download];
   let key = `releases/latest/${name}`;
   if (!(await uploaded(key))) {
     const legacy = LEGACY_DOWNLOADS[download];
-    if (!legacy) return redirect(RELEASES_PAGE);
+    if (!legacy) return redirect(fallback);
     name = legacy;
     key = `releases/latest/${name}`;
-    if (!(await uploaded(key))) return redirect(RELEASES_PAGE);
+    if (!(await uploaded(key))) return redirect(fallback);
   }
 
   const url = await getSignedUrl(
