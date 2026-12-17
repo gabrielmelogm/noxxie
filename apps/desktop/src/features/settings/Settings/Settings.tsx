@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Download, ExternalLink, Gamepad2, IdCard, Keyboard, KeyRound, Link2, LogOut, Mic, Palette, RefreshCw, Search, Sparkles, Trash2, Upload, UserRound, X, type LucideIcon } from "lucide-react";
+import { Download, ExternalLink, Gamepad2, IdCard, Keyboard, KeyRound, Link2, LogOut, Mic, Palette, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Upload, UserRound, X, type LucideIcon } from "lucide-react";
 import type { BannerColor, DiscordStatus, GifChoice, ProfileUpdate, User } from "@noxxie/shared";
 import { DeviceSettings } from "@/features/settings/DeviceSettings";
 import { RestoreAllShortcuts, Shortcuts } from "@/features/settings/Shortcuts";
 import { GameOverlaySettings } from "@/features/settings/GameOverlaySettings";
+import { AdminSettings } from "@/features/settings/AdminSettings";
+import { PlanSettings } from "@/features/settings/PlanSettings";
 import { useGameOverlaySupported, useGnomeOverlayMode } from "@/hooks/useGameOverlay";
 import { version as bundledVersion } from "../../../../package.json";
 import { api, message } from "@/lib/api";
 import { CHANGELOG, releaseDate } from "@/lib/changelog";
 import { maskEmail } from "@/lib/display";
+import { isPro } from "@/lib/plans";
 import { openExternal } from "@/lib/external";
 import type { Realtime } from "@/lib/realtime";
 import type { Voice, VoiceState } from "@/lib/voice";
@@ -28,12 +31,13 @@ import { BANNER_COLORS, ProfileBanner, ProfileSummary } from "@/features/profile
 import { getLanguagePreference, isLocale, LOCALE_NAMES, LOCALES, lower, setLanguagePreference, systemLocale, useT, type LanguagePreference, type MessageKey } from "@/i18n";
 import { nativeErrorMessage } from "@/lib/nativeError";
 import { common } from "@/locales/common";
+import { plans } from "@/locales/plans";
 import { settings } from "@/locales/settings";
 import { updates } from "@/locales/updates";
-import { Avatar, RadioCards, Switch } from "@/shared/ui";
+import { Avatar, ProTag, RadioCards, Switch } from "@/shared/ui";
 import styles from "./Settings.module.css";
 
-export type SettingsPage = "overview" | "voice" | "profile" | "connections" | "overlay" | "shortcuts" | "themes" | "whatsnew";
+export type SettingsPage = "overview" | "voice" | "profile" | "connections" | "overlay" | "shortcuts" | "themes" | "whatsnew" | "admin";
 
 type SettingsMessage = MessageKey<typeof settings.messages["pt-BR"]>;
 
@@ -47,6 +51,8 @@ const pages: { id: SettingsPage; label: SettingsMessage; icon: LucideIcon; keywo
   { id: "shortcuts", label: "pageShortcuts", icon: Keyboard, keywords: "pageShortcutsKeywords" },
   { id: "themes", label: "pageThemes", icon: Palette, keywords: "pageThemesKeywords" },
   { id: "whatsnew", label: "pageWhatsNew", icon: Sparkles, keywords: "pageWhatsNewKeywords" },
+  // Only for administrators (ADMIN_EMAILS on the API).
+  { id: "admin", label: "pageAdmin", icon: ShieldCheck, keywords: "pageAdminKeywords" },
 ];
 
 const appearanceOptions: { value: Appearance; label: SettingsMessage }[] = [
@@ -88,13 +94,15 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
   const overlaySupported = useGameOverlaySupported();
   const gnomeMode = useGnomeOverlayMode();
   const overlay = overlaySupported || gnomeMode !== null;
-  const visible = pages.filter(item => item.id !== "overlay" || overlay).filter(item => terms.every(term => normalize(`${t(item.label)} ${t(item.keywords)}`).includes(term)));
+  const visible = pages.filter(item => (item.id !== "overlay" || overlay) && (item.id !== "admin" || !!user.admin)).filter(item => terms.every(term => normalize(`${t(item.label)} ${t(item.keywords)}`).includes(term)));
 
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+  // No longer an administrator (or never was): the page goes away.
+  useEffect(() => { if (page === "admin" && !user.admin) onPage("overview"); }, [page, user.admin, onPage]);
   // Each page starts at the top.
   useEffect(() => { main.current?.scrollTo?.(0, 0); }, [page]);
   // On a phone the pages are tabs in a row that scrolls: the open one comes into view.
@@ -140,16 +148,19 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
             {page === "connections" && <p className="lede">{t("connectionsLede")}</p>}
             {page === "overlay" && <p className="lede">{t("overlayLede")}</p>}
             {page === "whatsnew" && <p className="lede">{t("whatsNewLede")}</p>}
+            {page === "admin" && user.admin && <p className="lede">{plans.t("adminLede")}</p>}
           </header>
           {page === "overview" && <Overview user={user} onUserChange={onUserChange} onEditProfile={() => onPage("profile")} onThemes={() => onPage("themes")}
             onDeleteAccount={onDeleteAccount} />}
           {page === "voice" && <DeviceSettings inCall={inCall} callDevices={callDevices} userName={user.name} voice={voice} voiceState={voiceState} />}
           {page === "profile" && <Profile key={user.id} user={user} onUserChange={onUserChange} />}
+          {page === "profile" && <PlanSettings user={user} onUserChange={onUserChange} />}
           {page === "connections" && <Connections realtime={realtime} />}
           {page === "overlay" && <GameOverlaySettings userName={user.name} onShortcuts={() => onPage("shortcuts")} />}
           {page === "shortcuts" && <Shortcuts />}
           {page === "themes" && <Themes />}
           {page === "whatsnew" && <WhatsNew />}
+          {page === "admin" && user.admin && <AdminSettings realtime={realtime} />}
         </div>
       </main>
     </div>
@@ -174,7 +185,7 @@ function Overview({ user, onUserChange, onEditProfile, onThemes, onDeleteAccount
       <ProfileBanner user={user} />
       <div className={styles.accountIdentity}>
         <Avatar name={user.name} src={user.avatar} still={user.avatarStill} size="xl" status="online" className="profile-avatar" />
-        <div><strong>{user.name}</strong><span>{user.email}</span></div>
+        <div><strong>{user.name}{isPro(user) && <ProTag />}</strong><span>{user.email}</span></div>
         <button className="button primary small" onClick={onEditProfile}>{t("editProfile")}</button>
       </div>
       <dl className={styles.accountFields}>
@@ -480,7 +491,9 @@ function Profile({ user, onUserChange }: { user: User; onUserChange: (user: User
   }
 
   const show = (field: keyof typeof errors) => (touched || field !== "name") && errors[field];
-  const preview: User = { ...user, name: collapse(name) || user.name, pronouns: collapse(pronouns), bio: bio.trim(), banner };
+  // The badge as others see it: Pro, and chosen to show.
+  const preview: User = { ...user, name: collapse(name) || user.name, pronouns: collapse(pronouns), bio: bio.trim(), banner,
+    pro: isPro(user) && user.showProBadge !== false };
   if (avatarGif) Object.assign(preview, { avatar: avatarGif.url, avatarStill: avatarGif.still, avatarSource: "gif" });
   else if (avatarGif === null && user.avatarSource === "gif") Object.assign(preview, { avatar: null, avatarStill: null, avatarSource: null });
   if (bannerGif !== undefined) Object.assign(preview, { bannerGif: bannerGif?.url ?? null, bannerStill: bannerGif?.still ?? null });

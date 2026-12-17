@@ -41,3 +41,21 @@ describe("profile card, now", () => {
     expect(now(await openCard({ rooms: { bia: { channel: room, screen: false } } }))).toBeNull();
   });
 });
+
+describe("profile card, Pro badge", () => {
+  const show = async (user: User) => {
+    render(<ProfileCardProvider profiles={{}} activities={{}} rooms={{}}><ProfileButton user={user} /></ProfileCardProvider>);
+    await userEvent.click(screen.getByRole("button", { name: user.name }));
+    return screen.getByRole("dialog", { name: `Perfil de ${user.name}` });
+  };
+
+  it("shows the badge when the person is Pro and shows it", async () => {
+    const card = await show({ ...ana, pro: true });
+    expect(within(card).getByTitle("Plano Pro")).toHaveTextContent("Pro");
+  });
+
+  it("shows none otherwise", async () => {
+    const card = await show(ana);
+    expect(within(card).queryByTitle("Plano Pro")).not.toBeInTheDocument();
+  });
+});

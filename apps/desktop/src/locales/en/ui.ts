@@ -6,6 +6,8 @@ export default {
   unread_other: "{count} unread messages",
   unreadOver99: "More than 99 unread messages",
   live: "LIVE",
+  pro: "Pro",
+  proTitle: "Pro plan",
   minimize: "Minimize",
   maximize: "Maximize",
   restore: "Restore",

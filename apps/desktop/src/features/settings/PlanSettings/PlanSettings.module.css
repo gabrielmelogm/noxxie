@@ -1,0 +1,6 @@
+.heading { display: flex; align-items: center; gap: 10px; }
+.limits { display: flex; flex-direction: column; margin: 0; padding: 0 16px; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.limits > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.limits > div:last-child { border-bottom: 0; }
+.limits dt { color: var(--ink-muted); font-size: 14px; }
+.limits dd { margin: 0; font-size: 14px; font-weight: 700; text-align: right; }

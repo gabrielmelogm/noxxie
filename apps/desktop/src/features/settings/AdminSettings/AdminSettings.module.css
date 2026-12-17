@@ -1,0 +1,20 @@
+.plans-form { display: flex; flex-direction: column; gap: 16px; }
+.plans-table { width: 100%; border-collapse: collapse; }
+.plans-table th, .plans-table td { padding: 8px 8px 8px 0; text-align: left; vertical-align: top; }
+.plans-table thead th { color: var(--ink-muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.plans-table tbody th { padding-top: 16px; font-size: 14px; font-weight: 600; }
+.plans-table td { width: 32%; }
+.plans-table td :is(input, select) { width: 100%; }
+.plans-table td small { display: block; margin-top: 4px; font-size: 12px; }
+
+.user-list { display: flex; flex-direction: column; gap: 8px; }
+.list-title { color: var(--ink-muted); font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.user-list ul { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.user-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.user-row:last-child { border-bottom: 0; }
+.user-text { display: flex; flex: 1; flex-direction: column; min-width: 160px; }
+.user-text strong { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.user-text small { overflow: hidden; color: var(--ink-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.user-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.user-actions input[type="date"] { min-height: 32px; padding: 4px 8px; }
+.user-row > :global(.inline-error) { flex-basis: 100%; }

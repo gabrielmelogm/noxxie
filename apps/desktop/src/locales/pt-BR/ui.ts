@@ -4,6 +4,8 @@ export default {
   unread_other: "{count} mensagens não lidas",
   unreadOver99: "Mais de 99 mensagens não lidas",
   live: "AO VIVO",
+  pro: "Pro",
+  proTitle: "Plano Pro",
   minimize: "Minimizar",
   maximize: "Maximizar",
   restore: "Restaurar",

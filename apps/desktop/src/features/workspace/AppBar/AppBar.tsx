@@ -55,7 +55,7 @@ export function ScreenAskDialog({ voice, state, onClose }: { voice: Voice; state
   const self = state.participants.find(p => p.peerId === state.peerId)?.user.id;
   // One entry per account: someone may be in the call from two apps.
   const people = state.participants.filter((p, i, all) => p.user.id !== self && all.findIndex(q => q.user.id === p.user.id) === i);
-  return <ScreenShareDialog people={people} overlaySupported={desktopOverlay.supported()}
+  return <ScreenShareDialog people={people} overlaySupported={desktopOverlay.supported()} limits={state.screenLimits}
     initial={{ quality: state.screenQuality, frameRate: state.screenFrameRate, audio: state.shareAudio, draw: state.drawPolicy, overlay: state.screenOverlay }}
     onClose={onClose}
     onShare={options => { onClose(); void voice.startScreen(options); }} />;
