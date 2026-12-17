@@ -408,6 +408,8 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
                 get(discord::routes::callback).post(discord::routes::confirm),
             )
             .route("/releases/notify", post(releases::notify))
+            // The limits and the price of each plan, for the site's /pro page.
+            .route("/plans", get(admin::config))
             // The bytes of an image instead of the redirect to the bucket, which has no CORS.
             .route("/files/{id}/{name}/raw", get(files::serve_raw))
             .route(

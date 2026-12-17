@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
+import type { Locale } from "@/i18n/config";
+import { DOWNLOAD } from "@/i18n/dictionaries/download";
 import { LINUX_PACKAGES } from "@/lib/platform";
 
 export function ChevronIcon({ open, className = "size-5" }: { open: boolean; className?: string }) {
@@ -31,7 +33,8 @@ export function useEscape(open: boolean, close: () => void) {
  * screen readers while closed. `compact` drops the format chip, for the
  * narrow download card.
  */
-export function LinuxPackages({ id, open, compact = false, className = "" }: { id: string; open: boolean; compact?: boolean; className?: string }) {
+export function LinuxPackages({ id, locale, open, compact = false, className = "" }: { id: string; locale: Locale; open: boolean; compact?: boolean; className?: string }) {
+  const { linuxHint } = DOWNLOAD[locale];
   return (
     <div
       id={id}
@@ -49,7 +52,7 @@ export function LinuxPackages({ id, open, compact = false, className = "" }: { i
                 {compact ? (
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="font-mono text-sm font-bold leading-tight text-brand-text">{pkg.ext}</span>
-                    <span className="text-xs leading-snug text-ink-subtle">{pkg.hint}</span>
+                    <span className="text-xs leading-snug text-ink-subtle">{linuxHint[pkg.id]}</span>
                   </span>
                 ) : (
                   <>
@@ -58,7 +61,7 @@ export function LinuxPackages({ id, open, compact = false, className = "" }: { i
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate font-bold leading-tight text-ink">{pkg.label}</span>
-                      <span className="truncate text-xs text-ink-subtle">{pkg.hint}</span>
+                      <span className="truncate text-xs text-ink-subtle">{linuxHint[pkg.id]}</span>
                     </span>
                   </>
                 )}

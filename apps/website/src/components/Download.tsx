@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useState, useSyncExternalStore } from "react";
+import type { Locale } from "@/i18n/config";
+import { DOWNLOAD, withName } from "@/i18n/dictionaries/download";
 import { PLATFORMS, PLATFORM_ORDER, isAvailable, readVisitor, type Platform, type Visitor } from "@/lib/platform";
 import { ChevronIcon, LinuxPackages, useEscape } from "./LinuxPackages";
 import { PlatformIcon } from "./PlatformIcon";
@@ -21,30 +23,31 @@ function DownloadIcon({ className = "size-5" }: { className?: string }) {
   );
 }
 
-/** "Alpha", "Beta" or "Em breve" tag; nothing for stable platforms. */
-function StatusBadge({ platform, className = "" }: { platform: Platform; className?: string }) {
+/** "Alpha", "Beta" or "Coming soon" tag; nothing for stable platforms. */
+function StatusBadge({ platform, locale, className = "" }: { platform: Platform; locale: Locale; className?: string }) {
   const { status } = PLATFORMS[platform];
   if (status === "stable") return null;
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[0.65rem] font-bold uppercase tracking-wider ${className || (status === "alpha" || status === "beta"
       ? "bg-warning-soft text-warning-text"
       : "bg-fill text-ink-subtle")}`}>
-      {status === "alpha" ? "Alpha" : status === "beta" ? "Beta" : "Em breve"}
+      {DOWNLOAD[locale].status[status]}
     </span>
   );
 }
 
 /** The hero call to action: one big button for the detected platform. */
-export function HeroDownload() {
+export function HeroDownload({ locale }: { locale: Locale }) {
+  const t = DOWNLOAD[locale];
   const visitor = useVisitor();
   const detected = visitor !== "mobile" && visitor !== "unknown" ? visitor : null;
   const others = PLATFORM_ORDER.filter(platform => platform !== detected);
   const [linuxOpen, setLinuxOpen] = useState(false);
   const closeLinux = useCallback(() => setLinuxOpen(false), []);
   useEscape(linuxOpen, closeLinux);
-  // Under the Linux button, or under the "Também disponível" row (where -mt-5
+  // Under the Linux button, or under the "Also available" row (where -mt-5
   // cancels the column gap while closed).
-  const drawer = (className: string) => <LinuxPackages id="hero-linux-packages" open={linuxOpen} className={className} />;
+  const drawer = (className: string) => <LinuxPackages id="hero-linux-packages" locale={locale} open={linuxOpen} className={className} />;
 
   return (
     <div className="flex flex-col items-center gap-5 lg:items-start">
@@ -60,10 +63,10 @@ export function HeroDownload() {
             <PlatformIcon platform="linux" className="size-8 shrink-0" />
             <span className="flex flex-col text-left">
               <span className="flex items-center gap-2 text-lg font-extrabold leading-tight sm:text-xl">
-                Baixar para Linux
-                <StatusBadge platform="linux" className="bg-on-brand/15 text-on-brand" />
+                {withName(t.downloadFor, PLATFORMS.linux.name)}
+                <StatusBadge platform="linux" locale={locale} className="bg-on-brand/15 text-on-brand" />
               </span>
-              <span className="text-sm font-medium text-on-brand/70">{PLATFORMS.linux.detail}</span>
+              <span className="text-sm font-medium text-on-brand/70">{t.detail.linux}</span>
             </span>
             <ChevronIcon open={linuxOpen} className="ml-2 size-6" />
           </button>
@@ -74,9 +77,9 @@ export function HeroDownload() {
           <PlatformIcon platform={detected} className="size-8 shrink-0" />
           <span className="flex flex-col text-left">
             <span className="flex items-center gap-2 text-lg font-extrabold leading-tight text-ink-muted sm:text-xl">
-              {PLATFORMS[detected].name} <StatusBadge platform={detected} />
+              {PLATFORMS[detected].name} <StatusBadge platform={detected} locale={locale} />
             </span>
-            <span className="text-sm font-medium">{PLATFORMS[detected].detail}</span>
+            <span className="text-sm font-medium">{t.detail[detected]}</span>
           </span>
         </div>
       ) : detected ? (
@@ -84,28 +87,28 @@ export function HeroDownload() {
           <PlatformIcon platform={detected} className="size-8 shrink-0" />
           <span className="flex flex-col text-left">
             <span className="flex items-center gap-2 text-lg font-extrabold leading-tight sm:text-xl">
-              Baixar para {PLATFORMS[detected].name}
-              <StatusBadge platform={detected} className="bg-on-brand/15 text-on-brand" />
+              {withName(t.downloadFor, PLATFORMS[detected].name)}
+              <StatusBadge platform={detected} locale={locale} className="bg-on-brand/15 text-on-brand" />
             </span>
-            <span className="text-sm font-medium text-on-brand/70">{PLATFORMS[detected].detail}</span>
+            <span className="text-sm font-medium text-on-brand/70">{t.detail[detected]}</span>
           </span>
           <DownloadIcon className="ml-2 size-6 shrink-0 transition-transform group-hover:translate-y-0.5" />
         </a>
       ) : (
         <a href="#download" className="btn-3d group inline-flex items-center gap-3 rounded-2xl px-8 py-5 text-lg font-extrabold text-on-brand sm:text-xl">
           <DownloadIcon className="size-6" />
-          Baixar o noxxie
+          {t.downloadApp}
         </a>
       )}
 
       {visitor === "mobile" && (
         <p className="max-w-sm text-center text-sm text-ink-muted lg:text-left">
-          O noxxie é um app para computador. Abra esta página no seu PC para baixar.
+          {t.mobile}
         </p>
       )}
 
       <p className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-sm text-ink-subtle lg:justify-start">
-        <span>{detected && isAvailable(detected) ? "Também disponível para" : "Disponível para"}</span>
+        <span>{detected && isAvailable(detected) ? t.alsoAvailable : t.available}</span>
         {others.map(platform => platform === "linux" ? (
           <button
             key={platform}
@@ -117,20 +120,20 @@ export function HeroDownload() {
           >
             <PlatformIcon platform={platform} className="size-4" />
             {PLATFORMS[platform].name}
-            <StatusBadge platform={platform} />
+            <StatusBadge platform={platform} locale={locale} />
             <ChevronIcon open={linuxOpen} className="size-4" />
           </button>
         ) : isAvailable(platform) ? (
           <a key={platform} href={PLATFORMS[platform].href} className="inline-flex items-center gap-1.5 font-semibold text-ink-muted transition-colors hover:text-brand-text">
             <PlatformIcon platform={platform} className="size-4" />
             {PLATFORMS[platform].name}
-            <StatusBadge platform={platform} />
+            <StatusBadge platform={platform} locale={locale} />
           </a>
         ) : (
           <span key={platform} className="inline-flex items-center gap-1.5 font-semibold text-ink-subtle/70">
             <PlatformIcon platform={platform} className="size-4" />
             {PLATFORMS[platform].name}
-            <StatusBadge platform={platform} />
+            <StatusBadge platform={platform} locale={locale} />
           </span>
         ))}
       </p>
@@ -139,8 +142,9 @@ export function HeroDownload() {
   );
 }
 
-function PlatformCard({ platform, detected }: { platform: Platform; detected: boolean }) {
-  const { name, detail, href } = PLATFORMS[platform];
+function PlatformCard({ platform, locale, detected }: { platform: Platform; locale: Locale; detected: boolean }) {
+  const t = DOWNLOAD[locale];
+  const { name, href } = PLATFORMS[platform];
   const available = isAvailable(platform);
   // Only a platform that can be downloaded gets the highlight.
   const recommended = detected && available;
@@ -159,7 +163,7 @@ function PlatformCard({ platform, detected }: { platform: Platform; detected: bo
     >
       {recommended && (
         <span className="pop absolute -top-3.5 rounded-full bg-brand px-3.5 py-1 text-xs font-bold tracking-wide text-on-brand shadow-lg [--pop:60px]">
-          Detectamos seu sistema
+          {t.detected}
         </span>
       )}
       <div className={`pop mb-5 grid size-20 place-items-center rounded-2xl [--pop:50px] ${recommended
@@ -169,9 +173,9 @@ function PlatformCard({ platform, detected }: { platform: Platform; detected: bo
       </div>
       <h3 className={`pop flex items-center gap-2 text-2xl font-extrabold [--pop:30px] ${available ? "" : "text-ink-muted"}`}>
         {name}
-        <StatusBadge platform={platform} />
+        <StatusBadge platform={platform} locale={locale} />
       </h3>
-      <p className="pop mt-1 text-sm text-ink-subtle [--pop:20px]">{detail}</p>
+      <p className="pop mt-1 text-sm text-ink-subtle [--pop:20px]">{t.detail[platform]}</p>
       {platform === "linux" ? (
         <>
           <button
@@ -182,11 +186,11 @@ function PlatformCard({ platform, detected }: { platform: Platform; detected: bo
             className={buttonClass}
           >
             <DownloadIcon />
-            Baixar
-            <span className="sr-only"> para {name}</span>
+            {t.download}
+            <span className="sr-only">{withName(t.downloadForSr, name)}</span>
             <ChevronIcon open={open} className="size-4" />
           </button>
-          <LinuxPackages id="card-linux-packages" open={open} compact />
+          <LinuxPackages id="card-linux-packages" locale={locale} open={open} compact />
         </>
       ) : available ? (
         <a
@@ -194,8 +198,8 @@ function PlatformCard({ platform, detected }: { platform: Platform; detected: bo
           className={buttonClass}
         >
           <DownloadIcon />
-          Baixar
-          <span className="sr-only"> para {name}</span>
+          {t.download}
+          <span className="sr-only">{withName(t.downloadForSr, name)}</span>
         </a>
       ) : (
         <button
@@ -203,7 +207,7 @@ function PlatformCard({ platform, detected }: { platform: Platform; detected: bo
           disabled
           className="pop mt-7 inline-flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-dashed border-line px-5 py-3.5 font-bold text-ink-subtle [--pop:40px]"
         >
-          Em breve
+          {t.status.soon}
         </button>
       )}
     </TiltCard>
@@ -211,13 +215,13 @@ function PlatformCard({ platform, detected }: { platform: Platform; detected: bo
 }
 
 /** One card per platform; the visitor's own system stands out. */
-export function DownloadCards() {
+export function DownloadCards({ locale }: { locale: Locale }) {
   const visitor = useVisitor();
   return (
     // items-start: the Linux card grows when its drawer opens, the others stay put.
     <div className="grid items-start gap-6 md:grid-cols-3 md:gap-8">
       {PLATFORM_ORDER.map(platform => (
-        <PlatformCard key={platform} platform={platform} detected={platform === visitor} />
+        <PlatformCard key={platform} platform={platform} locale={locale} detected={platform === visitor} />
       ))}
     </div>
   );

@@ -35,6 +35,8 @@ pub(crate) struct ConfigView {
 /// The plans, their limits and the price of Pro, for every signed-in app
 /// (the Pro labels on the options the person's plan does not reach, the
 /// subscription screens).
+/// `GET /config` for the apps and the public `GET /plans` for the site: the
+/// limits and the price hold nothing private.
 pub(crate) async fn config(State(state): State<AppState>) -> ApiResult<Json<ConfigView>> {
     Ok(Json(ConfigView {
         plans: plans::plans(&state.db).await?,

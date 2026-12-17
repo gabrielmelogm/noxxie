@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { HomeDictionary } from "@/i18n/dictionaries/home";
 import { AppIcon, NoxxieMark, Wordmark } from "./Brand";
 
 const z = (depth: number) => ({ "--z": depth }) as CSSProperties;
@@ -29,7 +30,7 @@ function Equalizer({ bars = 5, className = "" }: { bars?: number; className?: st
 }
 
 /** A stylized noxxie window floating in 3D, with UI pieces at different depths. */
-export function AppMockup() {
+export function AppMockup({ t }: { t: HomeDictionary["mockup"] }) {
   return (
     <div className="scene relative mx-auto w-full max-w-[640px] select-none" aria-hidden="true">
       <div className="stage relative">
@@ -41,10 +42,9 @@ export function AppMockup() {
           {/* Channels */}
           <div className="flex w-32 flex-col gap-1 border-r border-line bg-surface p-3 text-[0.7rem] sm:w-40">
             <p className="mb-2 flex items-center gap-1.5 text-[0.8rem]"><NoxxieMark className="size-3" /><Wordmark /></p>
-            <p className="mb-1 font-extrabold text-ink">Os Amigos</p>
-            <p className="text-ink-subtle"># geral</p>
-            <p className="text-ink-subtle"># memes</p>
-            <p className="mt-2 rounded-md bg-fill px-1.5 py-1 font-semibold text-ink">🔊 Sala de voz</p>
+            <p className="mb-1 font-extrabold text-ink">{t.server}</p>
+            {t.channels.map(channel => <p key={channel} className="text-ink-subtle">{channel}</p>)}
+            <p className="mt-2 rounded-md bg-fill px-1.5 py-1 font-semibold text-ink">{t.voiceRoom}</p>
             <div className="ml-2 flex flex-col gap-1.5 pt-1">
               {PEOPLE.map(person => (
                 <span key={person.name} className="flex items-center gap-1.5 text-ink-muted">
@@ -54,7 +54,7 @@ export function AppMockup() {
                 </span>
               ))}
             </div>
-            <p className="mt-2 text-ink-subtle">🔊 Jogatina</p>
+            <p className="mt-2 text-ink-subtle">{t.gameRoom}</p>
           </div>
 
           {/* Call: dark in both color schemes, like video in the app */}
@@ -71,7 +71,7 @@ export function AppMockup() {
                     <span key={i} className={`h-1.5 rounded-full ${i % 3 === 0 ? "bg-brand/80" : "bg-white/15"}`} style={{ width: `${width}%`, marginLeft: `${(i % 3) * 8}%` }} />
                   ))}
                 </div>
-                <span className="absolute bottom-2 left-2 rounded bg-black/50 px-1.5 py-0.5 text-[0.6rem] font-semibold text-white">Gabriel · tela</span>
+                <span className="absolute bottom-2 left-2 rounded bg-black/50 px-1.5 py-0.5 text-[0.6rem] font-semibold text-white">{t.screenLabel}</span>
               </div>
               {PEOPLE.slice(0, 2).map(person => (
                 <div key={person.name} className={`relative grid place-items-center rounded-lg bg-[#262626] ${person.speaking ? "ring-2 ring-brand" : ""}`}>
@@ -88,8 +88,8 @@ export function AppMockup() {
           <div className="animate-float flex items-center gap-3 rounded-2xl border border-line bg-surface-raised/95 px-4 py-3 shadow-2xl backdrop-blur">
             <Avatar name="Gabriel" size="size-9" accent />
             <div className="text-xs">
-              <p className="font-bold text-ink">Gabriel entrou na sala</p>
-              <p className="text-ink-subtle">Sala de voz · agora</p>
+              <p className="font-bold text-ink">{t.joined}</p>
+              <p className="text-ink-subtle">{t.joinedWhen}</p>
             </div>
           </div>
         </div>
@@ -98,7 +98,7 @@ export function AppMockup() {
         <div className="layer absolute -left-4 top-1/3 sm:-left-12" style={z(180)}>
           <div className="animate-float flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-[0_18px_40px_-12px_color-mix(in_srgb,var(--color-glow)_60%,transparent)] [animation-delay:-2.5s]">
             <span className="size-2 rounded-full bg-on-brand" />
-            Compartilhando tela
+            {t.sharing}
           </div>
         </div>
 

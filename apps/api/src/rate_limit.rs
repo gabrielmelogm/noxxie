@@ -57,6 +57,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("POST", "/me/pro/trial") => per(5, 60),
         // Public, and each one reads the image from the bucket through the API.
         ("GET", "/files/{id}/{name}/raw") => per(30, 60),
+        // Public: the plans and the price, read by the site's /pro page.
+        ("GET", "/plans") => per(60, 60),
         // Each search spends the paid Klipy quota.
         ("GET", "/gifs") => per(30, 60),
         ("GET", "/search") => per(30, 60),
@@ -353,6 +355,7 @@ mod tests {
             (Method::GET, "/api/discord/callback"),
             (Method::GET, "/api/voice/config"),
             (Method::GET, "/api/files/{id}/{name}/raw"),
+            (Method::GET, "/api/plans"),
             (Method::GET, "/api/invites/{code}"),
             (Method::GET, "/api/servers/{id}/invite"),
             (Method::POST, "/api/servers/{id}/invites"),

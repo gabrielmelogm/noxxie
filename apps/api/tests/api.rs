@@ -8650,6 +8650,11 @@ async fn pro_plan_and_remote_configuration() {
         call(&app, "GET", "/config", Some(&bia), None).await.1["pricing"],
         pricing
     );
+    // The site's /pro page reads the same without a session.
+    let (status, public) = call(&app, "GET", "/plans", None, None).await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    assert_eq!(public["pricing"], pricing);
+    assert_eq!(public["plans"], plans);
 
     // Saving the plans tells every open app.
     let mut changed = plans.clone();
