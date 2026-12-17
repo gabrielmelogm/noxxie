@@ -39,6 +39,10 @@ const config: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: root,
   turbopack: { root },
+  async redirects() {
+    // Links shared before localization used the Portuguese image at this URL.
+    return [{ source: "/opengraph-image", destination: "/pt-BR/opengraph-image/share", permanent: true }];
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

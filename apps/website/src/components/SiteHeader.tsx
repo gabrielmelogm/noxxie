@@ -17,11 +17,11 @@ export function SiteHeader({ locale, current }: { locale: Locale; current?: "/pr
 
   return (
     <header className="sticky top-0 z-50 border-b border-line/70 bg-page/75 backdrop-blur-xl">
-      <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+      <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-3 sm:px-6">
         <Link href={home} className="flex items-center gap-2.5 text-xl">
           <NoxxieMark className="size-6" />
           <Wordmark />
-          <span className="rounded-md bg-brand-soft px-1.5 py-0.5 text-[0.6rem] font-bold uppercase tracking-wider text-brand-text">{t.beta}</span>
+          <span className="hidden rounded-md bg-brand-soft px-1.5 py-0.5 text-[0.6rem] font-bold uppercase tracking-wider text-brand-text sm:inline">{t.beta}</span>
         </Link>
         <div className="flex items-center gap-1 text-sm font-semibold sm:gap-2">
           {links.map(link => {
@@ -33,7 +33,7 @@ export function SiteHeader({ locale, current }: { locale: Locale; current?: "/pr
                 key={link.key}
                 href={link.href}
                 aria-current={active ? "page" : undefined}
-                className={`${visibility} rounded-lg px-3 py-2 transition-colors hover:text-ink ${active ? "text-ink" : "text-ink-muted"}`}
+                className={`${visibility} rounded-lg px-2 py-2 transition-colors hover:text-ink sm:px-3 ${active ? "text-ink" : "text-ink-muted"}`}
               >
                 {link.label}
               </Link>
