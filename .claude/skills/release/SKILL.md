@@ -22,7 +22,7 @@ O que roda no GitHub em cada passo:
   Por isso o título da PR (que vira a mensagem do squash) precisa começar com `release(`.
 - **Release publicada** (pela skill ou à mão na aba Releases): `desktop.yml` roda os testes
   de novo no Windows, Linux e macOS, gera os pacotes (`build-windows`; `build-linux`, com AppImage,
-  `.deb` e `.rpm`; `build-flatpak`, que reempacota o `.deb`; `build-macos`, com o `.dmg` universal
+  `.deb` e `.rpm`; `build-flatpak`, que reempacota o `.deb`; `macos`, com o `.dmg` universal
   para Apple Silicon e Intel) e o job `publish`:
   - anexa à release `noxxie_<versão>_x64-setup.exe`, `noxxie_<versão>_x86_64.AppImage`,
     `noxxie_<versão>_amd64.deb`, `noxxie_<versão>_x86_64.rpm`,
