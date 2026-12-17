@@ -560,6 +560,14 @@ describe("VoiceChannel webcam", () => {
     expect(screen.queryByLabelText("Chamada atual")).toBeNull();
   });
 
+  it("opens the macOS privacy settings from a blocked microphone", () => {
+    const controls = { ...voice(), openPrivacySettings: vi.fn() } as unknown as Voice;
+    render(<CallStatus voice={controls} state={state({ status: "error", error: "O macOS bloqueou o microfone.", errorPrivacy: "microphone" })} onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Abrir Ajustes do Sistema" }));
+    expect(controls.openPrivacySettings).toHaveBeenCalledWith("microphone");
+    expect(screen.getByLabelText("Chamada atual").lastElementChild).toBe(screen.getByRole("button", { name: "Tentar novamente" }));
+  });
+
   it("leaves the connecting progress to the call's screen while it is open", () => {
     const controls = voice() as unknown as Voice;
     const view = render(<CallStatus voice={controls} state={state({ status: "connecting" })} onOpen={vi.fn()} />);

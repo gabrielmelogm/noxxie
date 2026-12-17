@@ -5,13 +5,17 @@
 //!
 //! Nothing is injected into the game: the window only sits above it, so it
 //! shows over windowed and borderless fullscreen games, not over exclusive
-//! fullscreen. On Windows, and on Linux in KDE Plasma and GNOME on Wayland
-//! and in X11 sessions (see `native` for how each one works); on Wayland the
+//! fullscreen. On Windows, on macOS, and on Linux in KDE Plasma and GNOME on
+//! Wayland and in X11 sessions (see `native` for how each one works); on Wayland the
 //! shortcuts go through the GlobalShortcuts portal (ptt.rs).
 //!
 //! Here also live the watcher of the window in the foreground (which game is
 //! being played, and on which monitor) and the global shortcut that lets the
 //! overlay take the mouse to move or hide the widget.
+//!
+//! On macOS the window floats above every Space, fullscreen apps' included
+//! (`overlay::mac::float_overlay`), so it also shows over games that run in a
+//! fullscreen Space of their own.
 
 use serde::{Deserialize, Serialize};
 use std::sync::{
@@ -27,7 +31,8 @@ pub const LABEL: &str = "game-overlay";
 const MAX_TITLE: usize = 128;
 
 /// A rectangle of the desktop: in physical pixels on Windows, logical ones
-/// on Linux (KWin's and GTK's).
+/// on Linux (KWin's and GTK's) and on macOS (points, from the top-left of the
+/// main display, as the window server says).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
@@ -87,6 +92,17 @@ const SHELL: &[&str] = &[
     "gnome-shell",
     "org.gnome.shell",
     "org.gnome.shell.extensions",
+    // macOS: the executables' names, lowercase.
+    "finder",
+    "dock",
+    "systemuiserver",
+    "controlcenter",
+    "notificationcenter",
+    "loginwindow",
+    "spotlight",
+    "windowmanager",
+    "system settings",
+    "screencaptureui",
 ];
 
 /// Programs that cover the screen without being games, besides the shell:
@@ -136,11 +152,36 @@ const NOT_GAMES: &[&str] = &[
     "com.obsproject.studio",
     // Big Picture covers the screen; the games it opens are other windows.
     "steam",
+    // macOS: the executables' names, lowercase.
+    "safari",
+    "google chrome",
+    "brave browser",
+    "microsoft edge",
+    "arc",
+    "opera",
+    "iina",
+    "quicktime player",
+    "tv",
+    "keynote",
+    "steam_osx",
 ];
 
 /// Whether a program in the foreground may be a game.
 pub fn maybe_game(exe: &str) -> bool {
     can_add(exe) && !NOT_GAMES.contains(&exe)
+}
+
+/// macOS: what an app's `LSApplicationCategoryType` says about it being a
+/// game. Native full screen is common there (Mail, Xcode, Terminal...), so
+/// covering the display is no sign of a game in an app that names another
+/// category. `None` when it names none (many ported games): the name decides.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn game_category(category: Option<&str>) -> Option<bool> {
+    let category = category?.trim();
+    if category.is_empty() {
+        return None;
+    }
+    Some(category == "public.app-category.games" || category.ends_with("-games"))
 }
 
 /// Whether a program may be added by hand: anything but the shell.
@@ -188,8 +229,25 @@ pub fn is_fullscreen(window: Rect, monitor: Rect, maximized: bool, captioned: bo
     !maximized && !captioned && window.covers(&monitor)
 }
 
+/// The monitor holding most of `window`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn monitor_of(window: Rect, monitors: &[Rect]) -> Option<Rect> {
+    let overlap = |monitor: &Rect| {
+        let width =
+            (window.x + window.width).min(monitor.x + monitor.width) - window.x.max(monitor.x);
+        let height =
+            (window.y + window.height).min(monitor.y + monitor.height) - window.y.max(monitor.y);
+        i64::from(width.max(0)) * i64::from(height.max(0))
+    };
+    monitors
+        .iter()
+        .copied()
+        .filter(|monitor| overlap(monitor) > 0)
+        .max_by_key(overlap)
+}
+
 /// The program's file name from its full path.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn exe_name(path: &str) -> String {
     path.rsplit(['\\', '/'])
         .next()
@@ -1865,6 +1923,371 @@ pub mod native {
     }
 }
 
+/// macOS: the app in front is `NSWorkspace`'s frontmost application, and its
+/// window the first normal one (layer 0) the window server lists for it, front
+/// to back. Bounds and owners need no permission; window titles need Screen
+/// Recording, so without it the app's name stands in.
+#[cfg(target_os = "macos")]
+pub mod native {
+    use super::{
+        can_add, exe_name, game_category, is_fullscreen, maybe_game, monitor_of, running_apps,
+        Foreground, GameOverlay, Rect, RunningApp, LABEL, MAX_TITLE,
+    };
+    use crate::overlay::mac;
+    use objc2::rc::autoreleasepool;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{
+        NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
+        NSWorkspace,
+    };
+    use objc2_core_foundation::{CFDictionary, CGRect};
+    use objc2_core_graphics::{
+        kCGNullWindowID, CGDisplayBounds, CGGetActiveDisplayList,
+        CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    };
+    use objc2_foundation::{ns_string, NSArray, NSBundle, NSDictionary, NSNumber, NSString};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::{
+        AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
+    };
+
+    /// The overlay takes the mouse and the keyboard: this app is then in front
+    /// on purpose, and the game still counts as the foreground.
+    static INTERACTIVE: AtomicBool = AtomicBool::new(false);
+
+    /// Most displays asked for.
+    const MAX_DISPLAYS: usize = 16;
+
+    /// The app in front, by its process id: what gets the focus back after
+    /// the interactive mode (`GameOverlay::game`).
+    pub fn foreground_hwnd() -> Option<isize> {
+        // Called from plain threads: the pool frees what AppKit autoreleases.
+        autoreleasepool(|_| {
+            let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+            let pid = app.processIdentifier();
+            (pid > 0 && pid as u32 != std::process::id()).then_some(pid as isize)
+        })
+    }
+
+    /// Whether the overlay works, in the shape of Linux's answer.
+    #[derive(Clone, Copy, Debug, serde::Serialize)]
+    pub struct Support {
+        supported: bool,
+        gnome: Option<()>,
+    }
+
+    /// The overlay over games works on every supported macOS.
+    #[tauri::command]
+    pub fn game_overlay_supported() -> Support {
+        Support {
+            supported: true,
+            gnome: None,
+        }
+    }
+
+    /// Only GNOME on Linux has modes.
+    #[tauri::command]
+    pub fn game_overlay_gnome_mode(mode: String) -> Result<(), String> {
+        let _ = mode;
+        Err("game_overlay_unsupported".into())
+    }
+
+    /// Only GNOME on Linux has an extension to set up.
+    #[tauri::command]
+    pub fn game_overlay_setup(action: String) -> Result<(), String> {
+        let _ = action;
+        Err("game_overlay_unsupported".into())
+    }
+
+    /// Nothing to start on macOS: each look at the foreground asks the system.
+    pub struct Watch;
+
+    impl Watch {
+        pub fn start<R: Runtime>(_app: &AppHandle<R>) -> Self {
+            Watch
+        }
+    }
+
+    /// A window as the window server lists it.
+    struct WindowInfo {
+        pid: i32,
+        layer: i64,
+        bounds: Rect,
+        /// Empty without the Screen Recording permission.
+        name: String,
+    }
+
+    fn value(info: &NSDictionary, key: &NSString) -> Option<Retained<AnyObject>> {
+        info.objectForKey(key.as_ref())
+    }
+
+    fn number(info: &NSDictionary, key: &NSString) -> Option<Retained<NSNumber>> {
+        value(info, key)?.downcast::<NSNumber>().ok()
+    }
+
+    fn rect(bounds: CGRect) -> Rect {
+        Rect {
+            x: bounds.origin.x.round() as i32,
+            y: bounds.origin.y.round() as i32,
+            width: bounds.size.width.round() as i32,
+            height: bounds.size.height.round() as i32,
+        }
+    }
+
+    /// The windows on screen, front to back, without the desktop's.
+    fn windows() -> Vec<WindowInfo> {
+        let options =
+            CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+        let Some(list) = CGWindowListCopyWindowInfo(options, kCGNullWindowID) else {
+            return Vec::new();
+        };
+        // SAFETY: a CFArray is toll-free bridged with NSArray; each element
+        // is checked to be a dictionary before use.
+        let list: &NSArray = unsafe { &*(&*list as *const _ as *const NSArray) };
+        list.iter()
+            .filter_map(|info| {
+                let info = info.downcast_ref::<NSDictionary>()?;
+                let bounds = value(info, ns_string!("kCGWindowBounds"))?;
+                let bounds = bounds.downcast_ref::<NSDictionary>()?;
+                let mut frame = CGRect::default();
+                // SAFETY: an NSDictionary is toll-free bridged with
+                // CFDictionary; `frame` is ours.
+                let read = unsafe {
+                    CGRectMakeWithDictionaryRepresentation(
+                        Some(&*(bounds as *const NSDictionary as *const CFDictionary)),
+                        &mut frame,
+                    )
+                };
+                if !read {
+                    return None;
+                }
+                let name = value(info, ns_string!("kCGWindowName"))
+                    .and_then(|name| name.downcast::<NSString>().ok())
+                    .map(|name| name.to_string())
+                    .unwrap_or_default();
+                Some(WindowInfo {
+                    pid: number(info, ns_string!("kCGWindowOwnerPID"))?.intValue(),
+                    layer: number(info, ns_string!("kCGWindowLayer"))
+                        .map_or(0, |layer| layer.longLongValue()),
+                    bounds: rect(frame),
+                    name,
+                })
+            })
+            .collect()
+    }
+
+    /// The displays, in the window server's points.
+    fn displays() -> Vec<Rect> {
+        let mut ids = [0u32; MAX_DISPLAYS];
+        let mut count = 0u32;
+        // SAFETY: the buffer and the count are ours, the buffer as long as said.
+        let error =
+            unsafe { CGGetActiveDisplayList(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut count) };
+        if error.0 != 0 {
+            return Vec::new();
+        }
+        ids[..(count as usize).min(MAX_DISPLAYS)]
+            .iter()
+            .map(|&id| rect(CGDisplayBounds(id)))
+            .collect()
+    }
+
+    /// The executable's name, lowercase ("hades"), as the game lists keep it.
+    fn exe(app: &NSRunningApplication) -> String {
+        app.executableURL()
+            .and_then(|url| url.path())
+            .map(|path| exe_name(&path.to_string()))
+            .unwrap_or_default()
+    }
+
+    fn app_name(app: &NSRunningApplication) -> String {
+        app.localizedName()
+            .map(|name| name.to_string())
+            .unwrap_or_default()
+    }
+
+    /// The app's category, from its bundle's Info.plist.
+    fn category(app: &NSRunningApplication) -> Option<String> {
+        let url = app.bundleURL()?;
+        let bundle = NSBundle::bundleWithURL(&url)?;
+        let value = bundle.objectForInfoDictionaryKey(ns_string!("LSApplicationCategoryType"))?;
+        Some(value.downcast::<NSString>().ok()?.to_string())
+    }
+
+    /// What is in the foreground: `None` when unchanged for our purposes (the
+    /// overlay itself took the focus, in the interactive mode), `Some(None)`
+    /// for nothing worth an overlay.
+    pub fn foreground<R: Runtime>(
+        _app: &AppHandle<R>,
+        _watch: &Watch,
+    ) -> Option<Option<Foreground>> {
+        // The watcher thread runs for hours: each look drains its own pool.
+        autoreleasepool(|_| look())
+    }
+
+    fn look() -> Option<Option<Foreground>> {
+        let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
+            return Some(None);
+        };
+        let pid = front.processIdentifier();
+        if pid <= 0 || pid as u32 == std::process::id() {
+            return if INTERACTIVE.load(Ordering::SeqCst) {
+                None
+            } else {
+                Some(None)
+            };
+        }
+        let exe = exe(&front);
+        // Browsers and players still count when added by hand, never as fullscreen games.
+        if !can_add(&exe) {
+            return Some(None);
+        }
+        // Front to back: the app's first normal window is the one in use.
+        let Some(window) = windows()
+            .into_iter()
+            .find(|window| window.pid == pid && window.layer == 0 && window.bounds.sane())
+        else {
+            return Some(None);
+        };
+        let Some(monitor) = monitor_of(window.bounds, &displays()) else {
+            return Some(None);
+        };
+        let title = if window.name.trim().is_empty() {
+            app_name(&front)
+        } else {
+            window.name
+        };
+        Some(Some(Foreground {
+            // macOS has no "maximized" that covers the menu bar, and a
+            // fullscreen app hides its title bar: covering the whole display
+            // is what fullscreen and borderless games do.
+            fullscreen: game_category(category(&front).as_deref()).unwrap_or(maybe_game(&exe))
+                && can_add(&exe)
+                && is_fullscreen(window.bounds, monitor, false, false),
+            exe,
+            title: title.chars().take(MAX_TITLE).collect(),
+            monitor,
+        }))
+    }
+
+    /// The apps with a window open (regular apps, in the Dock), to add one by
+    /// hand as a game.
+    #[tauri::command]
+    pub async fn game_list_apps() -> Vec<RunningApp> {
+        let own = std::process::id();
+        let apps = NSWorkspace::sharedWorkspace().runningApplications();
+        running_apps(
+            apps.iter()
+                .filter(|app| {
+                    app.activationPolicy() == NSApplicationActivationPolicy::Regular
+                        && app.processIdentifier() as u32 != own
+                        && !app.isTerminated()
+                })
+                .map(|app| (exe(&app), app_name(&app))),
+        )
+    }
+
+    /// Shows the overlay over `monitor` (the game's), or moves it there.
+    #[tauri::command]
+    pub async fn game_overlay_show<R: Runtime>(
+        app: AppHandle<R>,
+        monitor: Rect,
+    ) -> Result<(), String> {
+        if !monitor.sane() {
+            return Err("monitor_invalid".into());
+        }
+        let position = LogicalPosition::new(monitor.x, monitor.y);
+        let size = LogicalSize::new(monitor.width, monitor.height);
+        if let Some(window) = app.get_webview_window(LABEL) {
+            window
+                .set_position(position)
+                .map_err(|error| error.to_string())?;
+            window.set_size(size).map_err(|error| error.to_string())?;
+            // The game may have taken the top meanwhile.
+            return mac::float_overlay(&window);
+        }
+        let window = WebviewWindowBuilder::new(
+            &app,
+            LABEL,
+            WebviewUrl::App("index.html#game-overlay".into()),
+        )
+        .title("noxxie overlay")
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .build()
+        .map_err(|error| error.to_string())?;
+        let shown = (|| -> Result<(), String> {
+            let fail = |error: tauri::Error| error.to_string();
+            window.set_position(position).map_err(fail)?;
+            window.set_size(size).map_err(fail)?;
+            // Above the game, on its Space, and out of a capture of it.
+            mac::float_overlay(&window)?;
+            window.show().map_err(fail)?;
+            window.set_ignore_cursor_events(true).map_err(fail)
+        })();
+        if let Err(error) = shown {
+            let _ = window.destroy();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Closes the overlay, if open.
+    #[tauri::command]
+    pub async fn game_overlay_hide<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+        INTERACTIVE.store(false, Ordering::SeqCst);
+        if let Some(window) = app.get_webview_window(LABEL) {
+            window.destroy().map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// In the interactive mode the overlay takes the mouse and the keyboard
+    /// (to move or hide the widget); after it the game is brought back to
+    /// the front.
+    #[tauri::command]
+    pub async fn game_overlay_interactive<R: Runtime>(
+        app: AppHandle<R>,
+        interactive: bool,
+    ) -> Result<(), String> {
+        let Some(window) = app.get_webview_window(LABEL) else {
+            return Ok(());
+        };
+        INTERACTIVE.store(interactive, Ordering::SeqCst);
+        let result = (|| -> tauri::Result<()> {
+            window.set_ignore_cursor_events(!interactive)?;
+            window.set_focusable(interactive)?;
+            if interactive {
+                window.set_focus()?;
+            }
+            Ok(())
+        })();
+        if !interactive {
+            let game = app.state::<GameOverlay>().game.load(Ordering::SeqCst);
+            if let Ok(pid) = i32::try_from(game) {
+                if pid > 0 {
+                    if let Some(game) =
+                        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                    {
+                        // This app is active (the overlay had the focus), so
+                        // the system lets it hand the activation over.
+                        game.activateWithOptions(NSApplicationActivationOptions::empty());
+                    }
+                }
+            }
+        }
+        result.map_err(|error| error.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1875,6 +2298,25 @@ mod tests {
         width: 2560,
         height: 1440,
     };
+
+    #[test]
+    fn macos_categories_tell_games_from_work_apps() {
+        assert_eq!(game_category(Some("public.app-category.games")), Some(true));
+        assert_eq!(
+            game_category(Some("public.app-category.action-games")),
+            Some(true)
+        );
+        assert_eq!(
+            game_category(Some("public.app-category.developer-tools")),
+            Some(false)
+        );
+        assert_eq!(
+            game_category(Some("public.app-category.productivity")),
+            Some(false)
+        );
+        assert_eq!(game_category(Some("  ")), None);
+        assert_eq!(game_category(None), None);
+    }
 
     #[test]
     fn borderless_and_fullscreen_windows_count() {
@@ -1907,6 +2349,40 @@ mod tests {
             height: 1080,
         };
         assert!(!is_fullscreen(other_monitor, MONITOR, false, false));
+    }
+
+    #[test]
+    fn a_window_belongs_to_the_monitor_holding_most_of_it() {
+        let left = Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let monitors = [left, MONITOR];
+        let across = Rect {
+            x: 1800,
+            y: 100,
+            width: 800,
+            height: 600,
+        };
+        assert_eq!(monitor_of(across, &monitors), Some(MONITOR));
+        let off = Rect {
+            x: -5000,
+            y: 0,
+            width: 100,
+            height: 100,
+        };
+        assert_eq!(monitor_of(off, &monitors), None);
+    }
+
+    #[test]
+    fn the_macos_shell_and_browsers_are_not_games() {
+        assert!(!can_add("finder"));
+        assert!(!can_add("dock"));
+        assert!(can_add("safari") && !maybe_game("safari"));
+        assert!(!maybe_game("google chrome"));
+        assert!(maybe_game("hades"));
     }
 
     #[test]

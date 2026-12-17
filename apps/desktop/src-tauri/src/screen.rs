@@ -1,14 +1,14 @@
 //! Screen sharing commands, backed by the native engine: the ScreenCast
-//! portal plus PipeWire on Linux, Windows.Graphics.Capture on Windows.
-//! Other platforms report that the feature is unavailable.
+//! portal plus PipeWire on Linux, Windows.Graphics.Capture on Windows and
+//! ScreenCaptureKit (with the system picker) on macOS.
 
 /// Whether native screen capture exists on this platform.
 #[tauri::command]
 pub fn screen_native() -> bool {
-    cfg!(any(windows, target_os = "linux"))
+    // The module only exists in the desktop app (main.rs), on all three.
+    true
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 pub mod native {
     use disc_video::{ScreenEngine, ScreenInfo, ScreenRequest};
     use std::{sync::Arc, time::Duration};
@@ -63,8 +63,8 @@ pub mod native {
         ))
     }
 
-    /// The computer's audio being shared with the screen (WebView2 calls;
-    /// the Linux call engine captures its own).
+    /// The computer's audio being shared with the screen (WebView2 and
+    /// WKWebView calls; the Linux call engine captures its own).
     #[derive(Default)]
     pub struct ScreenAudio(pub(super) std::sync::Mutex<Option<disc_audio::SystemAudio>>);
 
@@ -106,40 +106,12 @@ pub mod native {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
-pub mod native {
-    const UNSUPPORTED: &str =
-        "O compartilhamento de tela ainda não está disponível nesta plataforma.";
-
-    /// Extra IPC arguments (the request) are ignored by Tauri.
-    #[tauri::command]
-    pub fn screen_start() -> Result<(), String> {
-        Err(UNSUPPORTED.into())
-    }
-
-    #[tauri::command]
-    pub fn screen_stop() -> Result<(), String> {
-        Ok(())
-    }
-
-    #[tauri::command]
-    pub fn screen_frame() -> Result<Vec<u8>, String> {
-        Err(UNSUPPORTED.into())
-    }
-
-    #[tauri::command]
-    pub fn screen_audio_start() -> Result<(), String> {
-        Err("A captura do áudio do computador não está disponível nesta plataforma.".into())
-    }
-
-    #[tauri::command]
-    pub fn screen_audio_stop() {}
-}
-
 /// Registers the native engine.
 pub fn manage(app: &tauri::App) -> Result<(), String> {
     use tauri::Manager;
-    #[cfg(target_os = "linux")]
+    // Linux: the portal's own picker; macOS: SCContentSharingPicker. Neither
+    // needs a window to own it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     app.manage(disc_video::ScreenEngine::new()?);
     #[cfg(windows)]
     {
@@ -150,10 +122,7 @@ pub fn manage(app: &tauri::App) -> Result<(), String> {
         let hwnd = window.hwnd().map_err(|error| error.to_string())?;
         app.manage(disc_video::ScreenEngine::new_for_window(hwnd.0 as isize)?);
     }
-    #[cfg(any(windows, target_os = "linux"))]
     app.manage(native::ScreenAudio::default());
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let _ = app;
     Ok(())
 }
 
@@ -163,7 +132,6 @@ pub fn shutdown(window: &tauri::Window) {
     if let Some(engine) = window.try_state::<disc_video::ScreenEngine>() {
         engine.shutdown();
     }
-    #[cfg(any(windows, target_os = "linux"))]
     if let Some(audio) = window.try_state::<native::ScreenAudio>() {
         audio.0.lock().unwrap_or_else(|e| e.into_inner()).take();
     }

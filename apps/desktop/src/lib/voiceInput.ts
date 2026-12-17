@@ -96,13 +96,24 @@ const KEY_LABELS: Record<string, string> = {
   Control: "Ctrl", Super: "Super",
 };
 
-/** How one part of an accelerator reads: "Ctrl", "V", "Num 1", "↑". */
+/** The modifiers as a Mac keyboard prints them. */
+const MAC_MODIFIERS: Record<string, string> = { Control: "⌃", Alt: "⌥", Shift: "⇧", Super: "⌘" };
+
+/** The macOS app. Checked here, not through shortcuts.ts, which imports this module. */
+const onMac = () => typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
+
+/** How one part of an accelerator reads: "Ctrl", "V", "Num 1", "↑" ("⌘" on a Mac). */
 export function keyLabel(part: string) {
   if (part === "Space") return devices.t("keySpace");
+  if (onMac() && MAC_MODIFIERS[part]) return MAC_MODIFIERS[part];
   return KEY_LABELS[part] ?? part.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Numpad(\d)$/, "Num $1");
 }
 
-/** "Ctrl + Shift + V", for the settings. */
+/** "Ctrl + Shift + V", for the settings; "⌥⇧V" on a Mac, in the system's modifier order. */
 export function acceleratorLabel(accelerator: string) {
-  return accelerator.split("+").map(keyLabel).join(" + ");
+  const parts = accelerator.split("+");
+  if (!onMac()) return parts.map(keyLabel).join(" + ");
+  const order = ["Control", "Alt", "Shift", "Super"];
+  const rank = (part: string) => { const index = order.indexOf(part); return index < 0 ? order.length : index; };
+  return [...parts].sort((a, b) => rank(a) - rank(b)).map(keyLabel).join("");
 }

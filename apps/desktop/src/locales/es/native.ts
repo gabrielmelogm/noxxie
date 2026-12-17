@@ -18,4 +18,9 @@ export default {
   errorPttPortalUnavailable: "El sistema no ofrece atajos globales. El atajo solo funciona con noxxie en primer plano.",
   errorPttNotConfirmed: "El atajo no se confirmó en el sistema. Solo funciona con noxxie en primer plano.",
   errorPttRefused: "El sistema rechazó el atajo. Prueba otra tecla.",
+  errorMediaKindInvalid: "Tipo de dispositivo no válido.",
+  errorMediaPermissionFailed: "No se pudo pedir el permiso al sistema.",
+  errorPrivacySettingsFailed: "No se pudieron abrir los Ajustes del Sistema.",
+  errorPrivacySettingsUnsupported: "La app solo puede abrir los ajustes de privacidad en macOS.",
+  errorScreenCaptureDenied: "macOS bloqueó la grabación de pantalla para noxxie. Permítela en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema.",
 } satisfies Translation<typeof pt>;

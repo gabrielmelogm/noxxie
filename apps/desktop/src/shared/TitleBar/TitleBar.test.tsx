@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const tauri = vi.hoisted(() => ({ isTauri: vi.fn(() => true) }));
 vi.mock("@tauri-apps/api/core", () => tauri);
 
 const win = vi.hoisted(() => ({
+  label: "main",
+  isFullscreen: vi.fn(() => Promise.resolve(false)),
   isDecorated: vi.fn(() => Promise.resolve(false)),
   isMaximized: vi.fn(() => Promise.resolve(false)),
   onResized: vi.fn(() => Promise.resolve(() => {})),
@@ -52,5 +54,41 @@ describe("TitleBar", () => {
     win.isMaximized.mockResolvedValue(true);
     render(<TitleBar />);
     expect(await screen.findByRole("button", { name: "Restaurar" })).toBeInTheDocument();
+  });
+
+  describe("on macOS", () => {
+    beforeEach(() => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      win.isDecorated.mockResolvedValue(true);
+      win.isFullscreen.mockResolvedValue(false);
+      win.label = "main";
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      document.documentElement.classList.remove("platform-mac");
+    });
+
+    it("leaves room for the traffic lights over the main window", async () => {
+      const { container } = render(<TitleBar />);
+      await waitFor(() => expect(container.querySelector(".window-titlebar.mac")).not.toBeNull());
+      expect(container.querySelector("[data-tauri-drag-region]")).not.toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(document.documentElement).toHaveClass("platform-mac");
+    });
+
+    it("hides the strip in full screen", async () => {
+      win.isFullscreen.mockResolvedValue(true);
+      const { container } = render(<TitleBar />);
+      await waitFor(() => expect(win.isFullscreen).toHaveBeenCalled());
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    it("draws nothing in the other windows, which keep the plain title bar", async () => {
+      win.label = "room-chat";
+      const { container } = render(<TitleBar />);
+      await waitFor(() => expect(document.documentElement).toHaveClass("platform-mac"));
+      expect(container).toBeEmptyDOMElement();
+      expect(win.isFullscreen).not.toHaveBeenCalled();
+    });
   });
 });

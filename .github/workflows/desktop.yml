@@ -1,11 +1,12 @@
 name: Desktop
 
-# - Pull request (or a manual run): lint + tests on Windows and Linux.
-# - Push to main: also builds the Windows installer and the Linux packages
-#   (AppImage, .deb, .rpm, .flatpak), unsigned, as workflow artifacts.
+# - Pull request (or a manual run): lint + tests on Windows, Linux and macOS.
+# - Push to main: also builds the Windows installer, the Linux packages
+#   (AppImage, .deb, .rpm, .flatpak) and the universal macOS DMG as workflow artifacts.
+#   A manual run also builds the DMG for validation before a release.
 # - GitHub release published (by the /release skill or by hand in the Releases
-#   tab): builds signed installers and publishes them: they are attached to the
-#   release with one SHA256SUMS and uploaded to the private Lightsail bucket
+#   tab): builds and publishes installers (macOS is signed ad-hoc). They are
+#   attached to the release with one SHA256SUMS and uploaded to the private Lightsail bucket
 #   under releases/, and the release notes get a "Qual arquivo baixar?"
 #   section. The website's download buttons sign links to releases/latest/.
 on:
@@ -101,6 +102,29 @@ jobs:
           sudo apt-get remove -y libunwind-14-dev || true
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cargo-nextest
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # tauri-build checks that the frontend dist folder exists.
+      - run: mkdir -p apps/desktop/dist
+      - run: cargo clippy --workspace --exclude disc-api --all-targets --locked -- -D warnings
+      - run: cargo nextest run --workspace --exclude disc-api --locked
+
+  # The macOS-only code (objc2, the ScreenCaptureKit and Core Audio parts) is
+  # only compiled here. macos-latest runs on Apple Silicon.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -268,6 +292,57 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # A universal DMG (Apple Silicon and Intel), signed ad-hoc.
+  build-macos:
+    needs: macos
+    if: >-
+      github.event_name == 'release' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Set version from tag
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: ./.github/scripts/set-version.ps1
+
+      - run: npm ci
+      # CI=true (set by GitHub Actions) lays out the DMG without scripting Finder.
+      - run: npm run build:macos
+
+      - name: Verify and name the disk image
+        run: |
+          bundle=target/universal-apple-darwin/release/bundle
+          app="$bundle/macos/noxxie.app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/noxxie"
+          codesign --verify --deep --strict "$app"
+          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          dmg="$bundle/dmg/noxxie_${version}_universal.dmg"
+          hdiutil verify "$dmg"
+          mkdir -p dist
+          cp "$dmg" dist/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
   # Repackages the .deb's binary in the GNOME runtime, which ships the same
   # libraries the AppImage bundles (apps/desktop/flatpak/dev.noxxie.desktop.yml).
   build-flatpak:
@@ -312,7 +387,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build-windows, build-linux, build-flatpak]
+    needs: [build-windows, build-linux, build-flatpak, build-macos]
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -341,8 +416,9 @@ jobs:
           $deb = Get-ChildItem dist/*.deb | Select-Object -First 1
           $rpm = Get-ChildItem dist/*.rpm | Select-Object -First 1
           $flatpak = Get-ChildItem dist/*.flatpak | Select-Object -First 1
-          if (-not $installer -or -not $appimage -or -not $deb -or -not $rpm -or -not $flatpak) { throw 'Missing build artifacts.' }
-          $packages = @($installer, $appimage, $deb, $rpm, $flatpak)
+          $dmg = Get-ChildItem dist/*_universal.dmg | Select-Object -First 1
+          if (-not $installer -or -not $appimage -or -not $deb -or -not $rpm -or -not $flatpak -or -not $dmg) { throw 'Missing build artifacts.' }
+          $packages = @($installer, $appimage, $deb, $rpm, $flatpak, $dmg)
 
           $lines = foreach ($file in $packages) {
             "$((Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower())  $($file.Name)"
@@ -359,6 +435,7 @@ jobs:
           "DEB=$($deb.FullName)" >> $env:GITHUB_ENV
           "RPM=$($rpm.FullName)" >> $env:GITHUB_ENV
           "FLATPAK=$($flatpak.FullName)" >> $env:GITHUB_ENV
+          "DMG=$($dmg.FullName)" >> $env:GITHUB_ENV
           foreach ($file in @($installer, $appimage)) {
             if (-not (Test-Path "$($file.FullName).sig")) { throw "Missing the updater signature of $($file.Name)." }
           }
@@ -408,7 +485,8 @@ jobs:
             @{ Path = $env:APPIMAGE; Name = 'noxxie_x86_64.AppImage'; Type = 'application/vnd.appimage' },
             @{ Path = $env:DEB; Name = 'noxxie_amd64.deb'; Type = 'application/vnd.debian.binary-package' },
             @{ Path = $env:RPM; Name = 'noxxie_x86_64.rpm'; Type = 'application/x-rpm' },
-            @{ Path = $env:FLATPAK; Name = 'noxxie_x86_64.flatpak'; Type = 'application/vnd.flatpak' }
+            @{ Path = $env:FLATPAK; Name = 'noxxie_x86_64.flatpak'; Type = 'application/vnd.flatpak' },
+            @{ Path = $env:DMG; Name = 'noxxie_universal.dmg'; Type = 'application/x-apple-diskimage' }
           )
 
           # The objects stay private: the website signs a short-lived link.
@@ -462,8 +540,9 @@ jobs:
           $deb = Split-Path $env:DEB -Leaf
           $rpm = Split-Path $env:RPM -Leaf
           $flatpak = Split-Path $env:FLATPAK -Leaf
+          $dmg = Split-Path $env:DMG -Leaf
           $site = if ($env:UPDATE_LATEST -eq 'true') {
-            "O botão de download do [site]($env:SITE) já entrega esta versão para Windows e Linux."
+            "O botão de download do [site]($env:SITE) já entrega esta versão para Windows, Linux e macOS."
           } else {
             "Esta versão não substitui o download do [site]($env:SITE): baixe o instalador aqui."
           }
@@ -478,7 +557,9 @@ jobs:
             "| Ubuntu, Debian, Mint, Pop!_OS | ``$deb``: ``sudo apt install ./$deb`` |",
             "| Fedora, RHEL, openSUSE | ``$rpm``: ``sudo dnf install ./$rpm`` |",
             "| Linux com Flatpak (Bazzite, Silverblue, SteamOS...) | ``$flatpak``: ``flatpak install --user ./$flatpak`` |",
-            "| macOS | Sem app nativo: use a versão web em [$($env:SITE -replace '^https://', '')]($env:SITE) |",
+            "| macOS 14 ou mais novo (beta; Apple Silicon e Intel) | ``$dmg``: abra e arraste o noxxie para Aplicativos |",
+            '',
+            'O app para macOS ainda não é notarizado. Se o sistema bloquear a abertura, veja [como abrir nos Ajustes do Sistema](https://support.apple.com/pt-br/guide/mac-help/mh40616/mac).',
             '',
             "$site Atualizar pelo instalador mantém sua conta e suas configurações.",
             '',

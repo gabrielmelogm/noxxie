@@ -62,12 +62,12 @@ Ao criar um canal, escolha **Texto** ou **Voz**. As chamadas continuam enquanto 
 | **Windows 10/11 (x64)** | Instalador **`.exe` (NSIS)** | ✅ App completo |
 | **Linux (x86_64)** | **AppImage** sem instalação, `.deb`, `.rpm` ou **Flatpak** | ✅ App completo (novo) |
 | **Web** | Nenhuma — abra no navegador | ✅ Mesma conta e servidores |
-| **macOS** | Nenhuma — use a versão web | ⚠️ Sem aplicativo nativo |
+| **macOS 14+ (Apple Silicon e Intel)** | Instalador **`.dmg` universal** | Beta |
 
 > [!IMPORTANT]
-> O aplicativo desktop existe para **Windows 10/11 de 64 bits** e **Linux x86_64**. No Linux,
-> webcam e compartilhamento de tela passam pelos portais do sistema (PipeWire) e o áudio pelo
-> PulseAudio/PipeWire. No macOS, use a versão web.
+> No Linux, webcam e compartilhamento de tela passam pelos portais do sistema (PipeWire) e
+> o áudio pelo PulseAudio/PipeWire. No macOS, o app beta tem assinatura ad-hoc. Se o sistema
+> bloquear a abertura, veja [como abrir nos Ajustes do Sistema](https://support.apple.com/pt-br/guide/mac-help/mh40616/mac).
 
 ### Instalar no Windows
 
@@ -110,8 +110,17 @@ npm run build:appimage
 ```
 
 O AppImage fica em `target/release/bundle/appimage/` (`npm run build:linux` gera `.deb` e
-`.rpm`). Os requisitos completos de desenvolvimento estão na
+`.rpm`). No macOS, com os alvos `aarch64-apple-darwin` e `x86_64-apple-darwin` do Rust
+instalados (`rustup target add`), `npm run build:macos` gera o `.dmg` universal, com
+assinatura ad-hoc, em `target/universal-apple-darwin/release/bundle/dmg/`. Os requisitos completos de desenvolvimento estão na
 [documentação](DOCS.md#executar-no-windows).
+
+No macOS, os textos dos pedidos de microfone e câmera ficam em `apps/desktop/src-tauri/macos/Info.plist`.
+O `src-tauri/Info.plist` é um link para ele: o Tauri só embute esse arquivo no binário do
+`npm run tauri dev`, e sem esses textos o macOS encerra o app no primeiro pedido. No `tauri dev` o
+sistema atribui as permissões ao Terminal que rodou o comando; no `.app`, ao noxxie. Se você negou
+uma delas, libere em Ajustes do Sistema › Privacidade e Segurança, ou zere com
+`tccutil reset Microphone` (ou `Camera`, `ScreenCapture`).
 
 ### Usar a versão web
 

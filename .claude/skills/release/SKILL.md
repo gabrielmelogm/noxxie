@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cria uma release do noxxie no GitHub. Pergunta o estágio (alpha, beta ou stable; padrão alpha), calcula a próxima versão SemVer pelos commits convencionais desde a última release, abre uma PR `release(<estágio>): vX.Y.Z` que só muda a versão nos package.json, Cargo.toml e README e acrescenta as Novidades da versão ao changelog do app, espera o usuário revisar e dar merge e então publica a release, cujo workflow gera o instalador do Windows e os pacotes do Linux (AppImage, .deb, .rpm e Flatpak) e os envia ao bucket do site. Pergunta também se a release terá a versão para macOS: o `.dmg` é gerado à parte, na VM macOS do Docker, e enviado ao bucket e à release. Use quando pedirem para criar, publicar ou lançar uma release/versão.
+description: Cria uma release do noxxie no GitHub. Pergunta o estágio (alpha, beta ou stable; padrão alpha), calcula a próxima versão SemVer pelos commits convencionais desde a última release, abre uma PR `release(<estágio>): vX.Y.Z` com a versão e as Novidades do app, espera o usuário revisar e dar merge e então publica a release. O workflow gera os instaladores do Windows, Linux (AppImage, .deb, .rpm e Flatpak) e macOS (DMG universal), anexa à release e envia ao bucket do site. Use quando pedirem para criar, publicar ou lançar uma release/versão.
 argument-hint: "[alpha|beta|stable]"
 ---
 
@@ -17,24 +17,23 @@ versão já está em `main` sem release (`pendingOnMain`) e vai direto para a fa
 
 O que roda no GitHub em cada passo:
 
-- **Merge da PR de versão** (push em `main` com commit `release(`): só os **testes** de
-  `api.yml`, `website.yml` e `desktop.yml`. O deploy da API e a imagem do site são pulados.
+- **Merge da PR de versão** (push em `main` com commit `release(`): o deploy da API e a
+  imagem do site são pulados. `desktop.yml` testa e gera artefatos de CI.
   Por isso o título da PR (que vira a mensagem do squash) precisa começar com `release(`.
 - **Release publicada** (pela skill ou à mão na aba Releases): `desktop.yml` roda os testes
-  de novo no Windows e no Linux, gera os pacotes (`build-windows`; `build-linux`, com AppImage,
-  `.deb` e `.rpm`; `build-flatpak`, que reempacota o `.deb`) e o job `publish`:
+  de novo no Windows, Linux e macOS, gera os pacotes (`build-windows`; `build-linux`, com AppImage,
+  `.deb` e `.rpm`; `build-flatpak`, que reempacota o `.deb`; `build-macos`, com o `.dmg` universal
+  para Apple Silicon e Intel) e o job `publish`:
   - anexa à release `noxxie_<versão>_x64-setup.exe`, `noxxie_<versão>_x86_64.AppImage`,
-    `noxxie_<versão>_amd64.deb`, `noxxie_<versão>_x86_64.rpm` e
-    `noxxie_<versão>_x86_64.flatpak`, junto com um `SHA256SUMS` de todos;
+    `noxxie_<versão>_amd64.deb`, `noxxie_<versão>_x86_64.rpm`,
+    `noxxie_<versão>_x86_64.flatpak` e `noxxie_<versão>_universal.dmg`, junto com um `SHA256SUMS` de todos;
   - envia os pacotes ao bucket em `releases/v<versão>/`;
   - atualiza `releases/latest/`, que o botão de download do site usa, quando a release é
     stable ou quando ainda não existe nenhuma stable (fase alpha), e nunca com uma versão mais
     antiga que a mais nova;
   - acrescenta às notas a seção "Qual arquivo baixar?", com a tabela de downloads e o hash.
 
-O macOS não é gerado pelo workflow. Quando o usuário pede, a skill gera o `.dmg` na VM macOS
-do contêiner Docker `macos`, depois que o workflow termina, e o envia ao bucket e à release
-(seção 4).
+O app macOS é beta para macOS 14 ou mais novo, com assinatura ad-hoc, sem notarização.
 
 **Antes de abrir a PR, peça a confirmação explícita do usuário.** O merge da PR, feito por ele,
 é a aprovação para publicar a release. Não é preciso perguntar de novo, a não ser que a fase
@@ -84,13 +83,6 @@ de seguir. Por exemplo, se a tag já existe, não a sobrescreva.
 **Confirmar.** Mostre um resumo curto: a última release → a nova versão, o tipo de bump e os
 commits que o causaram, e as notas. Pergunte com `AskUserQuestion` se pode abrir a PR. Aceite
 ajustes na versão antes de seguir.
-
-Na mesma chamada do `AskUserQuestion`, faça uma segunda pergunta: "Adicionar a versão para
-macOS (beta) a esta release?"
-- **Sim**: gera o `.dmg` na VM macOS do Docker e o publica (seção 4)
-- **Não**: só Windows e Linux
-
-Guarde a resposta para a fase 2. Ela não muda nada na PR de versão.
 
 **Branch a partir de `main`.** A árvore precisa estar limpa: arquivos rastreados modificados
 bloqueiam, e arquivos não rastreados não importam porque não entram no commit.
@@ -191,8 +183,8 @@ merge; a decisão de mergear continua sendo dele.
 as mudanças de código que faltam para produção. Passe ao usuário o resumo e o link dos dois
 comentários.
 
-Não acompanhe os checks de CI do merge: eles só testam. A release roda os testes de novo
-antes de gerar o instalador.
+Não acompanhe os checks de CI do merge. A release roda os testes de novo antes de
+gerar os instaladores que serão publicados.
 
 ## 3. Fase 2: publicar a release (versão já em `main`)
 
@@ -202,8 +194,7 @@ das notas, e o link de comparação já aponta para a nova tag.
 
 Se a fase 2 começou numa nova execução de `/release` (e não logo depois da espera do merge),
 mostre a tag e as notas e pergunte com `AskUserQuestion`. As opções são "Publicar", "Criar
-como rascunho" e "Cancelar". Na mesma chamada, refaça a pergunta da versão para macOS, porque
-a resposta da fase 1 se perdeu com a sessão.
+como rascunho" e "Cancelar".
 
 Crie a tag no commit do merge da PR de versão, e não num `main` que pode ter andado:
 
@@ -225,87 +216,3 @@ build:
 ```powershell
 gh run list --workflow desktop.yml --event release --limit 1
 ```
-
-Se o usuário pediu a versão para macOS, siga para a seção 4. Se não pediu, a skill termina aqui.
-
-## 4. Versão para macOS (quando pedida)
-
-O workflow não gera o macOS. O `.dmg` é gerado na VM macOS (Docker-OSX) do contêiner `macos`,
-nesta máquina Linux, a partir da **tag** da release. Tudo passa por
-`.claude/skills/release/macos-dmg.sh`, em bash; os comandos abaixo rodam da raiz do repositório.
-
-Sobre a VM:
-- Ela roda macOS Intel (x86_64), então o `.dmg` é só Intel. Em Macs com chip Apple ele roda
-  pelo Rosetta.
-- O SSH fica em `localhost:50922`, com o usuário `gabrielmelo` e a chave desta máquina.
-- Já tem as Command Line Tools do Xcode, o Rust (`rustup`, com `x86_64-apple-darwin`) e o Node
-  em `~/.local/node`.
-- O disco do macOS fica dentro do próprio contêiner. **Nunca** rode `docker rm`, `docker run`
-  nem `docker commit` nele: só `docker start`.
-- A janela do QEMU aparece na tela do usuário. Se ela for fechada, a VM desliga e o build para.
-
-**1. Subir a VM.** O script copia o cookie do X da sessão atual para o contêiner (o cookie muda a
-cada login) e espera o SSH por até 10 minutos.
-
-```bash
-.claude/skills/release/macos-dmg.sh start-vm
-```
-
-Avise o usuário para não fechar a janela do QEMU até o fim. Se o SSH não responder, peça que ele
-olhe a janela: o macOS pode estar parado numa tela, como a de atualização ou a de login.
-
-**2. Gerar.** O script copia o código da tag com `git archive`, só os arquivos rastreados, e
-inicia na VM, desacoplado do SSH, `npm ci` e
-`tauri build --target x86_64-apple-darwin --bundles app,dmg`. O cache do Rust fica em
-`~/noxxie-target` entre versões. Mesmo assim, compilar tudo do zero leva perto de uma hora, com
-a CPU emulada.
-
-```bash
-.claude/skills/release/macos-dmg.sh build v<versão>
-```
-
-Acompanhe com `Monitor`, sem ficar consultando à mão. O comando abaixo termina quando o build
-acaba, ou depois de 3 falhas seguidas de conexão:
-
-```bash
-f=0; while true; do s=$(.claude/skills/release/macos-dmg.sh status); case $s in exit=*) echo $s; break;; running) f=0;; *) f=$((f+1)); [ $f -ge 3 ] && { echo $s; break; };; esac; sleep 60; done
-```
-
-- `exit=0`: siga para o passo 3.
-- Outro `exit=`: leia o fim do log (`ssh -p 50922 gabrielmelo@localhost 'tail -60 ~/noxxie-build.log'`),
-  corrija e rode o `build` de novo. Uma correção de código precisa de uma nova release: não gere o
-  `.dmg` a partir de outra referência sem combinar com o usuário.
-- `unreachable` ou `stopped`: a VM caiu, provavelmente porque a janela foi fechada. Rode
-  `start-vm` e `build` de novo; o cache continua lá.
-
-**3. Trazer e conferir.** O `fetch` confere o `.app`: assinatura ad-hoc com `runtime` nas flags,
-as permissões de microfone e câmera, a versão e o macOS mínimo 14.0. Depois copia o `.dmg` para
-`~/noxxie-builds/`, fora do repositório, e mostra o SHA-256.
-
-```bash
-.claude/skills/release/macos-dmg.sh fetch v<versão>
-```
-
-**4. Publicar.** Antes, espere o run da release terminar
-(`gh run watch <id> --exit-status`, em segundo plano). O job `publish` reescreve o `SHA256SUMS`
-e as notas, e publicar antes dele perderia a linha do macOS.
-
-O bucket é do Lightsail e só aceita as chaves do próprio bucket, não IAM. O script usa
-`FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY` do ambiente. Se elas não estiverem
-definidas, peça que o usuário rode o comando ele mesmo, com `!` no prompt e as chaves na linha,
-para o segredo não passar pela conversa:
-
-```bash
-! FILES_ACCESS_KEY_ID=... FILES_SECRET_ACCESS_KEY=... .claude/skills/release/macos-dmg.sh publish v<versão> [--latest]
-```
-
-Use `--latest` na mesma regra do workflow: release stable, ou nenhuma stable publicada ainda
-(fase alpha e beta). Nunca use com uma versão mais antiga que a que está em `releases/latest/`.
-O `publish` faz o seguinte:
-- envia `noxxie_x64.dmg` ao bucket em `releases/v<versão>/` e, com `--latest`, em
-  `releases/latest/`, que o `/download/mac` do site assina;
-- anexa `noxxie_<versão>_x64.dmg` à release e acrescenta o hash dele ao `SHA256SUMS`;
-- troca a linha "macOS" da tabela "Qual arquivo baixar?" pela do `.dmg`, marcada como beta.
-
-Passe ao usuário o link da release e lembre que o `.dmg` não é notarizado. Na primeira
-abertura, é preciso clicar com o botão direito e escolher **Abrir**.

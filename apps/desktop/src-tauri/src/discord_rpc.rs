@@ -2,7 +2,7 @@
 //!
 //! Discord's HTTP API cannot set another user's presence; its desktop client
 //! accepts it over a local socket instead (`discord-ipc-N`: a named pipe on
-//! Windows, a Unix socket on Linux). Frames are `[op u32 LE][len u32 LE][json]`:
+//! Windows, a Unix socket on Linux and macOS). Frames are `[op u32 LE][len u32 LE][json]`:
 //! a handshake (op 0) with the application id, then `SET_ACTIVITY` commands
 //! (op 1). Closing the connection clears the activity.
 //!
@@ -193,7 +193,12 @@ fn candidates() -> impl Iterator<Item = Box<dyn Pipe>> {
     })
 }
 
-#[cfg(target_os = "linux")]
+/// Linux and macOS: a Unix socket in a runtime or temporary folder. Discord
+/// uses the first of `XDG_RUNTIME_DIR`, `TMPDIR`, `TMP` and `TEMP` that is
+/// set, else /tmp; all of them are tried in that order, as Discord may have
+/// started with another environment. On macOS `XDG_RUNTIME_DIR` is unset and
+/// `TMPDIR` is the per-user folder under /var/folders both apps get.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn candidates() -> impl Iterator<Item = Box<dyn Pipe>> {
     use std::{os::unix::net::UnixStream, path::PathBuf};
     let mut roots: Vec<PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
@@ -202,8 +207,11 @@ fn candidates() -> impl Iterator<Item = Box<dyn Pipe>> {
         .map(PathBuf::from)
         .collect();
     roots.push("/tmp".into());
-    // Regular, Flatpak and Snap installs of Discord.
+    // Regular, Flatpak and Snap installs of Discord (only the first on macOS).
+    #[cfg(target_os = "linux")]
     let folders = ["", "app/com.discordapp.Discord", "snap.discord"];
+    #[cfg(target_os = "macos")]
+    let folders = [""];
     let paths: Vec<PathBuf> = roots
         .iter()
         .flat_map(|root| folders.iter().map(move |folder| root.join(folder)))

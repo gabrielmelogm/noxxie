@@ -1,26 +1,16 @@
 #!/usr/bin/env bash
-# The macOS build of a release, made outside the CI: in the macOS VM of the
-# Docker container `macos` (Docker-OSX), on the Linux host that runs it.
+# Optional Intel test build in the Docker-OSX VM on this Linux host.
+# GitHub Actions builds and publishes the universal DMG for releases.
 #
 #   macos-dmg.sh start-vm               starts the VM and waits for its SSH
 #   macos-dmg.sh build <tag>            copies the tag's code to the VM and starts the build
 #   macos-dmg.sh status                 running | exit=<code> | unreachable
 #   macos-dmg.sh fetch <tag>            checks the .app and brings the .dmg to ~/noxxie-builds
-#   macos-dmg.sh publish <tag> [--latest]
-#                                       bucket (releases/<tag>/, and releases/latest/ with
-#                                       --latest), then the GitHub release: the .dmg, the
-#                                       SHA256SUMS and the macOS row of "Qual arquivo baixar?"
-#
-# publish needs FILES_ACCESS_KEY_ID and FILES_SECRET_ACCESS_KEY in the environment: the
-# bucket is a Lightsail bucket, which only takes its own access keys (not IAM).
 set -euo pipefail
 
 CONTAINER=macos
 SSH_PORT=50922
 VM_USER=${MACOS_VM_USER:-gabrielmelo}
-REPO=gabrielmelogm/noxxie
-BUCKET=disc-voice-files-481116707314
-REGION=sa-east-1
 OUT=${MACOS_DMG_DIR:-$HOME/noxxie-builds}
 
 vm() { ssh -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 "$VM_USER@localhost" "$@"; }
@@ -90,53 +80,10 @@ fetch() {
   sha256sum "$OUT/$name"
 }
 
-publish() {
-  local tag=$1 latest=${2:-} name file work
-  name=$(dmg_name "$tag")
-  file="$OUT/$name"
-  [[ -f "$file" ]] || { echo "Falta $file: rode fetch antes." >&2; exit 1; }
-  : "${FILES_ACCESS_KEY_ID:?defina FILES_ACCESS_KEY_ID}" "${FILES_SECRET_ACCESS_KEY:?defina FILES_SECRET_ACCESS_KEY}"
-
-  local folders=("$tag")
-  [[ "$latest" == "--latest" ]] && folders+=(latest)
-  for folder in "${folders[@]}"; do
-    AWS_ACCESS_KEY_ID=$FILES_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY=$FILES_SECRET_ACCESS_KEY \
-      aws s3 cp "$file" "s3://$BUCKET/releases/$folder/noxxie_x64.dmg" \
-      --content-type application/x-apple-diskimage --region "$REGION" --only-show-errors
-    echo "Bucket: releases/$folder/noxxie_x64.dmg"
-  done
-
-  work=$(mktemp -d)
-  gh release upload "$tag" -R "$REPO" "$file" --clobber
-  gh release download "$tag" -R "$REPO" -p SHA256SUMS -D "$work"
-  grep -v " $name\$" "$work/SHA256SUMS" > "$work/SHA256SUMS.new" || true
-  (cd "$OUT" && sha256sum "$name") >> "$work/SHA256SUMS.new"
-  mv "$work/SHA256SUMS.new" "$work/SHA256SUMS"
-  gh release upload "$tag" -R "$REPO" "$work/SHA256SUMS" --clobber
-
-  gh release view "$tag" -R "$REPO" --json body --jq .body > "$work/notes.md"
-  python3 - "$work/notes.md" "$name" <<'EOF'
-import re, sys
-path, name = sys.argv[1], sys.argv[2]
-notes = open(path).read()
-row = (f"| macOS 14 ou mais novo (beta; Intel, e chip Apple pelo Rosetta) | `{name}`: abra, arraste o noxxie "
-       "para Aplicativos e, na primeira vez, clique nele com o botão direito e escolha **Abrir** |")
-notes, rows = re.subn(r"^\| macOS.*$", row, notes, count=1, flags=re.M)
-if not rows:
-    sys.exit("A tabela \"Qual arquivo baixar?\" não tem a linha do macOS: o workflow ainda não terminou?")
-notes = notes.replace("esta versão para Windows e Linux.", "esta versão para Windows, Linux e macOS.")
-open(path, "w").write(notes)
-EOF
-  gh release edit "$tag" -R "$REPO" --notes-file "$work/notes.md" >/dev/null
-  rm -rf "$work"
-  echo "Release $tag: .dmg, SHA256SUMS e notas atualizados."
-}
-
 case "${1:-}" in
   start-vm) start_vm ;;
   build) build "${2:?tag}" ;;
   status) status ;;
   fetch) fetch "${2:?tag}" ;;
-  publish) publish "${2:?tag}" "${3:-}" ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,8p' "$0"; exit 2 ;;
 esac

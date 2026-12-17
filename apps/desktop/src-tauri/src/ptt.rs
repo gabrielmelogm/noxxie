@@ -1,11 +1,18 @@
 //! The push-to-talk shortcut, held with the app in the background.
 //!
-//! On Windows and X11 the global-shortcut plugin grabs the key, and reports
+//! On Windows, macOS and X11 the global-shortcut plugin grabs the key, and reports
 //! both its press and its release. Wayland lets no app read the keyboard of
 //! the others: there the XDG GlobalShortcuts portal asks the compositor to
 //! bind it (the system may ask the user to confirm it, and may let them pick
 //! another key in its settings). Where neither works, the page still listens
 //! to the key while its window has the focus.
+//!
+//! On macOS the plugin (global-hotkey) registers a Carbon hot key
+//! (`RegisterEventHotKey`), which reports `kEventHotKeyReleased` as well, so
+//! releasing the key ends the talk there too, with no Input Monitoring
+//! permission. A Carbon hot key needs a key besides the modifiers; the page
+//! never records a modifier alone (`acceleratorFrom` in voiceInput.ts), so
+//! that case never reaches this module.
 
 use serde::Serialize;
 use std::sync::{

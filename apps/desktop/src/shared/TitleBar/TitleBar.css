@@ -7,3 +7,6 @@
 .window-control:active { background: var(--fill-hover); }
 .window-control.close:hover, .window-control.close:active { background: var(--danger); color: var(--on-danger); }
 .window-control:focus-visible { outline-offset: -2px; }
+/* macOS: an empty strip under the traffic lights (about 70px wide from the left edge),
+   as tall as the native title bar. */
+.window-titlebar.mac { height: 28px; padding-left: 78px; border-bottom: 0; }
