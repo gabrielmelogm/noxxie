@@ -50,6 +50,13 @@ export const CHANGELOG: ChangelogEntry[] = [
         es: "El sitio web ya está disponible en portugués, inglés y español. Puedes comparar los planes y ver qué descargas hay para cada sistema operativo.",
       },
     ],
+    fixed: [
+      {
+        "pt-BR": "Melhoramos a segurança do login com Discord no navegador e corrigimos a atualização do acesso às salas de voz quando as permissões mudam.",
+        en: "We improved the security of Discord sign-in in the browser and fixed how access to voice rooms updates when permissions change.",
+        es: "Mejoramos la seguridad del inicio de sesión con Discord en el navegador y corregimos la actualización del acceso a las salas de voz cuando cambian los permisos.",
+      },
+    ],
   },
   {
     version: "0.1.0-beta.8",
