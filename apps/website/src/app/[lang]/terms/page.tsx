@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { isLocale } from "@/i18n/config";
 import { ContactLink, LegalPage, type LegalSection } from "@/components/LegalPage";
 
 export const metadata: Metadata = {
@@ -213,9 +215,12 @@ const SECTIONS: LegalSection[] = [
   },
 ];
 
-export default function TermsPage() {
+export default async function TermsPage({ params }: PageProps<"/[lang]/terms">) {
+  const { lang } = await params;
+  if (!isLocale(lang)) notFound();
   return (
     <LegalPage
+      locale={lang}
       title="Termos de Serviço"
       updated="1 de dezembro de 2026"
       intro={<p>Estas são as regras para usar o noxxie. Escrevemos o texto de forma curta e direta para que você saiba exatamente o que esperar.</p>}

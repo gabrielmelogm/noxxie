@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
+import type { Locale } from "@/i18n/config";
 
 /** Contact for privacy requests and questions about the terms. */
 export const LEGAL_CONTACT = "dev.gabrielmelo@gmail.com";
@@ -9,11 +10,13 @@ export type LegalSection = { id: string; title: string; body: ReactNode };
 
 /** Static layout shared by the privacy policy and the terms of service. */
 export function LegalPage({
+  locale,
   title,
   intro,
   updated,
   sections,
 }: {
+  locale: Locale;
   title: string;
   intro: ReactNode;
   updated: string;
@@ -21,7 +24,7 @@ export function LegalPage({
 }) {
   return (
     <>
-      <SiteHeader />
+      <SiteHeader locale={locale} />
 
       <main className="mx-auto max-w-3xl px-4 pb-24 pt-14 sm:px-6">
         <p className="text-sm font-bold uppercase tracking-[0.2em] text-brand-text">Legal</p>
@@ -54,7 +57,7 @@ export function LegalPage({
         </div>
       </main>
 
-      <SiteFooter />
+      <SiteFooter locale={locale} />
     </>
   );
 }

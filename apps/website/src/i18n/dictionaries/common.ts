@@ -1,0 +1,72 @@
+import type { Locale } from "@/i18n/config";
+
+// Texts shared by every page: the header, the footer and the site's
+// metadata. English is the reference: the other languages must have the
+// same keys.
+
+const en = {
+  meta: {
+    title: "noxxie — Your place for friends and communities",
+    description: "Create servers, talk with your friends by voice and share your screen. Download noxxie for Windows, Linux and macOS.",
+    ogDescription: "Create servers, talk with your friends by voice and share your screen.",
+  },
+  header: {
+    beta: "Beta",
+    features: "Features",
+    pro: "Pro",
+    download: "Download",
+    get: "Get it",
+    language: "Language",
+  },
+  footer: {
+    links: "Footer links",
+    privacy: "Privacy",
+    terms: "Terms",
+  },
+};
+
+export type CommonDictionary = typeof en;
+
+const ptBR: CommonDictionary = {
+  meta: {
+    title: "noxxie — Seu espaço para amigos e comunidades",
+    description: "Crie servidores, converse por voz com seus amigos e compartilhe a tela. Baixe o noxxie para Windows, Linux e macOS.",
+    ogDescription: "Crie servidores, converse por voz com seus amigos e compartilhe a tela.",
+  },
+  header: {
+    beta: "Beta",
+    features: "Recursos",
+    pro: "Pro",
+    download: "Download",
+    get: "Baixar",
+    language: "Idioma",
+  },
+  footer: {
+    links: "Links do rodapé",
+    privacy: "Privacidade",
+    terms: "Termos",
+  },
+};
+
+const es: CommonDictionary = {
+  meta: {
+    title: "noxxie — Tu espacio para amigos y comunidades",
+    description: "Crea servidores, habla por voz con tus amigos y comparte tu pantalla. Descarga noxxie para Windows, Linux y macOS.",
+    ogDescription: "Crea servidores, habla por voz con tus amigos y comparte tu pantalla.",
+  },
+  header: {
+    beta: "Beta",
+    features: "Funciones",
+    pro: "Pro",
+    download: "Descargar",
+    get: "Descargar",
+    language: "Idioma",
+  },
+  footer: {
+    links: "Enlaces del pie de página",
+    privacy: "Privacidad",
+    terms: "Términos",
+  },
+};
+
+export const COMMON: Record<Locale, CommonDictionary> = { en, "pt-BR": ptBR, es };

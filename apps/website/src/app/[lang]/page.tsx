@@ -1,4 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
+import { notFound } from "next/navigation";
+import { isLocale } from "@/i18n/config";
 import { AppMockup } from "@/components/AppMockup";
 import { AppIcon, NoxxieMark, Wordmark } from "@/components/Brand";
 import { DownloadCards, HeroDownload } from "@/components/Download";
@@ -82,13 +84,15 @@ function Background() {
   );
 }
 
-export default function Home() {
+export default async function Home({ params }: PageProps<"/[lang]">) {
+  const { lang } = await params;
+  if (!isLocale(lang)) notFound();
   return (
     <>
       <MotionVars />
       <Background />
 
-      <SiteHeader />
+      <SiteHeader locale={lang} />
 
       <main>
         {/* Hero */}
@@ -205,7 +209,7 @@ export default function Home() {
         </section>
       </main>
 
-      <SiteFooter />
+      <SiteFooter locale={lang} />
     </>
   );
 }

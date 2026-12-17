@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { isLocale } from "@/i18n/config";
 import { ContactLink, LegalPage, type LegalSection } from "@/components/LegalPage";
 
 export const metadata: Metadata = {
@@ -267,9 +269,12 @@ const SECTIONS: LegalSection[] = [
   },
 ];
 
-export default function PrivacyPage() {
+export default async function PrivacyPage({ params }: PageProps<"/[lang]/privacy">) {
+  const { lang } = await params;
+  if (!isLocale(lang)) notFound();
   return (
     <LegalPage
+      locale={lang}
       title="Política de Privacidade"
       updated="1 de dezembro de 2026"
       intro={

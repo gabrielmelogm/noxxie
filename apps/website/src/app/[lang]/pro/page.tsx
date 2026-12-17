@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { isLocale } from "@/i18n/config";
 import type { ReactNode } from "react";
 import { NoxxieMark, Wordmark } from "@/components/Brand";
 import { Reveal } from "@/components/Reveal";
@@ -45,7 +47,9 @@ function rows(free: PlanLimits, pro: PlanLimits): Row[] {
   ];
 }
 
-export default async function ProPage() {
+export default async function ProPage({ params }: PageProps<"/[lang]/pro">) {
+  const { lang } = await params;
+  if (!isLocale(lang)) notFound();
   const { plans, pricing } = await loadPlans();
   const { free, pro } = plans;
   const price = formatPrice(pricing);
@@ -95,7 +99,7 @@ export default async function ProPage() {
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
         <div className="absolute -right-40 -top-40 size-[34rem] rounded-full bg-glow/10 blur-[140px]" />
       </div>
-      <SiteHeader current="/pro" />
+      <SiteHeader locale={lang} current="/pro" />
 
       <main className="mx-auto max-w-5xl px-4 pb-24 pt-14 sm:px-6">
         {/* Offer */}
@@ -215,7 +219,7 @@ export default async function ProPage() {
         </section>
       </main>
 
-      <SiteFooter />
+      <SiteFooter locale={lang} />
     </>
   );
 }
