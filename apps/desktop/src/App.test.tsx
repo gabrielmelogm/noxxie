@@ -195,7 +195,9 @@ describe("accounts and communities", () => {
   it("signs in with Discord, asks about the profile and imports a Discord server", async () => {
     const user = userEvent.setup();
     sessionStorage.setItem("noxxie.discord", "discord-flow-state");
-    window.history.replaceState(null, "", "/auth/discord/callback?state=discord-flow-state&ticket=the-ticket");
+    const verifier = "v".repeat(43);
+    sessionStorage.setItem("noxxie.discord.verifier", verifier);
+    window.history.replaceState(null, "", "/auth/discord/callback#state=discord-flow-state&ticket=the-ticket");
     const imported = { id: "server-9", name: "Comunidade", ownerId: account.id, icon: "https://cdn.discordapp.com/icons/700/abc.png" };
     const consent = vi.fn();
     const discordAccount = { id: "31", username: "bia", displayName: "Bia", avatar: null, shareActivity: false, presenceSeen: false, consentPending: true, canListGuilds: true };
@@ -203,7 +205,7 @@ describe("accounts and communities", () => {
     mockApi((path, init) => {
       if (path.endsWith("/auth/discord/config")) return { body: { enabled: true } };
       if (path.endsWith("/auth/discord")) {
-        expect(JSON.parse(String(init?.body))).toEqual({ ticket: "the-ticket" });
+        expect(JSON.parse(String(init?.body))).toEqual({ ticket: "the-ticket", verifier });
         return { body: { user: account, token: "session-token", discordConsent: true } };
       }
       if (path.endsWith("/discord")) return { body: { enabled: true, presence: true, account: discordAccount, clientId: null } };
@@ -226,6 +228,8 @@ describe("accounts and communities", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Entrando com Discord…");
     const dialog = await screen.findByRole("dialog", { name: "Integrar seu perfil do Discord" });
     expect(window.location.pathname).toBe("/");
+    expect(window.location.hash).toBe("");
+    expect(sessionStorage.getItem("noxxie.discord.verifier")).toBeNull();
     expect(sessionToken.get()).toBe("session-token");
     await user.click(within(dialog).getByRole("switch", { name: /Mostrar minha atividade/ }));
     // Discord doesn't share the "About me": the user pastes it.

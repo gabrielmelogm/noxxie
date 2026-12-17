@@ -27,8 +27,8 @@
 
 # Uma linha JSON por requisição (status, rota, duração), lida pelo Vector e
 # enviada ao OpenObserve (infra/docker/tools). O Caddy já omite Cookie e
-# Authorization; da query saem o código e o state do retorno OAuth e o texto
-# das buscas.
+# Authorization; da query saem os parâmetros sigilosos do retorno OAuth e o
+# texto das buscas. O Location pode conter o ticket de login.
 (access_log) {
 	log {
 		output stderr
@@ -37,8 +37,10 @@
 			request>uri query {
 				delete code
 				delete state
+				delete ticket
 				replace q REDACTED
 			}
+			resp_headers>Location delete
 		}
 	}
 }

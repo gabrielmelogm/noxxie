@@ -18,10 +18,12 @@ pub(crate) mod routes;
 mod sync;
 
 use crate::{activity::Activity, entities::discord_account, ApiResult, AppState};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::{header::HeaderMap, Method, StatusCode};
 use sea_orm::EntityTrait;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     env,
@@ -102,7 +104,7 @@ pub(crate) enum LoginTarget {
     /// The desktop app's temporary local server.
     Desktop { port: u16, state: String },
     /// The web app, which redirected away and comes back to its callback page.
-    Web { state: String },
+    Web { state: String, challenge: [u8; 32] },
 }
 
 fn valid_state(state: &str) -> bool {
@@ -120,10 +122,21 @@ impl LoginTarget {
         })
     }
 
-    pub(crate) fn web(state: &str) -> Option<Self> {
-        valid_state(state).then(|| Self::Web {
+    pub(crate) fn web(state: &str, challenge: &str) -> Option<Self> {
+        if !valid_state(state) || challenge.len() != 43 {
+            return None;
+        }
+        Some(Self::Web {
             state: state.to_owned(),
+            challenge: URL_SAFE_NO_PAD.decode(challenge).ok()?.try_into().ok()?,
         })
+    }
+
+    fn challenge(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::Desktop { .. } => None,
+            Self::Web { challenge, .. } => Some(*challenge),
+        }
     }
 
     /// Where the browser goes after Discord: back to the app, with a ticket
@@ -131,7 +144,7 @@ impl LoginTarget {
     pub(crate) fn redirect(&self, web_url: &str, outcome: Result<&str, &str>) -> String {
         let (base, state) = match self {
             Self::Desktop { port, state } => (format!("http://127.0.0.1:{port}/"), state),
-            Self::Web { state } => (
+            Self::Web { state, .. } => (
                 format!("{}/auth/discord/callback", web_url.trim_end_matches('/')),
                 state,
             ),
@@ -141,15 +154,29 @@ impl LoginTarget {
             Ok(ticket) => params.push(("ticket", ticket)),
             Err(error) => params.push(("error", error)),
         }
-        reqwest::Url::parse_with_params(&base, &params)
-            .map(String::from)
-            .unwrap_or(base)
+        let Ok(mut url) = reqwest::Url::parse_with_params(&base, &params) else {
+            return base;
+        };
+        // Only the browser reads its fragment; it never sends the ticket in
+        // the URL of a request. The desktop still uses its local HTTP listener.
+        if matches!(self, Self::Web { .. }) {
+            let fragment = url.query().map(str::to_owned);
+            url.set_query(None);
+            url.set_fragment(fragment.as_deref());
+        }
+        url.into()
     }
 }
 
 const FLOW_LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// A sign-in ticket is exchanged by the app right after the redirect.
 const TICKET_LIFETIME: Duration = Duration::from_secs(2 * 60);
+
+struct LoginTicket {
+    user: Uuid,
+    issued_at: Instant,
+    challenge: Option<[u8; 32]>,
+}
 /// Manage Server: who may import a Discord server.
 pub(crate) const MANAGE_GUILD: u64 = 1 << 5;
 
@@ -214,7 +241,7 @@ pub struct Discord {
     http: reqwest::Client,
     flows: Mutex<HashMap<String, (Flow, Instant)>>,
     /// Finished sign-ins waiting for the app, by ticket.
-    tickets: Mutex<HashMap<String, (Uuid, Instant)>>,
+    tickets: Mutex<HashMap<String, LoginTicket>>,
     /// Linked accounts, by Discord user id.
     links: Mutex<HashMap<String, Link>>,
     /// Last activity seen for each Discord user in a server shared with the bot.
@@ -370,18 +397,39 @@ impl Discord {
         (at.elapsed() < FLOW_LIFETIME).then_some(flow)
     }
 
-    fn issue_ticket(&self, user: Uuid) -> String {
+    fn issue_ticket(&self, user: Uuid, challenge: Option<[u8; 32]>) -> String {
         let ticket = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let mut tickets = self.tickets.lock().unwrap();
-        tickets.retain(|_, (_, at)| at.elapsed() < TICKET_LIFETIME);
-        tickets.insert(ticket.clone(), (user, Instant::now()));
+        tickets.retain(|_, entry| entry.issued_at.elapsed() < TICKET_LIFETIME);
+        tickets.insert(
+            ticket.clone(),
+            LoginTicket {
+                user,
+                issued_at: Instant::now(),
+                challenge,
+            },
+        );
         ticket
     }
 
-    /// Each ticket signs in once, within its lifetime.
-    fn take_ticket(&self, ticket: &str) -> Option<Uuid> {
-        let (user, at) = self.tickets.lock().unwrap().remove(ticket)?;
-        (at.elapsed() < TICKET_LIFETIME).then_some(user)
+    /// Each ticket signs in once. A browser ticket also needs the verifier
+    /// created before redirecting to Discord; a wrong verifier leaves it intact.
+    fn take_ticket(&self, ticket: &str, verifier: Option<&str>) -> Option<Uuid> {
+        if ticket.len() != 64 {
+            return None;
+        }
+        let mut tickets = self.tickets.lock().unwrap();
+        let entry = tickets.get(ticket)?;
+        if entry.issued_at.elapsed() >= TICKET_LIFETIME {
+            tickets.remove(ticket);
+            return None;
+        }
+        if let Some(challenge) = entry.challenge {
+            let verifier = verifier.filter(|value| value.len() == 43 && valid_state(value))?;
+            let hash = Sha256::digest(verifier.as_bytes());
+            aws_lc_rs::constant_time::verify_slices_are_equal(&challenge, &hash).ok()?;
+        }
+        tickets.remove(ticket).map(|entry| entry.user)
     }
 
     fn authorize_url(
@@ -1325,13 +1373,14 @@ mod tests {
             url,
             format!("http://127.0.0.1:53124/?state={}&ticket=t1", "a".repeat(32))
         );
-        assert_eq!(LoginTarget::web("x"), None);
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest("v".repeat(43)));
+        assert_eq!(LoginTarget::web("x", &challenge), None);
+        assert_eq!(LoginTarget::web(&"b".repeat(16), "invalid"), None);
+        let web = LoginTarget::web(&"b".repeat(16), &challenge).unwrap();
         assert_eq!(
-            LoginTarget::web(&"b".repeat(16))
-                .unwrap()
-                .redirect("https://x.example/", Err("Não deu & certo")),
+            web.redirect("https://x.example/", Err("Não deu & certo")),
             format!(
-                "https://x.example/auth/discord/callback?state={}&error=N%C3%A3o+deu+%26+certo",
+                "https://x.example/auth/discord/callback#state={}&error=N%C3%A3o+deu+%26+certo",
                 "b".repeat(16)
             )
         );
@@ -1350,11 +1399,19 @@ mod tests {
             reqwest::Client::new(),
         );
         let user = Uuid::new_v4();
-        let ticket = discord.issue_ticket(user);
+        let ticket = discord.issue_ticket(user, None);
         assert_eq!(ticket.len(), 64);
-        assert_eq!(discord.take_ticket("other"), None);
-        assert_eq!(discord.take_ticket(&ticket), Some(user));
-        assert_eq!(discord.take_ticket(&ticket), None);
+        assert_eq!(discord.take_ticket("other", None), None);
+        assert_eq!(discord.take_ticket(&ticket, None), Some(user));
+        assert_eq!(discord.take_ticket(&ticket, None), None);
+
+        let verifier = "v".repeat(43);
+        let challenge = Sha256::digest(verifier.as_bytes()).into();
+        let ticket = discord.issue_ticket(user, Some(challenge));
+        assert_eq!(discord.take_ticket(&ticket, None), None);
+        assert_eq!(discord.take_ticket(&ticket, Some(&"x".repeat(43))), None);
+        assert_eq!(discord.take_ticket(&ticket, Some(&verifier)), Some(user));
+        assert_eq!(discord.take_ticket(&ticket, Some(&verifier)), None);
     }
 
     #[test]

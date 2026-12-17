@@ -17,6 +17,7 @@ use futures_util::{SinkExt, StreamExt};
 use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 use tower::ServiceExt;
@@ -2101,17 +2102,10 @@ async fn discord_import_and_activity() {
 
 const LOGIN_STATE: &str = "desktop-state-0123456789";
 
-/// Signs in with Discord from the desktop app: starts the flow, follows
+/// Signs in with Discord: starts the flow, follows
 /// Discord's redirect with `code` and returns where the browser is sent.
-async fn discord_redirect(app: &Router, code: &str) -> reqwest::Url {
-    let (status, start) = call(
-        app,
-        "POST",
-        "/auth/discord/start",
-        None,
-        Some(json!({ "platform": "desktop", "port": 53124, "state": LOGIN_STATE })),
-    )
-    .await;
+async fn discord_redirect(app: &Router, code: &str, input: Value) -> reqwest::Url {
+    let (status, start) = call(app, "POST", "/auth/discord/start", None, Some(input)).await;
     assert_eq!(status, StatusCode::OK, "{start}");
     let url = reqwest::Url::parse(start["url"].as_str().unwrap()).unwrap();
     let params: HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -2127,11 +2121,17 @@ async fn discord_redirect(app: &Router, code: &str) -> reqwest::Url {
     )
     .await;
     assert!(status.is_redirection(), "{status}");
+    assert_eq!(headers["cache-control"], "no-store");
     reqwest::Url::parse(headers["location"].to_str().unwrap()).unwrap()
 }
 
 async fn discord_login(app: &Router, code: &str) -> (StatusCode, Value) {
-    let location = discord_redirect(app, code).await;
+    let location = discord_redirect(
+        app,
+        code,
+        json!({ "platform": "desktop", "port": 53124, "state": LOGIN_STATE }),
+    )
+    .await;
     assert_eq!(
         location.origin().ascii_serialization(),
         "http://127.0.0.1:53124"
@@ -2194,6 +2194,7 @@ async fn discord_login_consent_and_guild_import() {
         json!({ "platform": "desktop" }),
         json!({ "platform": "desktop", "port": 80, "state": LOGIN_STATE }),
         json!({ "platform": "desktop", "port": 53124, "state": "x" }),
+        json!({ "platform": "web", "state": LOGIN_STATE }),
     ] {
         assert_eq!(
             call(&app, "POST", "/auth/discord/start", None, Some(body))
@@ -2225,8 +2226,48 @@ async fn discord_login_consent_and_guild_import() {
     assert_eq!(status["account"]["consentPending"], true);
     assert_eq!(status["account"]["canListGuilds"], true);
 
-    // Signing in again finds the same account, still waiting for the answer.
-    let (_, again) = discord_login(&app, &code).await;
+    // The browser finds the same account. Its ticket is not sent in a URL
+    // query and only the browser that started the flow can exchange it.
+    let verifier = "v".repeat(43);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let location = discord_redirect(
+        &app,
+        &code,
+        json!({ "platform": "web", "state": LOGIN_STATE, "challenge": challenge }),
+    )
+    .await;
+    assert_eq!(location.path(), "/auth/discord/callback");
+    assert!(location.query().is_none());
+    let params: HashMap<_, _> = reqwest::Url::parse(&format!(
+        "https://noxxie.example/?{}",
+        location.fragment().unwrap()
+    ))
+    .unwrap()
+    .query_pairs()
+    .into_owned()
+    .collect();
+    assert_eq!(params["state"], LOGIN_STATE);
+    let ticket = &params["ticket"];
+    for input in [
+        json!({ "ticket": ticket }),
+        json!({ "ticket": ticket, "verifier": "x".repeat(43) }),
+    ] {
+        assert_eq!(
+            call(&app, "POST", "/auth/discord", None, Some(input))
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let (status, again) = call(
+        &app,
+        "POST",
+        "/auth/discord",
+        None,
+        Some(json!({ "ticket": ticket, "verifier": verifier })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
     assert_eq!(again["user"]["id"], bia_id.as_str());
     assert_eq!(again["discordConsent"], true);
 

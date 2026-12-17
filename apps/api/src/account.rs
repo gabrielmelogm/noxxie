@@ -29,6 +29,7 @@ pub(crate) async fn remove(
     State(state): State<AppState>,
     Extension(user): Extension<UserView>,
 ) -> ApiResult<StatusCode> {
+    let access_guard = state.realtime.access.write().await;
     let tx = state.db.begin().await?;
     // Locked so nobody joins a server between the check and its deletion.
     let owned = server::Entity::find()
@@ -155,6 +156,7 @@ pub(crate) async fn remove(
     for hash in &sessions {
         state.realtime.revoke(hash);
     }
+    drop(access_guard);
     for file in files {
         files::erase(&state, file.id, &file.storage).await;
     }
