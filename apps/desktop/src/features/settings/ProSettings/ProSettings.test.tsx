@@ -1,13 +1,25 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@noxxie/shared";
 import { Settings, type SettingsPage } from "@/features/settings/Settings";
 import { sessionToken } from "@/lib/api";
 import type { Realtime } from "@/lib/realtime";
-import { defaultPlans, defaultPricing, fakeRealtime, freeUser, mockProApi, proUser, stubDialogs } from "@/test/proPlan";
+import { betaPricing, betaProUser, defaultPlans, defaultPricing, fakeRealtime, freeUser, mockProApi, proUser, stubDialogs } from "@/test/proPlan";
 
 vi.mock("@tauri-apps/api/core", async original => ({ ...await original<object>(), isTauri: () => false, invoke: vi.fn(async () => undefined) }));
+
+/** Settings on `page`, keeping the account and the page as the app does. */
+function setup(initial: User, initialPage: SettingsPage = "pro", realtime?: Realtime) {
+  let user = initial;
+  let page = initialPage;
+  const onPage = vi.fn((next: SettingsPage) => { page = next; rerender(view()); });
+  const onUserChange = vi.fn((next: User) => { user = next; rerender(view()); });
+  const view = () => <Settings user={user} page={page} onPage={onPage} onClose={() => {}} onLogout={() => {}} onDeleteAccount={async () => {}}
+    leaving={false} error="" inCall={false} callDevices={null} onUserChange={onUserChange} realtime={realtime} />;
+  const { rerender } = render(view());
+  return { onPage, onUserChange };
+}
 
 function open(user: User, page: SettingsPage = "pro", realtime?: Realtime) {
   const onPage = vi.fn();
@@ -15,6 +27,10 @@ function open(user: User, page: SettingsPage = "pro", realtime?: Realtime) {
     leaving={false} error="" inCall={false} callDevices={null} onUserChange={() => {}} realtime={realtime} />);
   return onPage;
 }
+
+const withBeta = (path: string) => path.endsWith("/config") ? { body: { plans: defaultPlans, pricing: betaPricing } } : undefined;
+const trials = (fetch: ReturnType<typeof mockProApi>) =>
+  fetch.mock.calls.filter(([input, init]) => init?.method === "POST" && String(input).endsWith("/me/pro/trial"));
 
 const nav = () => screen.getByRole("navigation", { name: "Configurações" });
 
@@ -99,5 +115,62 @@ describe("noxxie Pro page", () => {
     mockProApi(path => path.endsWith("/config") ? { status: 500, body: { error: "Não foi possível carregar." } } : undefined);
     open(freeUser);
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar.");
+  });
+});
+
+describe("free Pro during the beta", () => {
+  it("offers a free try with the beta note, and the price only for after the beta", async () => {
+    mockProApi(withBeta);
+    open(freeUser);
+    const hero = await screen.findByRole("region", { name: "Sua tela em alta, suas salas maiores" });
+    const tryFree = within(hero).getByRole("button", { name: "Experimente grátis" });
+    expect(tryFree).toBeEnabled();
+    expect(tryFree).toHaveAccessibleDescription("O noxxie Pro fica grátis enquanto durar a versão beta do app.");
+    expect(within(hero).getByText("Depois do beta, R$ 5,00 a cada 30 dias.")).toBeVisible();
+    expect(within(hero).queryByRole("button", { name: "Assinar noxxie Pro" })).not.toBeInTheDocument();
+    expect(hero).not.toHaveTextContent("Cancele quando quiser");
+  });
+
+  it("is not offered when the beta's free Pro is off", async () => {
+    mockProApi();
+    open(freeUser);
+    expect(await screen.findByRole("button", { name: "Assinar noxxie Pro" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Experimente grátis" })).not.toBeInTheDocument();
+    expect(screen.queryByText("O noxxie Pro fica grátis enquanto durar a versão beta do app.")).not.toBeInTheDocument();
+  });
+
+  it("is not offered to who already has Pro", async () => {
+    mockProApi(withBeta);
+    open(betaProUser);
+    expect(await screen.findByText("Você tem o noxxie Pro grátis durante o beta")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Experimente grátis" })).not.toBeInTheDocument();
+    expect(screen.queryByText("O noxxie Pro fica grátis enquanto durar a versão beta do app.")).not.toBeInTheDocument();
+  });
+
+  it("turns Pro on, keeps the account and opens the badge page", async () => {
+    const fetch = mockProApi((path, init) => init?.method === "POST" && path.endsWith("/me/pro/trial")
+      ? { body: { ...betaProUser, proSince: "2026-12-17T15:00:00Z" } } : withBeta(path));
+    const { onPage, onUserChange } = setup(freeUser);
+    await userEvent.click(await screen.findByRole("button", { name: "Experimente grátis" }));
+    await waitFor(() => expect(onPage).toHaveBeenCalledWith("proBadge"));
+    expect(trials(fetch)).toHaveLength(1);
+    expect(trials(fetch)[0][1]!.body).toBeUndefined();
+    expect(onUserChange).toHaveBeenCalledWith(expect.objectContaining({ plan: "pro", proSource: "beta" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Selo Pro" })).toBeVisible();
+    const card = screen.getByRole("region", { name: "Assinatura" });
+    expect(within(card).getByText("Grátis durante o beta")).toBeVisible();
+    await within(card).findByText("1,2 GB de 5 GB");
+  });
+
+  it("shows why the API refused, and stays on the page", async () => {
+    mockProApi((path, init) => init?.method === "POST" && path.endsWith("/me/pro/trial")
+      ? { status: 409, body: { error: "O Pro grátis da versão beta terminou." } } : withBeta(path));
+    const { onPage, onUserChange } = setup(freeUser);
+    const tryFree = await screen.findByRole("button", { name: "Experimente grátis" });
+    await userEvent.click(tryFree);
+    expect(await screen.findByRole("alert")).toHaveTextContent("O Pro grátis da versão beta terminou.");
+    expect(tryFree).toBeEnabled();
+    expect(onUserChange).not.toHaveBeenCalled();
+    expect(onPage).not.toHaveBeenCalledWith("proBadge");
   });
 });

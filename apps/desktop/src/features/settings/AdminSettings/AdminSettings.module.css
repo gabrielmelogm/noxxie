@@ -15,6 +15,7 @@
 .user-text { display: flex; flex: 1; flex-direction: column; min-width: 160px; }
 .user-text strong { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .user-text small { overflow: hidden; color: var(--ink-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.source { padding: 1px 6px; border-radius: var(--radius-sm); background: var(--fill); color: var(--ink); font-weight: 600; }
 .user-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .user-actions input[type="date"] { min-height: 32px; padding: 4px 8px; }
 .user-row > :global(.inline-error) { flex-basis: 100%; }

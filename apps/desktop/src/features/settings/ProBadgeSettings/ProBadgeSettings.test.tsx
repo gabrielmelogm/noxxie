@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@noxxie/shared";
 import { Settings, type SettingsPage } from "@/features/settings/Settings";
 import { sessionToken } from "@/lib/api";
-import { freeUser, mockProApi, proUser, stubDialogs } from "@/test/proPlan";
+import { betaProUser, freeUser, mockProApi, proUser, stubDialogs } from "@/test/proPlan";
 
 vi.mock("@tauri-apps/api/core", async original => ({ ...await original<object>(), isTauri: () => false, invoke: vi.fn(async () => undefined) }));
 
@@ -105,6 +105,19 @@ describe("Pro badge page", () => {
     expect(within(card).getByRole("button", { name: "Gerenciar assinatura" })).toBeDisabled();
     await userEvent.click(within(card).getByRole("button", { name: "Ver o que o Pro inclui" }));
     expect(onPage).toHaveBeenCalledWith("pro");
+  });
+
+  it("shows Pro from the beta as free, with nothing to manage", async () => {
+    mockProApi();
+    open(betaProUser);
+    const card = screen.getByRole("region", { name: "Assinatura" });
+    await within(card).findByText("1,2 GB de 5 GB");
+    expect(within(card).getByText("Grátis durante o beta")).toBeVisible();
+    expect(card).toHaveTextContent("Ativado em 17 de dezembro de 2026. Grátis enquanto durar a versão beta do app.");
+    expect(card).not.toHaveTextContent(/R\$/);
+    expect(card).not.toHaveTextContent("Assinado em");
+    expect(within(card).queryByRole("button", { name: "Gerenciar assinatura" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Ver o que o Pro inclui" })).toBeVisible();
   });
 
   it("says when Pro has no end date", async () => {

@@ -149,6 +149,8 @@ export const api = {
   discordLogin: (ticket: string) => request<AuthSession>("/auth/discord", { method: "POST", body: { ticket }, public: true }),
   me: (signal?: AbortSignal) => request<User>("/me", { signal }),
   updateProfile: (changes: ProfileUpdate) => request<User>("/me", { method: "PATCH", body: changes }),
+  /** Turns Pro on for free while the app is in beta; answers with the account. */
+  startProTrial: () => request<User>("/me/pro/trial", { method: "POST" }),
   /** The remote configuration: the limits of each plan and the price of Pro. */
   config: (signal?: AbortSignal) => request<RemoteConfig>("/config", { signal }),
   /** Administrators only, like everything under /admin. */
