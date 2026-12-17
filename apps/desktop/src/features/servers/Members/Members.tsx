@@ -3,6 +3,7 @@ import { Ban, Search, Tags, X } from "lucide-react";
 import type { Activity, ChosenStatus, PresenceStatus, Server, ServerMember, User } from "@noxxie/shared";
 import { activityLabel } from "@/lib/activity";
 import { api, message } from "@/lib/api";
+import { showsProBadge } from "@/lib/plans";
 import { isOnline, STATUS_LABELS } from "@/lib/presence";
 import { can, outranksRole, type MemberBadge } from "@/lib/roles";
 import { ProfileButton, useActivity, useUserMenu, type RoomPresence } from "@/features/profile/ProfileCard";
@@ -10,7 +11,7 @@ import { BanDialog, TopRoleBadge, useCanBan, useServerRoles } from "@/features/s
 import { compareText, useT } from "@/i18n";
 import { common } from "@/locales/common";
 import { servers } from "@/locales/servers";
-import { Avatar } from "@/shared/ui";
+import { Avatar, ProTag } from "@/shared/ui";
 import styles from "./Members.module.css";
 
 export type { RoomPresence };
@@ -221,7 +222,7 @@ function MemberDetails({ member, room, selfId }: { member: ServerMember; room?: 
   const { badges } = useServerRoles();
   const text = activityText(member.status, room, activity, member.user.id === selfId ? t("you") : undefined);
   return <div>
-    <span className={styles.memberName}><strong><ProfileButton user={member.user} /></strong><TopRoleBadge badge={badges[member.user.id]} /></span>
+    <span className={styles.memberName}><strong><ProfileButton user={member.user} /></strong>{showsProBadge(member.user, "members") && <ProTag />}<TopRoleBadge badge={badges[member.user.id]} /></span>
     {text && <small title={text}>{text}</small>}
   </div>;
 }

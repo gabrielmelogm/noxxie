@@ -53,6 +53,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         // Silencing reaches the user's other devices.
         ("PUT" | "DELETE", "/channels/{id}/mute") => per(20, 10),
         ("POST", "/files") => per(20, 60),
+        // Changes the plan and tells the person's servers (the badge).
+        ("POST", "/me/pro/trial") => per(5, 60),
         // Public, and each one reads the image from the bucket through the API.
         ("GET", "/files/{id}/{name}/raw") => per(30, 60),
         // Each search spends the paid Klipy quota.
@@ -108,6 +110,11 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("POST", "/channels/{id}/read") => per(120, 60),
         // Registering a phone writes a row; the app does it once per launch.
         ("PUT", "/push/devices") | ("DELETE", "/push/devices/{token}") => per(10, 60),
+        // Admin tab (see `admin.rs`): saving the plans or the price reaches every open
+        // app; granting or taking Pro reaches the person's servers.
+        ("PUT", "/admin/config/plans" | "/admin/config/pricing") => per(10, 60),
+        ("GET", "/admin/users") => per(30, 60),
+        ("PUT" | "DELETE", "/admin/users/{id}/pro") => per(20, 60),
         // A guessed bearer token would publish a fake update notice.
         ("POST", "/releases/notify") => per(5, 60),
         // Each connection subscribes to every event; reconnecting backs off.
@@ -370,6 +377,12 @@ mod tests {
             (Method::GET, "/api/realtime"),
             (Method::PUT, "/api/push/devices"),
             (Method::DELETE, "/api/push/devices/{token}"),
+            (Method::PUT, "/api/admin/config/plans"),
+            (Method::PUT, "/api/admin/config/pricing"),
+            (Method::POST, "/api/me/pro/trial"),
+            (Method::GET, "/api/admin/users"),
+            (Method::PUT, "/api/admin/users/{id}/pro"),
+            (Method::DELETE, "/api/admin/users/{id}/pro"),
         ] {
             assert!(rule(&method, path).is_some(), "{method} {path}");
         }

@@ -111,7 +111,14 @@ pub(crate) async fn move_member(
         .ok_or_else(|| ApiError::bad("Escolha uma sala de voz deste servidor."))?;
     // The person must be able to enter it on their own.
     require_channel(&state.db, to.id, target, "voice").await?;
-    if !state.realtime.take_out(target, room.id, &user, Some(to))? {
+    // The destination holds as many people as its owner's plan allows.
+    let capacity = crate::plans::room_limits(&state.db, server_of(&room)?)
+        .await?
+        .capacity;
+    if !state
+        .realtime
+        .take_out(target, room.id, &user, Some((to, capacity)))?
+    {
         return Err(not_in_room());
     }
     Ok(StatusCode::NO_CONTENT)

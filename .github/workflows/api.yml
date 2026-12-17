@@ -140,6 +140,8 @@ jobs:
           KLIPY_TOKEN: ${{ secrets.KLIPY_TOKEN }}
           # desktop.yml sends it to announce a new app version to open apps.
           RELEASE_NOTIFY_TOKEN: ${{ secrets.RELEASE_NOTIFY_TOKEN }}
+          # Accounts that see the app's Administração tab (plan limits, Pro).
+          ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
           # Push notifications to the iPhone app; APNS_KEY is the .p8 (PEM).
           APNS_KEY_ID: ${{ vars.APNS_KEY_ID }}
           APNS_TEAM_ID: ${{ vars.APNS_TEAM_ID }}
@@ -170,6 +172,7 @@ jobs:
           }
           sync KLIPY_TOKEN "$KLIPY_TOKEN"
           sync RELEASE_NOTIFY_TOKEN "$RELEASE_NOTIFY_TOKEN"
+          sync ADMIN_EMAILS "$ADMIN_EMAILS"
           # Without the key the iPhone gets no push notifications. The .env
           # holds one line per value, so the PEM goes with \n escaped (the
           # API turns them back into line breaks).

@@ -39,7 +39,7 @@ Em **Voz e vídeo → Dispositivos das chamadas**, escolha o microfone e a saíd
 
 - A API Axum fornece `/api/realtime` via WebSocket autenticado no primeiro frame, sem token na URL. Ela distribui mensagens, presença e sinalização SDP/ICE.
 - Mensagens são gravadas no PostgreSQL antes da publicação. O cliente usa `clientId` para reenvio idempotente e cursores para recuperar lacunas após quedas.
-- O áudio trafega por **WebRTC em malha ponto a ponto**, com uma conexão por par de participantes. A API não transporta áudio. O padrão é **8 participantes por canal**, configurável em `VOICE_CHANNEL_CAPACITY` (2–32); consumo de upload e CPU cresce com o tamanho do grupo.
+- O áudio trafega por **WebRTC em malha ponto a ponto**, com uma conexão por par de participantes. A API não transporta áudio. O limite de pessoas por sala e de telas compartilhadas ao mesmo tempo vem do **plano do dono do servidor** (padrão: 10 pessoas e 2 telas no Grátis, 20 e 5 no Pro), editável na aba **Administração** do app (veja "Planos e configuração remota"); consumo de upload e CPU cresce com o tamanho do grupo, por isso o máximo aceito é 25.
 - A presença é efêmera e mantida na memória de **uma instância da API**. Ao reiniciar, clientes reconectam e sincronizam os canais. Executar múltiplas réplicas exige uma camada compartilhada de presença/sinalização.
 - No navegador e no Windows (WebView2), a chamada usa o WebRTC da própria página.
 - No Linux, o WebKitGTK das distribuições vem compilado **sem WebRTC** (há `getUserMedia`, mas não `RTCPeerConnection`), então a chamada roda no motor nativo `packages/call-engine` (`disc-call`): webrtc-rs com uma conexão por participante, microfone e saída pelo PulseAudio/PipeWire, voz em Opus e telas em H.264 (OpenH264, compilado junto). A interface só repassa a sinalização (as mesmas mensagens `voice.signal`) e desenha as telas recebidas como quadros JPEG. Por isso, clientes Linux, Windows e navegador conversam entre si.
@@ -67,7 +67,6 @@ Com as duas variáveis, `GET /voice/config` pede à Cloudflare credenciais váli
 O Compose inclui Coturn no perfil `voice`. Configure na raiz:
 
 ```dotenv
-VOICE_CHANNEL_CAPACITY=8
 STUN_URL=stun:stun.l.google.com:19302
 TURN_URLS=turn:voz.exemplo.com:3478?transport=udp,turn:voz.exemplo.com:3478?transport=tcp
 TURN_SECRET=<segredo-aleatorio-longo>
@@ -325,13 +324,39 @@ ANDROID_CERT_SHA256=<AA:BB:...>
 
 O **+** do campo de mensagem (canais de texto, mensagens diretas e chat das salas de voz) anexa arquivos. Também dá para arrastar arquivos para o chat ou colar com Ctrl+V, inclusive um print da área de transferência (Print Screen, Win+Shift+S), que vira `Captura de tela <data e hora>.png`. O Ctrl+V funciona com o foco em qualquer parte do chat, fora de outros campos. Cada arquivo sobe assim que é escolhido, com barra de progresso e porcentagem; o envio da mensagem espera os uploads terminarem, e o X cancela um upload em andamento. A mensagem pode ir só com os arquivos, sem texto.
 
-- Limites: 15 MB por arquivo, 10 arquivos por mensagem e 1 GB por pessoa. O app recusa antes de enviar, e a API recusa de novo (`413` e `507`).
+- Limites: 15 MB por arquivo, 10 arquivos por mensagem e o espaço do plano de quem envia (padrão: 500 MB no Grátis e 5 GB no Pro; veja "Planos e configuração remota"). Quem passar da cota depois de uma mudança no plano mantém os arquivos, só não envia mais. O app recusa antes de enviar, e a API recusa de novo (`413` e `507`).
 - Tipos bloqueados: programas, scripts, atalhos, instaladores, documentos do Office com macros, páginas HTML, SVG e imagens de disco (lista em `apps/api/src/files.rs`). A API também olha o começo do arquivo: um programa renomeado para `foto.png` é recusado. Só imagens confirmadas pelos bytes aparecem como prévia; o resto é baixado.
 - Quem recebe vê a prévia das imagens (e dos links que apontam para imagens), assiste vídeos e áudios no chat e baixa qualquer arquivo pelo botão **Baixar**.
 - O botão de nuvem na barra do app abre **Seus arquivos**: tudo o que a pessoa enviou, o espaço usado e os botões para baixar e apagar. Apagar libera o espaço e deixa só o nome do arquivo nas conversas.
 - Com `FILES_BUCKET`, `FILES_REGION`, `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`, os arquivos novos vão para o bucket S3 (em produção, o bucket do Lightsail do repositório `noxxie-infra`), e o link do arquivo redireciona para um link assinado que vale por pelo menos uma hora. Sem elas, ficam em `UPLOADS_DIR`.
 
 Canais de texto e de voz podem ter o mesmo nome (ex.: `geral` de texto e `geral` de voz); dois canais do mesmo tipo, não.
+
+### Planos e configuração remota
+
+Há dois planos, Grátis e Pro. Não há pagamento: um administrador concede ou tira o Pro, com validade opcional, na aba **Administração** do app. Os limites de cada plano não ficam no código nem em variáveis de ambiente: ficam na tabela `app_config` (chave `plans`), editável na mesma aba, e valem na hora para todos os apps abertos. Sem a linha, valem os padrões:
+
+| Limite | Grátis | Pro | Segue o plano de |
+|---|---|---|---|
+| Compartilhar tela: altura máxima (360, 720 ou 1080) | 720 | 1080 | quem compartilha (o app aplica) |
+| Compartilhar tela: fps máximo (30 ou 60) | 30 | 60 | quem compartilha (o app aplica) |
+| Armazenamento na nuvem | 500 MB | 5 GB | quem envia |
+| Pessoas por sala de voz (2 a 25) | 10 | 20 | dono do servidor |
+| Telas compartilhadas ao mesmo tempo na sala | 2 | 5 | dono do servidor |
+
+```dotenv
+ADMIN_EMAILS=ana@exemplo.com,bia@exemplo.com
+```
+
+- Administradores são as contas cujo e-mail está em `ADMIN_EMAILS` (separados por vírgula, sem diferenciar maiúsculas). Sem a variável, ninguém vê a aba.
+- A API lê a configuração do banco a cada uso, sem cache, para as duas cores do deploy blue/green verem a mesma coisa.
+- O preço do Pro também fica em `app_config` (chave `pricing`): `{ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false, "betaFree": true }` é o padrão (R$ 5,00 a cada 30 dias). Enquanto `checkoutAvailable` for `false`, os apps só anunciam a assinatura ("em breve").
+- Versão beta: com `betaFree` ligado, a tela do Pro mostra "Experimente grátis" e `POST /me/pro/trial` dá à própria pessoa o Pro sem data para acabar. As contas que já existiam no deploy da migração `m20261217_000029_beta_pro_bonus` ganharam o mesmo. `users.pro_source` guarda a origem (`beta` ou `admin`), para separar quem tem o Pro por causa do beta quando ele acabar. Desligue `betaFree` na aba Administração para encerrar a oferta; quem já ativou continua Pro.
+- `GET /api/me` traz `plan`, `proUntil`, `proSince` (quando o Pro foi concedido; renovar mantém a data), `showProBadge`, `proBadgeIn`, `admin` e `limits` (os limites do plano da pessoa). `GET /api/config` devolve `{ plans, pricing }` para qualquer sessão.
+- Quem é Pro mostra o selo "Pro" (`pro: true` na visão pública, com `proBadgeIn`: os lugares onde ele aparece, entre `profile`, `messages` e `members`; padrão perfil e mensagens). A pessoa esconde o selo com `PATCH /api/me` `{ "showProBadge": false }` e escolhe os lugares com `{ "proBadgeIn": ["profile", "members"] }`; sem nenhum lugar, o selo some. Os lugares ficam na coluna `users.pro_badge_in` (`text[]`).
+- Rotas de administração (403 para quem não é administrador): `GET /api/admin/config` (`{ plans, pricing, updatedAt }`), `PUT /api/admin/config/plans` e `PUT /api/admin/config/pricing` (valores fora das faixas dão 400), `GET /api/admin/users?q=<e-mail ou nome>` (sem `q`, lista quem tem Pro), `PUT /api/admin/users/:id/pro` `{ "until": "<ISO>" | null }` e `DELETE /api/admin/users/:id/pro`.
+- Pelo tempo real, salvar os planos ou o preço envia `config.updated` a todos, e conceder ou tirar o Pro envia `plan.updated` à pessoa e `user.updated` aos servidores dela.
+- Resolução e fps não podem ser impostos pela API, porque o vídeo vai direto entre os participantes: o app limita as opções. Pessoas e telas por sala, a API recusa (`voice.join` e `voice.state` respondem com um erro de tempo real).
 
 ## Executar no Windows
 

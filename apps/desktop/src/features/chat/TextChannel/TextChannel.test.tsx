@@ -667,3 +667,32 @@ describe("refreshMessages", () => {
     expect(refreshMessages(current, { messages: [chat("6", "Editada")], hasMore: false }, "9").map(m => m.id)).toEqual(["6"]);
   });
 });
+
+describe("text chat, Pro badge", () => {
+  const meta = (name: string) => screen.getByRole("button", { name }).closest("div")!;
+
+  it("shows the badge next to the author's name only when they chose messages", async () => {
+    const bia = { id: "bia", email: "", name: "Bia", pro: true, proBadgeIn: ["messages" as const] };
+    const caio = { id: "caio", email: "", name: "Caio", pro: true, proBadgeIn: ["profile" as const] };
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [
+      { ...chat("1", "Oi"), author: bia },
+      { ...chat("2", "Olá"), author: caio, createdAt: "2026-11-17T10:01:00Z" },
+      { ...chat("3", "E aí"), createdAt: "2026-11-17T10:02:00Z" },
+    ], hasMore: false });
+    render(<TextChannel channel={channel} realtime={realtime().client} revision={1} />);
+    await screen.findByText("E aí");
+    expect(within(meta("Bia")).getByTitle("Plano Pro")).toBeVisible();
+    expect(within(meta("Caio")).queryByTitle("Plano Pro")).toBeNull();
+    expect(within(meta("Amigo")).queryByTitle("Plano Pro")).toBeNull();
+  });
+
+  it("uses the account's own choices on the user's messages", async () => {
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [chat("1", "Oi")], hasMore: false });
+    const self = { ...author, plan: "pro" as const, showProBadge: true, proBadgeIn: ["messages" as const] };
+    const { rerender } = render(<TextChannel channel={channel} realtime={realtime().client} revision={1} self={self} />);
+    await screen.findByText("Oi");
+    expect(within(meta("Amigo")).getByTitle("Plano Pro")).toBeVisible();
+    rerender(<TextChannel channel={channel} realtime={realtime().client} revision={1} self={{ ...self, showProBadge: false }} />);
+    expect(within(meta("Amigo")).queryByTitle("Plano Pro")).toBeNull();
+  });
+});

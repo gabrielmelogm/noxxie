@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { MonitorUp, X } from "lucide-react";
 import type { DrawMode, VoiceParticipant } from "@noxxie/shared";
 import {
-  SCREEN_FRAME_RATES, SCREEN_QUALITIES, type ScreenFrameRate, type ScreenOptions, type ScreenQuality,
+  fitScreen, SCREEN_FRAME_RATES, SCREEN_QUALITIES, screenFrameRateAllowed, screenQualityAllowed,
+  type ScreenFrameRate, type ScreenLimits, type ScreenOptions, type ScreenQuality,
 } from "@/lib/voice";
 import { useT } from "@/i18n";
 import { common } from "@/locales/common";
 import { voice } from "@/locales/voice";
-import { Avatar, RadioCards, Switch } from "@/shared/ui";
+import { Avatar, ProTag, RadioCards, Switch } from "@/shared/ui";
 import styles from "./ScreenShareDialog.module.css";
 
 const FRAME_RATE_HINTS = {
@@ -31,8 +32,10 @@ const MODE_HINTS = {
  * show over our own monitor. Starts from the last choices; confirming opens
  * the system picker.
  */
-export function ScreenShareDialog({ initial, people, overlaySupported, onShare, onClose }: {
+export function ScreenShareDialog({ initial, limits, people, overlaySupported, onShare, onClose }: {
   initial: ScreenOptions;
+  /** What the user's plan allows: larger choices show, turned off, with a "Pro" tag. None: no limit. */
+  limits?: ScreenLimits | null;
   /** Everyone else in the call, one entry per account, to pick who draws. */
   people: VoiceParticipant[];
   /** The app can show the drawings over the shared monitor. */
@@ -43,8 +46,12 @@ export function ScreenShareDialog({ initial, people, overlaySupported, onShare, 
   const t = useT(voice);
   const tc = useT(common);
   const ref = useRef<HTMLDialogElement>(null);
-  const [quality, setQuality] = useState<ScreenQuality>(initial.quality);
-  const [frameRate, setFrameRate] = useState<ScreenFrameRate>(initial.frameRate);
+  // The last choice may be above the plan (it ended, or the limits changed): the largest allowed instead.
+  const [quality, setQuality] = useState<ScreenQuality>(() => fitScreen(initial.quality, initial.frameRate, limits).quality);
+  const [frameRate, setFrameRate] = useState<ScreenFrameRate>(() => fitScreen(initial.quality, initial.frameRate, limits).frameRate);
+  const qualities = Object.keys(SCREEN_QUALITIES) as ScreenQuality[];
+  const limited = qualities.some(q => !screenQualityAllowed(q, limits)) || SCREEN_FRAME_RATES.some(rate => !screenFrameRateAllowed(rate, limits));
+  const maximum = fitScreen("1080p", 60, limits);
   const [audio, setAudio] = useState(initial.audio);
   const [othersDraw, setOthersDraw] = useState(initial.draw.mode !== "onlyMe");
   const [openMode, setOpenMode] = useState<OpenMode>(initial.draw.mode === "chosen" ? "chosen" : "everyone");
@@ -82,19 +89,22 @@ export function ScreenShareDialog({ initial, people, overlaySupported, onShare, 
     <fieldset className="dialog-fieldset">
       <legend>{t("quality")}</legend>
       <RadioCards name="screen-quality" value={quality} onChange={setQuality}
-        options={(Object.keys(SCREEN_QUALITIES) as ScreenQuality[]).map(value => ({
+        options={qualities.map(value => ({
           value,
+          disabled: !screenQualityAllowed(value, limits),
           label: <span className="choice-text"><strong>{value}</strong><small>{SCREEN_QUALITIES[value].label}</small></span>,
-        }))} />
+        })).map(option => option.disabled ? { ...option, label: <>{option.label}<ProTag title={t("onlyPro")} /></> } : option)} />
     </fieldset>
     <fieldset className="dialog-fieldset">
       <legend>{t("frameRate")}</legend>
       <RadioCards name="screen-frame-rate" value={String(frameRate)} onChange={value => setFrameRate(Number(value) as ScreenFrameRate)}
         options={SCREEN_FRAME_RATES.map(rate => ({
           value: String(rate),
+          disabled: !screenFrameRateAllowed(rate, limits),
           label: <span className="choice-text"><strong>{rate} fps</strong><small>{t(FRAME_RATE_HINTS[rate])}</small></span>,
-        }))} />
+        })).map(option => option.disabled ? { ...option, label: <>{option.label}<ProTag title={t("onlyPro")} /></> } : option)} />
       <p className="field-help">{t("biggerUsesMore")}</p>
+      {limited && <p className="field-help">{t("proLimitHint", { quality: maximum.quality, fps: maximum.frameRate })}</p>}
     </fieldset>
     <Switch id="screen-share-audio" checked={audio} onChange={setAudio} label={t("shareComputerAudio")}
       description={t("shareComputerAudioHint")} />

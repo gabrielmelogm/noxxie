@@ -6,6 +6,8 @@ export default {
   unread_other: "{count} mensajes sin leer",
   unreadOver99: "Más de 99 mensajes sin leer",
   live: "EN VIVO",
+  pro: "Pro",
+  proTitle: "Plan Pro",
   minimize: "Minimizar",
   maximize: "Maximizar",
   restore: "Restaurar",

@@ -24,7 +24,7 @@
 .account-card { gap: 0 !important; padding-bottom: 20px; overflow: hidden; border-radius: var(--radius-lg); background: var(--surface-sunken); }
 .account-identity { display: flex; align-items: flex-end; gap: 16px; margin: -40px 20px 16px; }
 .account-identity div { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-bottom: -12px; }
-.account-identity strong { font-size: 22px; font-weight: 800; }
+.account-identity strong { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; }
 .account-identity div > span { color: var(--ink-muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
 .account-fields { margin: 0 20px; padding: 0 16px; border-radius: var(--radius-md); background: var(--surface); }
 .account-fields > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label action" "value action"; align-items: center; column-gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
@@ -99,3 +99,9 @@
 .gif-field { position: relative; }
 /* In the settings, the picker opens in the form's flow instead of floating. */
 .gif-field :global(.gif-picker) { position: static; width: 100%; max-width: 460px; height: 400px; margin-top: 8px; }
+.settings-nav-divider { flex: none; margin: 8px 0; }
+.pro-link :global(.pro-tag) { margin-left: auto; }
+.pro-link:global(.selected), .pro-link:global(.selected) svg { background: var(--brand-soft); color: var(--brand-text); }
+@media (max-width: 720px) {
+  .settings-nav-divider { display: none; }
+}

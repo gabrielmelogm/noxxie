@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Download, ExternalLink, Gamepad2, IdCard, Keyboard, KeyRound, Link2, LogOut, Mic, Palette, RefreshCw, Search, Sparkles, Trash2, Upload, UserRound, X, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Download, ExternalLink, Gamepad2, Gem, IdCard, Keyboard, KeyRound, Link2, LogOut, Mic, Palette, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Upload, UserRound, X, type LucideIcon } from "lucide-react";
 import type { BannerColor, DiscordStatus, GifChoice, ProfileUpdate, User } from "@noxxie/shared";
 import { DeviceSettings } from "@/features/settings/DeviceSettings";
 import { RestoreAllShortcuts, Shortcuts } from "@/features/settings/Shortcuts";
 import { GameOverlaySettings } from "@/features/settings/GameOverlaySettings";
+import { AdminSettings } from "@/features/settings/AdminSettings";
+import { ProSettings } from "@/features/settings/ProSettings";
+import { ProBadgeSettings } from "@/features/settings/ProBadgeSettings";
 import { useGameOverlaySupported, useGnomeOverlayMode } from "@/hooks/useGameOverlay";
 import { version as bundledVersion } from "../../../../package.json";
 import { api, message } from "@/lib/api";
 import { CHANGELOG, releaseDate } from "@/lib/changelog";
 import { maskEmail } from "@/lib/display";
+import { isPro } from "@/lib/plans";
 import { openExternal } from "@/lib/external";
 import type { Realtime } from "@/lib/realtime";
 import type { Voice, VoiceState } from "@/lib/voice";
@@ -28,17 +32,18 @@ import { BANNER_COLORS, ProfileBanner, ProfileSummary } from "@/features/profile
 import { getLanguagePreference, isLocale, LOCALE_NAMES, LOCALES, lower, setLanguagePreference, systemLocale, useT, type LanguagePreference, type MessageKey } from "@/i18n";
 import { nativeErrorMessage } from "@/lib/nativeError";
 import { common } from "@/locales/common";
+import { plans } from "@/locales/plans";
 import { settings } from "@/locales/settings";
 import { updates } from "@/locales/updates";
-import { Avatar, RadioCards, Switch } from "@/shared/ui";
+import { Avatar, ProTag, RadioCards, Switch } from "@/shared/ui";
 import styles from "./Settings.module.css";
 
-export type SettingsPage = "overview" | "voice" | "profile" | "connections" | "overlay" | "shortcuts" | "themes" | "whatsnew";
+export type SettingsPage = "overview" | "voice" | "profile" | "connections" | "overlay" | "shortcuts" | "themes" | "whatsnew" | "admin" | "pro" | "proBadge";
 
 type SettingsMessage = MessageKey<typeof settings.messages["pt-BR"]>;
 
 /** Pages with the keys of their name and search words (translated when shown). */
-const pages: { id: SettingsPage; label: SettingsMessage; icon: LucideIcon; keywords: SettingsMessage }[] = [
+const pages: { id: SettingsPage; label: SettingsMessage; icon: LucideIcon; keywords: SettingsMessage; pro?: true }[] = [
   { id: "overview", label: "pageOverview", icon: UserRound, keywords: "pageOverviewKeywords" },
   { id: "profile", label: "pageProfile", icon: IdCard, keywords: "pageProfileKeywords" },
   { id: "connections", label: "pageConnections", icon: Link2, keywords: "pageConnectionsKeywords" },
@@ -47,6 +52,11 @@ const pages: { id: SettingsPage; label: SettingsMessage; icon: LucideIcon; keywo
   { id: "shortcuts", label: "pageShortcuts", icon: Keyboard, keywords: "pageShortcutsKeywords" },
   { id: "themes", label: "pageThemes", icon: Palette, keywords: "pageThemesKeywords" },
   { id: "whatsnew", label: "pageWhatsNew", icon: Sparkles, keywords: "pageWhatsNewKeywords" },
+  // Only for administrators (ADMIN_EMAILS on the API).
+  { id: "admin", label: "pageAdmin", icon: ShieldCheck, keywords: "pageAdminKeywords" },
+  // Below a divider: the plan for everyone, the badge for Pro members.
+  { id: "pro", label: "pageNoxxiePro", icon: Gem, keywords: "pageNoxxieProKeywords", pro: true },
+  { id: "proBadge", label: "pageProBadge", icon: BadgeCheck, keywords: "pageProBadgeKeywords", pro: true },
 ];
 
 const appearanceOptions: { value: Appearance; label: SettingsMessage }[] = [
@@ -88,13 +98,18 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
   const overlaySupported = useGameOverlaySupported();
   const gnomeMode = useGnomeOverlayMode();
   const overlay = overlaySupported || gnomeMode !== null;
-  const visible = pages.filter(item => item.id !== "overlay" || overlay).filter(item => terms.every(term => normalize(`${t(item.label)} ${t(item.keywords)}`).includes(term)));
+  const pro = isPro(user);
+  const visible = pages.filter(item => (item.id !== "overlay" || overlay) && (item.id !== "admin" || !!user.admin) && (item.id !== "proBadge" || pro)).filter(item => terms.every(term => normalize(`${t(item.label)} ${t(item.keywords)}`).includes(term)));
 
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+  // No longer an administrator (or never was): the page goes away.
+  useEffect(() => { if (page === "admin" && !user.admin) onPage("overview"); }, [page, user.admin, onPage]);
+  // The badge page is for Pro members: without Pro, the plan page shows instead.
+  useEffect(() => { if (page === "proBadge" && !pro) onPage("pro"); }, [page, pro, onPage]);
   // Each page starts at the top.
   useEffect(() => { main.current?.scrollTo?.(0, 0); }, [page]);
   // On a phone the pages are tabs in a row that scrolls: the open one comes into view.
@@ -119,9 +134,12 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
             onChange={event => setFilter(event.target.value)}
             onKeyDown={event => { if (event.key === "Enter" && visible[0]) onPage(visible[0].id); }} />
         </div>
-        {visible.map(item => <button key={item.id} className={`settings-link ${page === item.id ? "selected" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => onPage(item.id)}>
-          <item.icon size={18} />{t(item.label)}
-        </button>)}
+        {visible.map((item, index) => <Fragment key={item.id}>
+          {item.pro && !visible[index - 1]?.pro && index > 0 && <hr className={styles.settingsNavDivider} />}
+          <button className={`settings-link ${page === item.id ? "selected" : ""} ${item.id === "pro" ? styles.proLink : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => onPage(item.id)}>
+            <item.icon size={18} />{t(item.label)}{item.id === "pro" && <ProTag />}
+          </button>
+        </Fragment>)}
         {!visible.length && <p className={styles.settingsEmpty}>{t("nothingFound")}</p>}
         <div className={styles.settingsNavFooter}>
           {error && <p className="inline-error" role="alert">{error}</p>}
@@ -140,6 +158,8 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
             {page === "connections" && <p className="lede">{t("connectionsLede")}</p>}
             {page === "overlay" && <p className="lede">{t("overlayLede")}</p>}
             {page === "whatsnew" && <p className="lede">{t("whatsNewLede")}</p>}
+            {page === "admin" && user.admin && <p className="lede">{plans.t("adminLede")}</p>}
+            {page === "proBadge" && pro && <p className="lede">{plans.t("badgeLede")}</p>}
           </header>
           {page === "overview" && <Overview user={user} onUserChange={onUserChange} onEditProfile={() => onPage("profile")} onThemes={() => onPage("themes")}
             onDeleteAccount={onDeleteAccount} />}
@@ -150,6 +170,9 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
           {page === "shortcuts" && <Shortcuts />}
           {page === "themes" && <Themes />}
           {page === "whatsnew" && <WhatsNew />}
+          {page === "admin" && user.admin && <AdminSettings realtime={realtime} />}
+          {page === "pro" && <ProSettings user={user} onUserChange={onUserChange} realtime={realtime} onBadge={() => onPage("proBadge")} />}
+          {page === "proBadge" && pro && <ProBadgeSettings user={user} onUserChange={onUserChange} realtime={realtime} onPlan={() => onPage("pro")} />}
         </div>
       </main>
     </div>
@@ -174,7 +197,7 @@ function Overview({ user, onUserChange, onEditProfile, onThemes, onDeleteAccount
       <ProfileBanner user={user} />
       <div className={styles.accountIdentity}>
         <Avatar name={user.name} src={user.avatar} still={user.avatarStill} size="xl" status="online" className="profile-avatar" />
-        <div><strong>{user.name}</strong><span>{user.email}</span></div>
+        <div><strong>{user.name}{isPro(user) && <ProTag />}</strong><span>{user.email}</span></div>
         <button className="button primary small" onClick={onEditProfile}>{t("editProfile")}</button>
       </div>
       <dl className={styles.accountFields}>
@@ -480,6 +503,7 @@ function Profile({ user, onUserChange }: { user: User; onUserChange: (user: User
   }
 
   const show = (field: keyof typeof errors) => (touched || field !== "name") && errors[field];
+  // The badge follows the account's own choices (`showsProBadge`).
   const preview: User = { ...user, name: collapse(name) || user.name, pronouns: collapse(pronouns), bio: bio.trim(), banner };
   if (avatarGif) Object.assign(preview, { avatar: avatarGif.url, avatarStill: avatarGif.still, avatarSource: "gif" });
   else if (avatarGif === null && user.avatarSource === "gif") Object.assign(preview, { avatar: null, avatarStill: null, avatarSource: null });

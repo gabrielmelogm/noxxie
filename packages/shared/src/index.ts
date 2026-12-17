@@ -107,6 +107,97 @@ export interface User {
   discord?: string;
   /** Only on your own account: the interface language, or null to follow the system. */
   language?: Language | null;
+  /** Shows the "Pro" badge: the person is Pro and chose to show it. Absent otherwise. */
+  pro?: boolean;
+  /** Only on your own account: the plan in effect (expired Pro is back to free). Absent from older servers. */
+  plan?: PlanName;
+  /** Only on your own account: when Pro ends (ISO), or null with no end date. */
+  proUntil?: string | null;
+  /** Only on your own account: show the "Pro" badge on the profile while Pro. */
+  showProBadge?: boolean;
+  /** Only on your own account: may open the administration page. */
+  admin?: boolean;
+  /** Only on your own account: the limits of the plan in effect. Absent from older servers: no limits. */
+  limits?: PlanLimits;
+  /** Only on your own account: since when Pro is on (ISO), or null. Present only while Pro. */
+  proSince?: string | null;
+  /** Only on your own account: how Pro was given (the beta's free Pro or an administrator), or null. Present only while Pro. */
+  proSource?: ProSource | null;
+  /**
+   * Where the "Pro" badge shows. On other people, sent only with `pro`; on your own
+   * account, always. Absent from older servers: the badge shows on the profile only.
+   */
+  proBadgeIn?: ProBadgePlace[];
+}
+
+/** How an account got Pro: free during the beta, or granted by an administrator. */
+export type ProSource = "beta" | "admin";
+
+/** Places where the "Pro" badge may show. */
+export type ProBadgePlace = "profile" | "messages" | "members";
+
+/** The price of Pro, from the remote configuration (`app_config`). */
+export interface Pricing {
+  /** In cents of `currency` (1 to 100000). */
+  priceCents: number;
+  currency: "BRL";
+  /** How long each payment lasts (1 to 365 days). */
+  periodDays: number;
+  /** Whether people can subscribe in the app; false while there is no payment. */
+  checkoutAvailable: boolean;
+  /** Whether anyone may turn Pro on for free while the app is in beta (`POST /me/pro/trial`). */
+  betaFree: boolean;
+}
+
+/** The remote configuration everyone signed in can read (`GET /config`). */
+export interface RemoteConfig {
+  plans: Plans;
+  pricing: Pricing;
+}
+
+export type PlanName = "free" | "pro";
+
+/** What a plan allows; the values come from the remote configuration (`app_config`). */
+export interface PlanLimits {
+  /** Tallest screen share (360p, 720p or 1080p). */
+  screenMaxHeight: 360 | 720 | 1080;
+  screenMaxFps: 30 | 60;
+  /** Space in the cloud gallery, in bytes (up to 100 GB). */
+  storageBytes: number;
+  /** People in a voice room of a server the person owns (2 to 25). */
+  roomCapacity: number;
+  /** Screens shared at once in such a room (1 to `roomCapacity`). */
+  roomScreens: number;
+}
+
+export interface Plans {
+  free: PlanLimits;
+  pro: PlanLimits;
+}
+
+/** The remote configuration as the administration page edits it. */
+export interface AdminConfig {
+  plans: Plans;
+  pricing: Pricing;
+  /** Last saved (ISO), or null while the defaults are in use. */
+  updatedAt: string | null;
+}
+
+/** An account as the administration page lists it. */
+export interface ProUser {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string | null;
+  /** The plan in effect, the end date considered. */
+  plan: PlanName;
+  /** Pro was granted (it may have expired). */
+  pro: boolean;
+  proUntil: string | null;
+  /** Since when Pro is on (ISO), or null. */
+  proSince: string | null;
+  /** How Pro was given, or null without Pro. Absent from older servers. */
+  proSource?: ProSource | null;
 }
 
 /** Languages the app is translated into. */
@@ -281,7 +372,7 @@ export interface GifPage {
 /** A GIF chosen in the picker, as the API keeps it. */
 export type GifChoice = Pick<Gif, "slug" | "title" | "url" | "still" | "width" | "height">;
 
-export type ProfileUpdate = Partial<Pick<User, "name" | "pronouns" | "bio" | "banner" | "language">> & {
+export type ProfileUpdate = Partial<Pick<User, "name" | "pronouns" | "bio" | "banner" | "language" | "showProBadge" | "proBadgeIn">> & {
   /** A GIF as the photo, or null to remove it. */
   avatarGif?: GifChoice | null;
   /** A GIF as the banner, or null to go back to the color. */
@@ -684,6 +775,10 @@ export type RealtimeEvent =
   /** A new desktop version was released on these update channels. */
   | { type: "app.update"; version: string; channels: ("alpha" | "beta" | "stable")[] }
   | { type: "error"; operation: string; message: string }
+  /** An administrator changed the remote configuration (plan limits): reload the account. */
+  | { type: "config.updated" }
+  /** The user's plan changed (Pro granted or taken): reload the account. */
+  | { type: "plan.updated" }
   | { type: "channel.created"; channel: Channel }
   /** A channel was renamed. */
   | { type: "channel.updated"; channel: Channel }

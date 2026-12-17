@@ -60,6 +60,12 @@ export function SoonTag() {
   return <span className="soon-tag">{t("soon")}</span>;
 }
 
+/** Marks the Pro plan: on profiles of who shows it, and on choices only Pro allows. */
+export function ProTag({ title }: { title?: string }) {
+  const t = useT(ui);
+  return <span className="pro-tag" title={title ?? t("proTitle")}>{t("pro")}</span>;
+}
+
 export function Switch({ id, checked, onChange, disabled, label, description }: {
   id: string;
   checked: boolean;
@@ -77,13 +83,14 @@ export function Switch({ id, checked, onChange, disabled, label, description }: 
 export function RadioCards<T extends string>({ name, value, options, onChange, disabled }: {
   name: string;
   value: T;
-  options: { value: T; label: ReactNode }[];
+  /** `disabled` on an option turns off that choice alone. */
+  options: { value: T; label: ReactNode; disabled?: boolean }[];
   onChange?: (value: T) => void;
   disabled?: boolean;
 }) {
   return <div className="radio-cards" role="radiogroup">
     {options.map(option => <label key={option.value} className={value === option.value ? "checked" : ""}>
-      <input type="radio" name={name} value={option.value} checked={value === option.value} disabled={disabled} onChange={() => onChange?.(option.value)} />
+      <input type="radio" name={name} value={option.value} checked={value === option.value} disabled={disabled || option.disabled} onChange={() => onChange?.(option.value)} />
       {option.label}
     </label>)}
   </div>;

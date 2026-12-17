@@ -1,4 +1,4 @@
-import type { Channel, DrawMode, DrawPolicy, RealtimeEvent, ScreenInfo, ScreenRequest, SignalPayload, VoiceParticipant } from "@noxxie/shared";
+import type { Channel, DrawMode, DrawPolicy, PlanLimits, RealtimeEvent, ScreenInfo, ScreenRequest, SignalPayload, VoiceParticipant } from "@noxxie/shared";
 import { voice } from "@/locales/voice";
 import { DEFAULT_POLICY, ScreenAnnotations } from "./annotations";
 import { CallReactions } from "./reactions";
@@ -52,6 +52,30 @@ const DRAW_MODES: DrawMode[] = ["everyone", "chosen", "onlyMe"];
 
 export function screenBitrate(quality: ScreenQuality, frameRate: ScreenFrameRate) {
   return SCREEN_QUALITIES[quality].bitrate[frameRate];
+}
+
+/** The screen sizes and frame rates the user's plan allows. */
+export type ScreenLimits = Pick<PlanLimits, "screenMaxHeight" | "screenMaxFps">;
+
+export function screenQualityAllowed(quality: ScreenQuality, limits?: ScreenLimits | null) {
+  return !limits || SCREEN_QUALITIES[quality].height <= limits.screenMaxHeight;
+}
+
+export function screenFrameRateAllowed(frameRate: ScreenFrameRate, limits?: ScreenLimits | null) {
+  return !limits || frameRate <= limits.screenMaxFps;
+}
+
+/**
+ * The choice brought within the plan: the largest size and frame rate allowed
+ * below the ones asked. Without limits (an older server) it stays as is.
+ */
+export function fitScreen(quality: ScreenQuality, frameRate: ScreenFrameRate, limits?: ScreenLimits | null) {
+  const sizes = (Object.keys(SCREEN_QUALITIES) as ScreenQuality[]).filter(q => screenQualityAllowed(q, limits));
+  const fitted = screenQualityAllowed(quality, limits) ? quality
+    : sizes.filter(q => SCREEN_QUALITIES[q].height <= SCREEN_QUALITIES[quality].height).at(-1) ?? sizes[0] ?? "360p";
+  const rates = SCREEN_FRAME_RATES.filter(rate => screenFrameRateAllowed(rate, limits));
+  const rate = screenFrameRateAllowed(frameRate, limits) ? frameRate : rates.at(-1) ?? 30;
+  return { quality: fitted, frameRate: rate };
 }
 
 /** "1080p · 60 fps", for what we are sharing. */
@@ -169,6 +193,8 @@ export interface VoiceState {
   drawPolicy: DrawPolicy;
   /** Show the pointers and drawings over the monitor we share (saved). */
   screenOverlay: boolean;
+  /** What the user's plan allows sharing; null (or absent) for no limit. */
+  screenLimits?: ScreenLimits | null;
   /** What our screen is being sent at, while we share it. */
   screenShare: { quality: ScreenQuality; frameRate: ScreenFrameRate } | null;
   /** The screen we share carries the computer's audio right now. */
@@ -472,7 +498,7 @@ export class Voice {
     peerId: "", screenSupported: false, native: false, screen: "idle", screenInfo: null, localScreen: null, watchingOwnScreen: false, remoteScreens: {}, focusedScreen: null, pausedScreens: {}, screenPausedBy: {},
     shareAudio: preference("screenAudio") !== "off", screenAudio: false, screenVolumes: savedScreenVolumes(),
     voiceVolumes: savedVoiceVolumes(), serverMuted: false, notice: "", input: inputSettings(), talking: false, pttTrigger: null, pttError: "",
-    screenQuality: savedScreenQuality(), screenFrameRate: savedScreenFrameRate(), screenShare: null,
+    screenQuality: savedScreenQuality(), screenFrameRate: savedScreenFrameRate(), screenShare: null, screenLimits: null,
     drawPolicy: savedDrawPolicy(), screenOverlay: preference("screenOverlay") !== "off",
     cameraSupported: typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia,
     camera: "idle", cameraId: preference("camera"), cameraQuality: savedQuality(), cameras: [], localCamera: null, remoteCameras: {},
@@ -584,6 +610,13 @@ export class Voice {
     return !!this.stream || this.nativeId !== undefined;
   }
 
+  /** The limits of the user's plan (absent from older servers: no limit). */
+  setLimits = (limits?: PlanLimits | null) => {
+    const next = limits ? { screenMaxHeight: limits.screenMaxHeight, screenMaxFps: limits.screenMaxFps } : null;
+    const current = this.state.screenLimits ?? null;
+    if (current?.screenMaxHeight === next?.screenMaxHeight && current?.screenMaxFps === next?.screenMaxFps) return;
+    this.update({ screenLimits: next });
+  };
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => {
     this.changes.add(listener);
@@ -860,8 +893,11 @@ export class Voice {
    */
   startScreen = async (options?: Partial<ScreenOptions>) => {
     if (!this.joined || this.state.screen !== "idle") return;
-    const quality = options?.quality && options.quality in SCREEN_QUALITIES ? options.quality : this.state.screenQuality;
-    const frameRate: ScreenFrameRate = options?.frameRate === 60 || options?.frameRate === 30 ? options.frameRate : this.state.screenFrameRate;
+    // Within the plan, also when the saved choice (or a shortcut) asks for more.
+    const { quality, frameRate } = fitScreen(
+      options?.quality && options.quality in SCREEN_QUALITIES ? options.quality : this.state.screenQuality,
+      options?.frameRate === 60 || options?.frameRate === 30 ? options.frameRate : this.state.screenFrameRate,
+      this.state.screenLimits);
     const audio = options?.audio ?? this.state.shareAudio;
     const draw = options?.draw && DRAW_MODES.includes(options.draw.mode) ? options.draw : this.state.drawPolicy;
     const overlay = options?.overlay ?? this.state.screenOverlay;
@@ -1864,6 +1900,11 @@ export class Voice {
     }
     if (!channel) return;
     if (event.type === "error" && event.operation === "voice.join") this.fail(event.message);
+    // The room already has as many screens as its server allows: ours did not go on.
+    if (event.type === "error" && event.operation === "voice.state" && this.state.screen !== "idle") {
+      this.stopScreen();
+      this.update({ error: event.message });
+    }
     if (event.type === "voice.left" && event.channelId === channel.id && this.joined) {
       this.leave();
       if (event.reason === "replaced") this.update({ error: voice.t("callReplaced") });

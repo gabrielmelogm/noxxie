@@ -23,8 +23,6 @@ use tower_http::services::ServeFile;
 
 /// Largest file anyone can send (and the largest Discord attachment copied).
 pub(crate) const MAX_FILE_BYTES: u64 = 15 * 1024 * 1024;
-/// Space each person has for the files they send.
-pub(crate) const QUOTA_BYTES: u64 = 1024 * 1024 * 1024;
 /// Files attached to one message.
 pub(crate) const MAX_FILES_PER_MESSAGE: usize = 10;
 
@@ -519,6 +517,12 @@ pub(crate) async fn upload(
     }
     let name = file_name(&input.name)?;
     let (kind, size) = check(&name, &bytes)?;
+    // The space comes from the sender's plan. Someone over a smaller quota
+    // keeps their files; they just can't send more.
+    let quota = crate::plans::limits_of(&state.db, &user)
+        .await?
+        .storage_bytes
+        .max(0) as u64;
     let id = Uuid::new_v4();
     let tx = state.db.begin().await?;
     // One upload at a time per person, so two can't both fit in the last bit of space.
@@ -528,10 +532,13 @@ pub(crate) async fn upload(
         [format!("files:{}", user.id).into()],
     ))
     .await?;
-    if used(&tx, user.id).await? + bytes.len() as u64 > QUOTA_BYTES {
+    if used(&tx, user.id).await? + bytes.len() as u64 > quota {
         return Err(ApiError(
             StatusCode::INSUFFICIENT_STORAGE,
-            "Seu espaço de 1 GB na nuvem está cheio. Apague arquivos na galeria para liberar espaço.".into(),
+            format!(
+                "Seu espaço de {} na nuvem está cheio. Apague arquivos na galeria para liberar espaço.",
+                crate::plans::format_bytes(quota)
+            ),
         ));
     }
     let len = bytes.len() as i64;
@@ -574,6 +581,10 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<UserView>,
 ) -> ApiResult<Json<Gallery>> {
+    let quota = crate::plans::limits_of(&state.db, &user)
+        .await?
+        .storage_bytes
+        .max(0) as u64;
     let files = file::Entity::find()
         .filter(file::Column::OwnerId.eq(user.id))
         .order_by_desc(file::Column::CreatedAt)
@@ -583,7 +594,7 @@ pub(crate) async fn list(
     Ok(Json(Gallery {
         used: files.iter().map(|f| f.size.max(0) as u64).sum(),
         files: files.into_iter().map(Into::into).collect(),
-        quota: QUOTA_BYTES,
+        quota,
         max_file_size: MAX_FILE_BYTES,
     }))
 }

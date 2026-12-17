@@ -948,7 +948,7 @@ pub(crate) async fn login_finish(
         .one(&state.db)
         .await?
         .is_some_and(|a| a.consent_at.is_none());
-    let Json(mut auth) = new_session(&state.db, user.into()).await?;
+    let Json(mut auth) = new_session(&state, user.into()).await?;
     auth.discord_consent = pending;
     Ok(Json(auth))
 }

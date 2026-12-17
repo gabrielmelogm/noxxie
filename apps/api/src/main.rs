@@ -158,6 +158,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Aviso de nova versão desativado: defina RELEASE_NOTIFY_TOKEN (o mesmo secret do workflow desktop.yml)."
         ),
     }
+    match env::var("ADMIN_EMAILS") {
+        Ok(emails) if !emails.trim().is_empty() => {
+            state = state.with_admins(&emails);
+            tracing::info!("Aba de administração ativa para os e-mails de ADMIN_EMAILS");
+        }
+        _ => tracing::warn!(
+            "Aba de administração desativada: defina ADMIN_EMAILS com os e-mails dos administradores, separados por vírgula."
+        ),
+    }
     // Kept to close the realtime connections on shutdown.
     let shutdown_state = state.clone();
     let app = router(state, origins).fallback_service(
