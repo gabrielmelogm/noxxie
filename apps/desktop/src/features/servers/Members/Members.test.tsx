@@ -215,3 +215,30 @@ describe("own status", () => {
     }
   });
 });
+
+describe("people panel, Pro badge", () => {
+  const show = (list: ServerMember[], self = ana) => render(<ServerRolesProvider value={serverRoles(ana.id, list, roles)}><ProfileCardProvider profiles={{}}>
+    <PeoplePanel self={self} selfStatus="online" members={list} loading={false} error="" rooms={{}} onRetry={vi.fn()} onShowAll={vi.fn()} />
+  </ProfileCardProvider></ServerRolesProvider>);
+  const row = (name: string) => screen.getByText(name).closest("li")!;
+
+  it("shows the badge only for who chose the people list", () => {
+    show([
+      member(ana, [], "online", true),
+      member({ ...bia, pro: true, proBadgeIn: ["profile", "members"] } as typeof bia, [], "online"),
+      member({ ...joao, pro: true, proBadgeIn: ["profile", "messages"] } as typeof joao, [], "online"),
+      // Older servers send no places: the badge stays on the profile.
+      member({ ...caio, pro: true } as typeof caio, [], "online"),
+    ]);
+    expect(within(row("Bia Souza")).getByTitle("Plano Pro")).toBeVisible();
+    expect(within(row("João Reis")).queryByTitle("Plano Pro")).toBeNull();
+    expect(within(row("Caio Prado")).queryByTitle("Plano Pro")).toBeNull();
+    expect(within(row("Ana Lima")).queryByTitle("Plano Pro")).toBeNull();
+  });
+
+  it("follows the account's own choices for the user", () => {
+    const self = { ...ana, plan: "pro" as const, showProBadge: true, proBadgeIn: ["members" as const] };
+    show([member(ana, [], "online", true)], self);
+    expect(within(row("Ana Lima")).getByTitle("Plano Pro")).toBeVisible();
+  });
+});

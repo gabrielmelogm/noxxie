@@ -2,7 +2,7 @@ import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
   Activity, AdminConfig, AuthSession, Ban, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
-  Friends, MessagePage, Plans, ProfileUpdate, ProUser, Reaction, ReadState, InviteOptions, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
+  Friends, MessagePage, Plans, Pricing, ProfileUpdate, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
 import { errors } from "@/locales/errors";
 
@@ -149,11 +149,12 @@ export const api = {
   discordLogin: (ticket: string) => request<AuthSession>("/auth/discord", { method: "POST", body: { ticket }, public: true }),
   me: (signal?: AbortSignal) => request<User>("/me", { signal }),
   updateProfile: (changes: ProfileUpdate) => request<User>("/me", { method: "PATCH", body: changes }),
-  /** The remote configuration: the limits of each plan. */
-  config: (signal?: AbortSignal) => request<{ plans: Plans }>("/config", { signal }),
+  /** The remote configuration: the limits of each plan and the price of Pro. */
+  config: (signal?: AbortSignal) => request<RemoteConfig>("/config", { signal }),
   /** Administrators only, like everything under /admin. */
   adminConfig: (signal?: AbortSignal) => request<AdminConfig>("/admin/config", { signal }),
   saveAdminPlans: (plans: Plans) => request<AdminConfig>("/admin/config/plans", { method: "PUT", body: plans }),
+  saveAdminPricing: (pricing: Pricing) => request<AdminConfig>("/admin/config/pricing", { method: "PUT", body: pricing }),
   /** Accounts whose e-mail or name has `q`; without it, everyone granted Pro. */
   adminUsers: (q?: string, signal?: AbortSignal) =>
     request<ProUser[]>(`/admin/users${q ? `?${new URLSearchParams({ q })}` : ""}`, { signal }),

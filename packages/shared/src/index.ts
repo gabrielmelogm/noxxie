@@ -119,6 +119,33 @@ export interface User {
   admin?: boolean;
   /** Only on your own account: the limits of the plan in effect. Absent from older servers: no limits. */
   limits?: PlanLimits;
+  /** Only on your own account: since when Pro is on (ISO), or null. Present only while Pro. */
+  proSince?: string | null;
+  /**
+   * Where the "Pro" badge shows. On other people, sent only with `pro`; on your own
+   * account, always. Absent from older servers: the badge shows on the profile only.
+   */
+  proBadgeIn?: ProBadgePlace[];
+}
+
+/** Places where the "Pro" badge may show. */
+export type ProBadgePlace = "profile" | "messages" | "members";
+
+/** The price of Pro, from the remote configuration (`app_config`). */
+export interface Pricing {
+  /** In cents of `currency` (1 to 100000). */
+  priceCents: number;
+  currency: "BRL";
+  /** How long each payment lasts (1 to 365 days). */
+  periodDays: number;
+  /** Whether people can subscribe in the app; false while there is no payment. */
+  checkoutAvailable: boolean;
+}
+
+/** The remote configuration everyone signed in can read (`GET /config`). */
+export interface RemoteConfig {
+  plans: Plans;
+  pricing: Pricing;
 }
 
 export type PlanName = "free" | "pro";
@@ -144,6 +171,7 @@ export interface Plans {
 /** The remote configuration as the administration page edits it. */
 export interface AdminConfig {
   plans: Plans;
+  pricing: Pricing;
   /** Last saved (ISO), or null while the defaults are in use. */
   updatedAt: string | null;
 }
@@ -159,6 +187,8 @@ export interface ProUser {
   /** Pro was granted (it may have expired). */
   pro: boolean;
   proUntil: string | null;
+  /** Since when Pro is on (ISO), or null. */
+  proSince: string | null;
 }
 
 /** Languages the app is translated into. */
@@ -333,7 +363,7 @@ export interface GifPage {
 /** A GIF chosen in the picker, as the API keeps it. */
 export type GifChoice = Pick<Gif, "slug" | "title" | "url" | "still" | "width" | "height">;
 
-export type ProfileUpdate = Partial<Pick<User, "name" | "pronouns" | "bio" | "banner" | "language" | "showProBadge">> & {
+export type ProfileUpdate = Partial<Pick<User, "name" | "pronouns" | "bio" | "banner" | "language" | "showProBadge" | "proBadgeIn">> & {
   /** A GIF as the photo, or null to remove it. */
   avatarGif?: GifChoice | null;
   /** A GIF as the banner, or null to go back to the color. */

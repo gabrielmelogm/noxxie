@@ -38,4 +38,15 @@ describe("account sync", () => {
     live.emit({ type: "user.updated", user: { id: "bia", name: "Bia" } });
     expect(onUserChange).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps where the badge shows while the broadcast hides it, and takes new places", () => {
+    const pro: User = { ...account, plan: "pro", proSince: "2026-12-17T12:00:00Z", proBadgeIn: ["profile", "messages"] };
+    const onUserChange = vi.fn();
+    const live = realtime();
+    renderHook(() => useAccountSync(live.client, pro, onUserChange));
+    live.emit({ type: "user.updated", user: { id: "ana", name: "Ana" } });
+    expect(onUserChange).toHaveBeenLastCalledWith({ ...pro, name: "Ana" });
+    live.emit({ type: "user.updated", user: { id: "ana", name: "Ana", pro: true, proBadgeIn: ["members"] } });
+    expect(onUserChange).toHaveBeenLastCalledWith({ ...pro, name: "Ana", pro: true, proBadgeIn: ["members"] });
+  });
 });

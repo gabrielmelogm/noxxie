@@ -18,3 +18,5 @@
 .user-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .user-actions input[type="date"] { min-height: 32px; padding: 4px 8px; }
 .user-row > :global(.inline-error) { flex-basis: 100%; }
+
+.pricing-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 16px; }

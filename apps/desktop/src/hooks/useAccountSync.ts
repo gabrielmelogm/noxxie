@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import type { Realtime } from "@/lib/realtime";
 
 /** Fields the API sends only about the user's own account (sign-in and /me), never in broadcasts. */
-const OWN_FIELDS = ["email", "language", "plan", "proUntil", "showProBadge", "admin", "limits"] as const satisfies readonly (keyof User)[];
+const OWN_FIELDS = ["email", "language", "plan", "proUntil", "proSince", "showProBadge", "admin", "limits"] as const satisfies readonly (keyof User)[];
 
 /** A profile broadcast about the user, keeping what only /me tells. */
 export function mergeOwnProfile(current: User, update: User): User {
@@ -12,6 +12,8 @@ export function mergeOwnProfile(current: User, update: User): User {
   for (const key of OWN_FIELDS) {
     if (current[key] !== undefined) Object.assign(next, { [key]: current[key] });
   }
+  // Broadcasts leave the places out while the badge is hidden: keep the account's own.
+  if (next.proBadgeIn === undefined && current.proBadgeIn !== undefined) next.proBadgeIn = current.proBadgeIn;
   return next;
 }
 
