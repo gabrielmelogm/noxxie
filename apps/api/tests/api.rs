@@ -9011,3 +9011,81 @@ async fn pro_plan_and_remote_configuration() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn beta_testers_become_pro_for_good() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    // Back to just before the gift (its `down` changes nothing), so it runs
+    // again over an account made now.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    let insert = |id: Uuid, email: String| {
+        Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, 'Beta', 'x')",
+            [id.into(), email.into()],
+        )
+    };
+    let suffix = Uuid::new_v4().simple().to_string();
+    let tester = Uuid::new_v4();
+    db.execute(insert(tester, format!("beta-{suffix}@example.com")))
+        .await
+        .unwrap();
+    // Someone who had Pro until a date keeps the day it began, with no end now.
+    let early = Uuid::new_v4();
+    db.execute(insert(early, format!("early-{suffix}@example.com")))
+        .await
+        .unwrap();
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE users SET pro = true, pro_since = '2026-12-01T00:00:00Z', \
+         pro_until = '2027-01-01T00:00:00Z' WHERE id = $1",
+        [early.into()],
+    ))
+    .await
+    .unwrap();
+
+    Migrator::up(&db, None).await.unwrap();
+    // Accounts made afterwards start on the Free plan.
+    let newcomer = Uuid::new_v4();
+    db.execute(insert(newcomer, format!("new-{suffix}@example.com")))
+        .await
+        .unwrap();
+    // Running the migrations again doesn't give it to the newcomer.
+    Migrator::up(&db, None).await.unwrap();
+
+    let plan = |id: Uuid| {
+        let db = db.clone();
+        async move {
+            let row = db
+                .query_one(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT pro, pro_until IS NULL AS forever, \
+                     to_char(pro_since AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS since \
+                     FROM users WHERE id = $1",
+                    [id.into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            (
+                row.try_get::<bool>("", "pro").unwrap(),
+                row.try_get::<bool>("", "forever").unwrap(),
+                row.try_get::<Option<String>>("", "since").unwrap(),
+            )
+        }
+    };
+    let (pro, forever, since) = plan(tester).await;
+    assert!(
+        pro && forever && since.is_some(),
+        "{pro} {forever} {since:?}"
+    );
+    assert_eq!(
+        plan(early).await,
+        (true, true, Some("2026-12-01".to_owned()))
+    );
+    assert_eq!(plan(newcomer).await, (false, true, None));
+}

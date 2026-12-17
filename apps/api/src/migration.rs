@@ -34,7 +34,45 @@ impl MigratorTrait for Migrator {
             Box::new(PrivateChannelsAndMutes),
             Box::new(PushDevices),
             Box::new(ProPlan),
+            Box::new(BetaProBonus),
         ]
+    }
+}
+
+struct BetaProBonus;
+
+impl MigrationName for BetaProBonus {
+    fn name(&self) -> &str {
+        "m20261217_000029_beta_pro_bonus"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for BetaProBonus {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // A one-time gift to the beta testers: every account that exists when
+        // this runs becomes Pro with no end date. It runs once, so accounts
+        // created afterwards start on the Free plan. Whoever already had Pro
+        // keeps the date it began. Only columns of `ProPlan` change, which the
+        // version still running during the deploy never reads.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            UPDATE users
+                SET pro = true,
+                    pro_until = NULL,
+                    pro_since = COALESCE(pro_since, now());
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
+        // Nothing to undo: after it runs, the gift can't be told apart from
+        // Pro granted by an admin. Take Pro away in the admin tab instead.
+        Ok(())
     }
 }
 
