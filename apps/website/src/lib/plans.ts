@@ -1,3 +1,6 @@
+import type { Locale } from "@/i18n/config";
+import { PRO } from "@/i18n/dictionaries/pro";
+
 // The Free and Pro plans for the /pro page: the limits and the price an admin
 // sets in the app (remote configuration, `GET /api/plans` on the API). The
 // page is rebuilt at most every few minutes; while the API can't be reached,
@@ -82,19 +85,23 @@ export async function loadPlans(): Promise<PlanConfig> {
   }
 }
 
-/** "R$ 5,00". */
-export function formatPrice({ priceCents, currency }: Pricing) {
-  return new Intl.NumberFormat("pt-BR", { style: "currency", currency }).format(priceCents / 100);
+/** "R$ 5,00" in pt-BR, "R$5.00" in English, "5,00 R$" in Spanish. */
+export function formatPrice({ priceCents, currency }: Pricing, locale: Locale) {
+  // narrowSymbol: Spanish has no symbol for BRL and would print "5,00 BRL".
+  return new Intl.NumberFormat(locale, { style: "currency", currency, currencyDisplay: "narrowSymbol" }).format(priceCents / 100);
 }
 
-/** "a cada 30 dias", "por dia". */
-export function formatPeriod(days: number) {
-  return days === 1 ? "por dia" : `a cada ${days} dias`;
+/** "every 30 days", "a cada 30 dias", "cada 30 días" (from the /pro dictionary). */
+export function formatPeriod(days: number, locale: Locale) {
+  return PRO[locale].period(days);
 }
 
-/** "500 MB", "5 GB", in the same units as the app (1 GB = 1024 MB). */
-export function formatBytes(bytes: number) {
+/**
+ * "500 MB", "5 GB", "1.5 GB" / "1,5 GB", in the same units as the app
+ * (1 GB = 1024 MB) and with the language's decimal separator.
+ */
+export function formatBytes(bytes: number, locale: Locale) {
   const gb = bytes / 1024 ** 3;
-  if (gb >= 1) return `${Number.isInteger(gb) ? gb : gb.toFixed(1).replace(".", ",")} GB`;
+  if (gb >= 1) return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(gb)} GB`;
   return `${Math.round(bytes / 1024 ** 2)} MB`;
 }
