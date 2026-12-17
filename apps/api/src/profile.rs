@@ -21,6 +21,9 @@ pub(crate) struct ProfileInput {
     /// Interface language, or null to follow the operating system.
     #[serde(default, deserialize_with = "present")]
     language: Option<Option<Language>>,
+    /// Whether the profile shows the Pro badge while the plan is active.
+    #[serde(rename = "showProBadge")]
+    show_pro_badge: Option<bool>,
 }
 
 /// Languages the app is translated into.
@@ -81,7 +84,7 @@ pub(crate) async fn update(
     State(state): State<AppState>,
     Extension(current): Extension<UserView>,
     Json(input): Json<ProfileInput>,
-) -> ApiResult<Json<crate::OwnUserView>> {
+) -> ApiResult<Json<OwnUserView>> {
     let mut row = user::ActiveModel {
         id: Set(current.id),
         ..Default::default()
@@ -126,6 +129,12 @@ pub(crate) async fn update(
         row.banner_gif = Set(gif.map(|g| g.url));
         changed = true;
     }
+    // The badge only shows while the plan is active, but the choice is kept
+    // either way; changing it may show or hide the badge for everyone.
+    if let Some(show) = input.show_pro_badge {
+        row.show_pro_badge = Set(show);
+        changed = true;
+    }
     // Private to the account: changing only the language tells no one.
     let mut private = false;
     if let Some(language) = input.language {
@@ -133,13 +142,13 @@ pub(crate) async fn update(
         private = true;
     }
     if !changed && !private {
-        return Ok(Json(current.into()));
+        return Ok(Json(OwnUserView::load(&state, current).await?));
     }
     let view = UserView::from(row.update(&state.db).await?);
     if changed {
         broadcast(&state, &view).await?;
     }
-    Ok(Json(view.into()))
+    Ok(Json(OwnUserView::load(&state, view).await?))
 }
 
 /// Tells everyone who sees the user (their servers, themselves) about a

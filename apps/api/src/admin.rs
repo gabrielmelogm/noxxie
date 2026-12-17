@@ -1,0 +1,235 @@
+//! The admin tab: the limits of each plan (remote configuration, see
+//! [`crate::plans`]) and who has the Pro plan. Only the accounts whose e-mail
+//! address is in `ADMIN_EMAILS` may use it.
+
+use super::*;
+use crate::plans::{self, PlanName, Plans};
+use axum::extract::Query;
+use chrono::DateTime;
+use sea_orm::QuerySelect;
+use serde_json::json;
+
+/// Results of a search for people.
+const SEARCH_LIMIT: u64 = 20;
+/// People listed as Pro without a search.
+const PRO_LIST_LIMIT: u64 = 100;
+/// Furthest end date of a Pro grant.
+const MAX_GRANT: Duration = Duration::days(3653);
+
+fn require_admin(state: &AppState, user: &UserView) -> ApiResult<()> {
+    if !state.is_admin(&user.email) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Apenas administradores podem fazer isso.".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub(crate) struct ConfigView {
+    plans: Plans,
+}
+
+/// The plans and their limits, for every signed-in app (the Pro labels on
+/// the options the person's plan does not reach).
+pub(crate) async fn config(State(state): State<AppState>) -> ApiResult<Json<ConfigView>> {
+    Ok(Json(ConfigView {
+        plans: plans::plans(&state.db).await?,
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AdminConfigView {
+    plans: Plans,
+    /// When an admin last saved them; null while the defaults apply.
+    updated_at: Option<DateTime<Utc>>,
+}
+
+pub(crate) async fn get_config(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserView>,
+) -> ApiResult<Json<AdminConfigView>> {
+    require_admin(&state, &user)?;
+    let (plans, updated_at) = plans::load(&state.db).await?;
+    Ok(Json(AdminConfigView { plans, updated_at }))
+}
+
+/// Saves the limits of both plans; every open app reloads them.
+pub(crate) async fn save_plans(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserView>,
+    Json(input): Json<Plans>,
+) -> ApiResult<Json<AdminConfigView>> {
+    require_admin(&state, &user)?;
+    input.validate()?;
+    let updated_at = plans::save(&state.db, &input, user.id).await?;
+    tracing::info!(admin = %user.id, "Limites dos planos atualizados");
+    state
+        .realtime
+        .publish_all(json!({ "type": "config.updated" }));
+    Ok(Json(AdminConfigView {
+        plans: input,
+        updated_at: Some(updated_at),
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProUser {
+    id: Uuid,
+    name: String,
+    email: String,
+    avatar: Option<String>,
+    /// The plan in effect, counting the end date.
+    plan: PlanName,
+    /// The stored grant, even past its end date.
+    pro: bool,
+    pro_until: Option<DateTime<Utc>>,
+}
+
+impl From<user::Model> for ProUser {
+    fn from(user: user::Model) -> Self {
+        Self {
+            plan: plans::plan_of(&user),
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            avatar: user.avatar_url,
+            pro: user.pro,
+            pro_until: user.pro_until,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UsersQuery {
+    q: Option<String>,
+}
+
+/// `%` and `_` stand for themselves in a search, not for wildcards.
+fn like_pattern(query: &str) -> String {
+    let mut pattern = String::from("%");
+    for c in query.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
+}
+
+/// Finds people by e-mail or name; without a search, lists who has Pro.
+pub(crate) async fn users(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserView>,
+    Query(input): Query<UsersQuery>,
+) -> ApiResult<Json<Vec<ProUser>>> {
+    require_admin(&state, &user)?;
+    let rows = match input.q.as_deref().map(str::trim) {
+        Some(query) if !query.is_empty() => {
+            if query.chars().count() > 100 {
+                return Err(ApiError::bad("A busca deve ter até 100 caracteres."));
+            }
+            user::Entity::find()
+                .from_raw_sql(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Postgres,
+                    "SELECT * FROM users WHERE email ILIKE $1 OR name ILIKE $1 \
+                     ORDER BY name, id LIMIT $2",
+                    [like_pattern(query).into(), (SEARCH_LIMIT as i64).into()],
+                ))
+                .all(&state.db)
+                .await?
+        }
+        _ => {
+            user::Entity::find()
+                .filter(user::Column::Pro.eq(true))
+                .order_by_asc(user::Column::Name)
+                .order_by_asc(user::Column::Id)
+                .limit(PRO_LIST_LIMIT)
+                .all(&state.db)
+                .await?
+        }
+    };
+    Ok(Json(rows.into_iter().map(ProUser::from).collect()))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct GrantInput {
+    /// When the plan ends; null for no end date.
+    until: Option<DateTime<Utc>>,
+}
+
+pub(crate) async fn grant_pro(
+    State(state): State<AppState>,
+    Extension(admin): Extension<UserView>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<GrantInput>,
+) -> ApiResult<Json<ProUser>> {
+    require_admin(&state, &admin)?;
+    if let Some(until) = input.until {
+        let now = Utc::now();
+        if until <= now || until > now + MAX_GRANT {
+            return Err(ApiError::bad(
+                "A validade deve estar no futuro e em até 10 anos.",
+            ));
+        }
+    }
+    let user = set_pro(&state, id, true, input.until).await?;
+    tracing::info!(admin = %admin.id, user = %id, until = ?input.until, "Plano Pro concedido");
+    Ok(Json(user))
+}
+
+pub(crate) async fn revoke_pro(
+    State(state): State<AppState>,
+    Extension(admin): Extension<UserView>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ProUser>> {
+    require_admin(&state, &admin)?;
+    let user = set_pro(&state, id, false, None).await?;
+    tracing::info!(admin = %admin.id, user = %id, "Plano Pro retirado");
+    Ok(Json(user))
+}
+
+/// Stores the grant and tells the person's apps (their limits change) and
+/// their servers (the badge may appear or go away).
+async fn set_pro(
+    state: &AppState,
+    id: Uuid,
+    pro: bool,
+    until: Option<DateTime<Utc>>,
+) -> ApiResult<ProUser> {
+    if user::Entity::find_by_id(id).one(&state.db).await?.is_none() {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "Usuário não encontrado.".into(),
+        ));
+    }
+    let row = user::ActiveModel {
+        id: Set(id),
+        pro: Set(pro),
+        pro_until: Set(until),
+        ..Default::default()
+    }
+    .update(&state.db)
+    .await?;
+    state.realtime.publish_users(
+        &std::collections::HashSet::from([id]),
+        json!({ "type": "plan.updated" }),
+    );
+    profile::broadcast(state, &UserView::from(row.clone())).await?;
+    Ok(row.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_escapes_wildcards() {
+        assert_eq!(like_pattern("ana"), "%ana%");
+        assert_eq!(like_pattern("50%_a\\b"), "%50\\%\\_a\\\\b%");
+    }
+}

@@ -33,7 +33,61 @@ impl MigratorTrait for Migrator {
             Box::new(ServerSecrets),
             Box::new(PrivateChannelsAndMutes),
             Box::new(PushDevices),
+            Box::new(ProPlan),
         ]
+    }
+}
+
+struct ProPlan;
+
+impl MigrationName for ProPlan {
+    fn name(&self) -> &str {
+        "m20261217_000028_pro_plan"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ProPlan {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // The Pro plan (see `plans.rs`): an admin grants it, optionally until
+        // a date (`pro_until` null means no end), and the person chooses
+        // whether their profile shows the badge. `app_config` keeps the remote
+        // configuration edited in the admin tab, such as the limits of each
+        // plan; without a row the defaults in the code apply. Only new columns
+        // with defaults and a new table: the version still running during a
+        // deploy ignores them.
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            ALTER TABLE users ADD COLUMN pro boolean NOT NULL DEFAULT false;
+            ALTER TABLE users ADD COLUMN pro_until timestamptz NULL;
+            ALTER TABLE users ADD COLUMN show_pro_badge boolean NOT NULL DEFAULT true;
+            CREATE TABLE app_config (
+                key text PRIMARY KEY,
+                value jsonb NOT NULL,
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                updated_by uuid NULL REFERENCES users(id) ON DELETE SET NULL
+            );
+            "#,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(
+                r#"
+            DROP TABLE app_config;
+            ALTER TABLE users DROP COLUMN show_pro_badge;
+            ALTER TABLE users DROP COLUMN pro_until;
+            ALTER TABLE users DROP COLUMN pro;
+            "#,
+            )
+            .await?;
+        Ok(())
     }
 }
 

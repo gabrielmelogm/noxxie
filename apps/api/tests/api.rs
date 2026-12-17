@@ -2917,8 +2917,18 @@ async fn profile_editing_and_global_search() {
     // without the e-mail address, which only the answer to the user carries.
     assert!(updated["email"].is_string(), "{updated}");
     let mut public = updated.clone();
-    public.as_object_mut().unwrap().remove("email");
-    public.as_object_mut().unwrap().remove("language");
+    // Nor the plan, its limits or the admin flag.
+    for private in [
+        "email",
+        "language",
+        "plan",
+        "proUntil",
+        "showProBadge",
+        "admin",
+        "limits",
+    ] {
+        public.as_object_mut().unwrap().remove(private);
+    }
     assert_eq!(event(&mut owner_ws, "user.updated").await["user"], public);
     assert_eq!(event(&mut guest_ws, "user.updated").await["user"], public);
     loop {
@@ -4484,6 +4494,10 @@ async fn file_uploads_quota_gallery_and_deletion() {
         .await
         .unwrap();
     Migrator::up(&db, None).await.unwrap();
+    // The default plans: 500 MB on the Free plan.
+    db.execute_unprepared("DELETE FROM app_config WHERE key = 'plans'")
+        .await
+        .unwrap();
     let app = router(
         AppState::new(
             db.clone(),
@@ -4622,24 +4636,27 @@ async fn file_uploads_quota_gallery_and_deletion() {
     assert_eq!(gallery["files"].as_array().unwrap().len(), 2);
     assert_eq!(gallery["files"][0]["id"], big_id.as_str());
     assert_eq!(gallery["used"], png.len() + 15 * 1024 * 1024);
-    assert_eq!(gallery["quota"], 1024 * 1024 * 1024u64);
+    assert_eq!(gallery["quota"], 500 * 1024 * 1024u64);
     assert_eq!(
         call(&app, "GET", "/files", Some(&other), None).await.1["files"],
         json!([])
     );
 
-    // 1 GB per person: a file that would pass it is refused.
+    // 500 MB on the Free plan: a file that would pass it is refused.
     let filler = Uuid::new_v4();
     db.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO files (id, name, content_type, size, created_at, owner_id) VALUES ($1, 'cheio.bin', 'application/octet-stream', $2, now() - interval '1 day', $3)",
-        [filler.into(), (1024i64 * 1024 * 1024 - 15 * 1024 * 1024 - png.len() as i64 - 10).into(), Uuid::parse_str(&user_id).unwrap().into()],
+        [filler.into(), (500i64 * 1024 * 1024 - 15 * 1024 * 1024 - png.len() as i64 - 10).into(), Uuid::parse_str(&user_id).unwrap().into()],
     ))
     .await
     .unwrap();
     let (status, body) = upload(&app, &token, "mais.txt", vec![b'a'; 11]).await;
     assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
-    assert!(body["error"].as_str().unwrap().contains("1 GB"));
+    assert_eq!(
+        body["error"],
+        "Seu espaço de 500 MB na nuvem está cheio. Apague arquivos na galeria para liberar espaço."
+    );
     assert_eq!(
         upload(&app, &token, "cabe.txt", vec![b'a'; 10]).await.0,
         StatusCode::CREATED
@@ -8436,4 +8453,407 @@ async fn iphones_get_a_push_when_someone_enters_a_voice_room() {
             .unwrap();
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn pro_plan_and_remote_configuration() {
+    let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    db.execute_unprepared("DELETE FROM app_config WHERE key = 'plans'")
+        .await
+        .unwrap();
+    let suffix = Uuid::new_v4().simple().to_string();
+    let admin_email = format!("Chefe-{suffix}@Example.com");
+    let state = AppState::new(
+        db.clone(),
+        "https://noxxie.example".into(),
+        fake_google().await,
+    )
+    .with_uploads(std::env::temp_dir().join(format!("noxxie-test-{}", Uuid::new_v4())))
+    // Compared without case.
+    .with_admins(&format!(
+        "outra@example.com, {}",
+        admin_email.to_uppercase()
+    ));
+    let app = router(state, vec![]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server_app = app.clone();
+    tokio::spawn(async move { axum::serve(listener, server_app).await.unwrap() });
+    let ws_url = format!("ws://{address}/api/realtime");
+
+    let (status, body) = google_desktop(
+        &app,
+        &google_code(&format!("sub-{suffix}"), &admin_email, "Chefe", true),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The sign-in already carries the plan.
+    assert_eq!(body["user"]["admin"], true);
+    assert_eq!(body["user"]["plan"], "free");
+    let admin = body["token"].as_str().unwrap().to_owned();
+    let (ana, ana_id) = register(&app, "Ana").await;
+    let (bia, bia_id) = register(&app, "Bia").await;
+
+    // Defaults while no admin saved the plans.
+    let (status, me) = call(&app, "GET", "/me", Some(&ana), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["plan"], "free");
+    assert_eq!(me["admin"], false);
+    assert_eq!(me["proUntil"], Value::Null);
+    assert_eq!(me["showProBadge"], true);
+    assert_eq!(
+        me["limits"],
+        json!({ "screenMaxHeight": 720, "screenMaxFps": 30, "storageBytes": 524288000u64, "roomCapacity": 10, "roomScreens": 2 })
+    );
+    assert!(me.get("pro").is_none(), "{me}");
+    let (status, config) = call(&app, "GET", "/config", Some(&ana), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(config["plans"]["pro"]["storageBytes"], 5368709120u64);
+    assert_eq!(
+        call(&app, "GET", "/config", None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Only admins reach the admin routes.
+    let plans = config["plans"].clone();
+    let denied = json!({ "error": "Apenas administradores podem fazer isso." });
+    for (method, path, body) in [
+        ("GET", "/admin/config".to_owned(), None),
+        ("PUT", "/admin/config/plans".to_owned(), Some(plans.clone())),
+        ("GET", "/admin/users".to_owned(), None),
+        ("GET", "/admin/users?q=ana".to_owned(), None),
+        (
+            "PUT",
+            format!("/admin/users/{ana_id}/pro"),
+            Some(json!({ "until": null })),
+        ),
+        ("DELETE", format!("/admin/users/{ana_id}/pro"), None),
+    ] {
+        let (status, body) = call(&app, method, &path, Some(&ana), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+        assert_eq!(body, denied, "{method} {path}");
+        assert_eq!(
+            call(&app, method, &path, None, None).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{method} {path}"
+        );
+    }
+
+    let (status, saved) = call(&app, "GET", "/admin/config", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["plans"], plans);
+    assert_eq!(saved["updatedAt"], Value::Null);
+
+    // Values out of range are refused.
+    for (plan, field, value) in [
+        ("pro", "screenMaxHeight", json!(1440)),
+        ("free", "screenMaxFps", json!(45)),
+        ("free", "storageBytes", json!(0)),
+        ("pro", "storageBytes", json!(107374182401u64)),
+        ("pro", "roomCapacity", json!(26)),
+        ("free", "roomCapacity", json!(1)),
+        ("free", "roomScreens", json!(0)),
+        ("free", "roomScreens", json!(11)),
+    ] {
+        let mut invalid = plans.clone();
+        invalid[plan][field] = value.clone();
+        let (status, body) = call(
+            &app,
+            "PUT",
+            "/admin/config/plans",
+            Some(&admin),
+            Some(invalid),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{plan}.{field}={value}: {body}"
+        );
+        assert!(body["error"].is_string());
+    }
+    assert_eq!(
+        call(&app, "GET", "/admin/config", Some(&admin), None)
+            .await
+            .1["updatedAt"],
+        Value::Null
+    );
+
+    // Saving tells every open app.
+    let (mut bia_ws, _) = socket(&ws_url, &bia).await;
+    let mut changed = plans.clone();
+    changed["free"]["storageBytes"] = json!(1024);
+    changed["free"]["roomCapacity"] = json!(2);
+    changed["free"]["roomScreens"] = json!(1);
+    let (status, saved) = call(
+        &app,
+        "PUT",
+        "/admin/config/plans",
+        Some(&admin),
+        Some(changed.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["plans"], changed);
+    assert!(saved["updatedAt"].is_string());
+    event(&mut bia_ws, "config.updated").await;
+    assert_eq!(
+        call(&app, "GET", "/me", Some(&ana), None).await.1["limits"]["storageBytes"],
+        1024
+    );
+
+    // The Free plan's quota now refuses what does not fit.
+    let (status, body) = upload(&app, &ana, "grande.txt", vec![b'a'; 2000]).await;
+    assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(
+        body["error"],
+        "Seu espaço de 1 KB na nuvem está cheio. Apague arquivos na galeria para liberar espaço."
+    );
+    assert_eq!(
+        call(&app, "GET", "/files", Some(&ana), None).await.1["quota"],
+        1024
+    );
+
+    // A server of Ana's (Free plan: 2 people per room, 1 screen) with Bia in it.
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/servers",
+        Some(&ana),
+        Some(json!({ "name": "Planos" })),
+    )
+    .await;
+    let server_id = created["server"]["id"].as_str().unwrap().to_owned();
+    let code = created["code"].as_str().unwrap().to_owned();
+    assert!(call(
+        &app,
+        "POST",
+        &format!("/invites/{code}/join"),
+        Some(&bia),
+        None
+    )
+    .await
+    .0
+    .is_success());
+    let (status, voice) = call(
+        &app,
+        "POST",
+        &format!("/servers/{server_id}/channels"),
+        Some(&ana),
+        Some(json!({ "name": "voz", "type": "voice" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{voice}");
+    let (caio, _) = register(&app, "Caio").await;
+    assert!(call(
+        &app,
+        "POST",
+        &format!("/invites/{code}/join"),
+        Some(&caio),
+        None
+    )
+    .await
+    .0
+    .is_success());
+    let (mut ana_ws, _) = socket(&ws_url, &ana).await;
+    let (mut caio_ws, _) = socket(&ws_url, &caio).await;
+    let join = json!({ "type": "voice.join", "channelId": voice["id"], "muted": false, "deafened": false });
+    emit(&mut ana_ws, join.clone()).await;
+    event(&mut ana_ws, "voice.joined").await;
+    emit(&mut bia_ws, join.clone()).await;
+    event(&mut bia_ws, "voice.joined").await;
+    // Two people fill a room for two.
+    emit(&mut caio_ws, join.clone()).await;
+    let full = event(&mut caio_ws, "error").await;
+    assert_eq!(full["operation"], "voice.join");
+    assert_eq!(full["message"], "Este canal de voz está cheio.");
+    // One screen at a time; the rest of the state still applies.
+    let share = json!({ "type": "voice.state", "muted": true, "deafened": false, "screen": true, "camera": false });
+    emit(&mut ana_ws, share.clone()).await;
+    participant_until(&mut bia_ws, &ana_id, |p| p["screen"] == true).await;
+    emit(&mut bia_ws, share.clone()).await;
+    let refused = event(&mut bia_ws, "error").await;
+    assert_eq!(refused["operation"], "voice.state");
+    assert_eq!(
+        refused["message"],
+        "Esta sala já tem 1 tela compartilhada, o limite do servidor."
+    );
+    let bia_state = participant_until(&mut ana_ws, &bia_id, |p| p["muted"] == true).await;
+    assert_eq!(bia_state["screen"], false);
+
+    // Granting Pro: Ana's apps reload the plan, her servers see the badge.
+    let until = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
+    for invalid in [
+        json!({ "until": (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339() }),
+        json!({ "until": (chrono::Utc::now() + chrono::Duration::days(4000)).to_rfc3339() }),
+    ] {
+        assert_eq!(
+            call(
+                &app,
+                "PUT",
+                &format!("/admin/users/{ana_id}/pro"),
+                Some(&admin),
+                Some(invalid)
+            )
+            .await
+            .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let missing = Uuid::new_v4();
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &format!("/admin/users/{missing}/pro"),
+        Some(&admin),
+        Some(json!({ "until": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "Usuário não encontrado.");
+    let (status, granted) = call(
+        &app,
+        "PUT",
+        &format!("/admin/users/{ana_id}/pro"),
+        Some(&admin),
+        Some(json!({ "until": until })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{granted}");
+    assert_eq!(granted["plan"], "pro");
+    assert_eq!(granted["pro"], true);
+    assert!(granted["proUntil"].is_string());
+    event(&mut ana_ws, "plan.updated").await;
+    let updated = event(&mut bia_ws, "user.updated").await;
+    assert_eq!(updated["user"]["id"], ana_id);
+    assert_eq!(updated["user"]["pro"], true);
+    let (_, me) = call(&app, "GET", "/me", Some(&ana), None).await;
+    assert_eq!(me["plan"], "pro");
+    assert!(me["proUntil"].is_string());
+    assert_eq!(me["limits"]["storageBytes"], 5368709120u64);
+    assert_eq!(me["limits"]["screenMaxHeight"], 1080);
+    assert_eq!(me["pro"], true);
+    // The public profile carries the badge while she shows it.
+    let profile = |token: String| {
+        let app = app.clone();
+        let path = format!("/users/{ana_id}/profile");
+        async move { call(&app, "GET", &path, Some(&token), None).await.1 }
+    };
+    assert_eq!(profile(bia.clone()).await["user"]["pro"], true);
+    let (status, hidden) = call(
+        &app,
+        "PATCH",
+        "/me",
+        Some(&ana),
+        Some(json!({ "showProBadge": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{hidden}");
+    assert_eq!(hidden["showProBadge"], false);
+    assert_eq!(hidden["plan"], "pro");
+    assert!(hidden.get("pro").is_none(), "{hidden}");
+    assert!(event(&mut bia_ws, "user.updated").await["user"]
+        .get("pro")
+        .is_none());
+    assert!(profile(bia.clone()).await["user"].get("pro").is_none());
+    call(
+        &app,
+        "PATCH",
+        "/me",
+        Some(&ana),
+        Some(json!({ "showProBadge": true })),
+    )
+    .await;
+
+    // Ana's Pro plan now lets Caio in and Bia share her screen.
+    emit(&mut caio_ws, join.clone()).await;
+    event(&mut caio_ws, "voice.joined").await;
+    // The limit of screens is read when joining.
+    emit(&mut bia_ws, join.clone()).await;
+    event(&mut bia_ws, "voice.joined").await;
+    emit(&mut bia_ws, share.clone()).await;
+    participant_until(&mut caio_ws, &bia_id, |p| p["screen"] == true).await;
+
+    // The admin finds people and lists who has Pro.
+    let (status, found) = call(&app, "GET", "/admin/users?q=ana-", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(found
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u["id"] == ana_id && u["plan"] == "pro" && u["email"].is_string()));
+    // Wildcards match only themselves.
+    assert_eq!(
+        call(&app, "GET", "/admin/users?q=%25%25%25", Some(&admin), None)
+            .await
+            .1,
+        json!([])
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            &format!("/admin/users?q={}", "a".repeat(101)),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, pros) = call(&app, "GET", "/admin/users", Some(&admin), None).await;
+    assert!(pros.as_array().unwrap().iter().any(|u| u["id"] == ana_id));
+    assert!(!pros.as_array().unwrap().iter().any(|u| u["id"] == bia_id));
+
+    // An expired grant is the Free plan, without the badge.
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE users SET pro_until = now() - interval '1 minute' WHERE id = $1",
+        [Uuid::parse_str(&ana_id).unwrap().into()],
+    ))
+    .await
+    .unwrap();
+    let (_, me) = call(&app, "GET", "/me", Some(&ana), None).await;
+    assert_eq!(me["plan"], "free");
+    assert!(me.get("pro").is_none());
+    let (_, pros) = call(&app, "GET", "/admin/users", Some(&admin), None).await;
+    let expired = pros
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == ana_id)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (expired["pro"].clone(), expired["plan"].clone()),
+        (json!(true), json!("free"))
+    );
+
+    // Taking Pro away.
+    let (status, revoked) = call(
+        &app,
+        "DELETE",
+        &format!("/admin/users/{ana_id}/pro"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (revoked["pro"].clone(), revoked["plan"].clone()),
+        (json!(false), json!("free"))
+    );
+    event(&mut ana_ws, "plan.updated").await;
+    let (_, me) = call(&app, "GET", "/me", Some(&ana), None).await;
+    assert_eq!(me["plan"], "free");
+    assert_eq!(me["limits"]["storageBytes"], 1024);
+
+    // Back to the defaults for the other tests.
+    db.execute_unprepared("DELETE FROM app_config WHERE key = 'plans'")
+        .await
+        .unwrap();
 }

@@ -12,6 +12,7 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 - Secret `KLIPY_TOKEN`: chave da API do Klipy (GIFs). O deploy grava o valor no `.env` do servidor.
 - Secrets `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`: chave do bucket de arquivos (veja "Arquivos" no README do `noxxie-infra`).
 - Secret `RELEASE_NOTIFY_TOKEN` e variável opcional `BACKUP_AGE_RECIPIENT`: descritos abaixo.
+- `ADMIN_EMAILS` (opcional): e-mails das contas que veem a aba **Administração** do app (limites dos planos e quem tem o Pro), separados por vírgula. O deploy não grava essa variável: defina-a à mão no `.env` do servidor (`/opt/disc-voice/.env`); ela passa a valer no próximo deploy da API. Sem ela, ninguém é administrador.
 - Variáveis `APNS_KEY_ID` e `APNS_TEAM_ID` e secret `APNS_KEY` (opcionais): notificações push do app do iPhone. `APNS_KEY` é o conteúdo do `.p8` criado em developer.apple.com > Keys com "Apple Push Notifications service" (exige o Apple Developer Program). O deploy grava as três no `.env` do servidor, com a chave numa linha só (`\n` no lugar das quebras). Sem elas, a API só avisa no log que as notificações estão desativadas.
 
 ## Deploy da API

@@ -1,5 +1,6 @@
 mod account;
 mod activity;
+mod admin;
 pub mod discord;
 mod dms;
 mod entities;
@@ -12,6 +13,7 @@ mod members;
 mod messages;
 pub mod migration;
 mod mutes;
+pub mod plans;
 mod presence;
 mod privacy;
 mod profile;
@@ -74,6 +76,9 @@ pub struct AppState {
     /// Present when push notifications to the iPhone app are configured
     /// (see [`push`]).
     apns: Option<Arc<push::Apns>>,
+    /// E-mail addresses (lowercase) of the people who may use the admin tab
+    /// (see [`admin`]).
+    admins: Arc<std::collections::HashSet<String>>,
 }
 
 impl AppState {
@@ -96,6 +101,7 @@ impl AppState {
             release_token: None,
             limits: None,
             apns: None,
+            admins: Arc::default(),
         }
     }
 
@@ -132,6 +138,24 @@ impl AppState {
         let token = token.into();
         self.release_token = (!token.trim().is_empty()).then(|| Arc::from(token.trim()));
         self
+    }
+
+    /// Lets these accounts (a comma-separated list of e-mail addresses, in
+    /// any case) use the admin tab: plan limits and who is Pro.
+    pub fn with_admins(mut self, emails: &str) -> Self {
+        self.admins = Arc::new(
+            emails
+                .split(',')
+                .map(|email| email.trim().to_lowercase())
+                .filter(|email| !email.is_empty())
+                .collect(),
+        );
+        self
+    }
+
+    /// Whether this e-mail address belongs to an admin.
+    fn is_admin(&self, email: &str) -> bool {
+        self.admins.contains(&email.trim().to_lowercase())
     }
 
     /// Keeps new files in this S3 bucket instead of the uploads directory.
@@ -191,6 +215,14 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             get(me).patch(profile::update).delete(account::remove),
         )
         .route("/me/export", get(account::export))
+        .route("/config", get(admin::config))
+        .route("/admin/config", get(admin::get_config))
+        .route("/admin/config/plans", axum::routing::put(admin::save_plans))
+        .route("/admin/users", get(admin::users))
+        .route(
+            "/admin/users/{id}/pro",
+            axum::routing::put(admin::grant_pro).delete(admin::revoke_pro),
+        )
         .route("/search", get(search::search))
         .route("/auth/logout", post(logout))
         .route("/servers", get(list_servers).post(create_server))
@@ -496,6 +528,17 @@ pub struct UserView {
     /// Author of messages whose account was deleted ("Usuário removido").
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// The Pro badge: present only while the plan is active and the person
+    /// chose to show it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pro: bool,
+    /// The plan in effect (private, through [`OwnUserView`]).
+    #[serde(skip)]
+    pub plan: plans::PlanName,
+    #[serde(skip)]
+    pub pro_until: Option<chrono::DateTime<Utc>>,
+    #[serde(skip)]
+    pub show_pro_badge: bool,
 }
 
 impl UserView {
@@ -513,6 +556,7 @@ impl UserView {
 
 impl From<user::Model> for UserView {
     fn from(user: user::Model) -> Self {
+        let plan = plans::plan_of(&user);
         Self {
             id: user.id,
             email: user.email,
@@ -528,27 +572,53 @@ impl From<user::Model> for UserView {
             banner_still: user.banner_still,
             discord: None,
             removed: false,
+            pro: plan == plans::PlanName::Pro && user.show_pro_badge,
+            plan,
+            pro_until: user.pro_until,
+            show_pro_badge: user.show_pro_badge,
         }
     }
 }
 
-/// The signed-in user's own profile: the public view plus the e-mail address.
+/// The signed-in user's own profile: the public view plus the e-mail
+/// address, the plan and its limits.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct OwnUserView {
     #[serde(flatten)]
     user: UserView,
     email: String,
     /// Interface language, or null to follow the operating system.
     language: Option<String>,
+    plan: plans::PlanName,
+    /// When the Pro plan ends; null without an end date or without Pro.
+    pro_until: Option<chrono::DateTime<Utc>>,
+    show_pro_badge: bool,
+    /// May use the admin tab (`ADMIN_EMAILS`).
+    admin: bool,
+    /// The limits of the plan in effect.
+    limits: plans::PlanLimits,
 }
 
-impl From<UserView> for OwnUserView {
-    fn from(user: UserView) -> Self {
+impl OwnUserView {
+    fn new(user: UserView, admin: bool, plans: &plans::Plans) -> Self {
         Self {
             email: user.email.clone(),
             language: user.language.clone(),
+            plan: user.plan,
+            pro_until: user.pro_until.filter(|_| user.plan == plans::PlanName::Pro),
+            show_pro_badge: user.show_pro_badge,
+            admin,
+            limits: plans.limits(user.plan),
             user,
         }
+    }
+
+    /// Reads the plan limits from the remote configuration.
+    pub(crate) async fn load(state: &AppState, user: UserView) -> ApiResult<Self> {
+        let plans = plans::plans(&state.db).await?;
+        let admin = state.is_admin(&user.email);
+        Ok(Self::new(user, admin, &plans))
     }
 }
 
@@ -587,7 +657,8 @@ struct AuthView {
     discord_consent: bool,
 }
 
-async fn new_session(db: &DatabaseConnection, user: UserView) -> ApiResult<Json<AuthView>> {
+async fn new_session(state: &AppState, user: UserView) -> ApiResult<Json<AuthView>> {
+    let db = &state.db;
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     session::ActiveModel {
         token_hash: Set(token_hash(&token)),
@@ -597,7 +668,7 @@ async fn new_session(db: &DatabaseConnection, user: UserView) -> ApiResult<Json<
     .insert(db)
     .await?;
     Ok(Json(AuthView {
-        user: user.into(),
+        user: OwnUserView::load(state, user).await?,
         token,
         discord_consent: false,
     }))
@@ -727,7 +798,7 @@ async fn google_login(
             }
         },
     };
-    new_session(&state.db, user.into()).await
+    new_session(&state, user.into()).await
 }
 
 #[derive(Clone)]
@@ -761,8 +832,11 @@ async fn authenticate(
     Ok(next.run(request).await)
 }
 
-async fn me(Extension(user): Extension<UserView>) -> Json<OwnUserView> {
-    Json(user.into())
+async fn me(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserView>,
+) -> ApiResult<Json<OwnUserView>> {
+    Ok(Json(OwnUserView::load(&state, user).await?))
 }
 
 async fn logout(
@@ -1281,9 +1355,65 @@ mod tests {
         let public = serde_json::to_value(&user).unwrap();
         assert!(public.get("email").is_none(), "{public}");
         assert_eq!(public["name"], "Ana");
-        let own = serde_json::to_value(OwnUserView::from(user)).unwrap();
+        let own = serde_json::to_value(OwnUserView::new(user, false, &Default::default())).unwrap();
         assert_eq!(own["email"], "ana@example.com");
         assert_eq!(own["name"], "Ana");
+        assert_eq!(own["plan"], "free");
+        assert_eq!(own["limits"]["roomCapacity"], 10);
+        assert_eq!(own["admin"], false);
+        assert!(own.get("pro").is_none(), "{own}");
+    }
+
+    #[test]
+    fn the_pro_badge_shows_only_while_active_and_chosen() {
+        let row = |pro: bool, until: Option<chrono::DateTime<Utc>>, badge: bool| user::Model {
+            id: Uuid::nil(),
+            email: "ana@example.com".into(),
+            name: "Ana".into(),
+            pronouns: String::new(),
+            bio: String::new(),
+            banner: profile::DEFAULT_BANNER.into(),
+            password_hash: None,
+            google_sub: None,
+            avatar_url: None,
+            created_at: Utc::now(),
+            avatar_source: None,
+            avatar_still: None,
+            banner_gif: None,
+            banner_still: None,
+            language: None,
+            pro,
+            pro_until: until,
+            show_pro_badge: badge,
+        };
+        let badge = |model| {
+            serde_json::to_value(UserView::from(model))
+                .unwrap()
+                .get("pro")
+                .cloned()
+        };
+        assert_eq!(badge(row(true, None, true)), Some(serde_json::json!(true)));
+        assert_eq!(badge(row(true, None, false)), None);
+        assert_eq!(badge(row(false, None, true)), None);
+        assert_eq!(
+            badge(row(true, Some(Utc::now() - Duration::days(1)), true)),
+            None
+        );
+        let expired = UserView::from(row(true, Some(Utc::now() - Duration::days(1)), true));
+        assert_eq!(expired.plan, plans::PlanName::Free);
+        let state = AppState::new(
+            DatabaseConnection::Disconnected,
+            "https://noxxie.example".into(),
+            google::GoogleConfig {
+                desktop: None,
+                web: None,
+                token_url: String::new(),
+            },
+        )
+        .with_admins(" Ana@Example.com , ,bia@example.com");
+        assert!(state.is_admin("ana@example.com"));
+        assert!(state.is_admin("BIA@example.com"));
+        assert!(!state.is_admin("caio@example.com"));
     }
 
     #[tokio::test]

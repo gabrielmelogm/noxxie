@@ -27,6 +27,12 @@ pub mod user {
         /// Interface language (`pt-BR`, `en` or `es`), or null to follow
         /// the operating system.
         pub language: Option<String>,
+        /// Granted by an admin (see `plans.rs`); active while `pro_until`
+        /// is null or in the future.
+        pub pro: bool,
+        pub pro_until: Option<DateTimeUtc>,
+        /// Whether the profile shows the Pro badge while the plan is active.
+        pub show_pro_badge: bool,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
