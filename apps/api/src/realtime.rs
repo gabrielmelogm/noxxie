@@ -19,7 +19,7 @@ use std::{
     time::Instant,
 };
 use tokio::{
-    sync::{broadcast, watch},
+    sync::{broadcast, watch, RwLock},
     time::{interval, timeout, Duration as Timeout},
 };
 
@@ -138,6 +138,9 @@ impl RingEnd {
 }
 
 pub(crate) struct Hub {
+    /// Serializes database access changes and hub eviction against admission,
+    /// including commands waiting on database queries after authorization.
+    pub(crate) access: RwLock<()>,
     clients: Mutex<HashMap<Uuid, Client>>,
     events: broadcast::Sender<Event>,
     activities: Mutex<HashMap<Uuid, crate::activity::Activity>>,
@@ -168,7 +171,7 @@ pub(crate) struct Hub {
     resume_key: Vec<u8>,
     /// Who sees each private channel the hub knows of, with its server (see
     /// [`crate::privacy`]): its call and typing reach only them. Filled when
-    /// someone joins its call or types there, and by `privacy::resync`
+    /// someone joins its call or types there, and by `restrict_server`
     /// whenever access changes. Locked after `clients`.
     restricted: Mutex<HashMap<Uuid, (Uuid, HashSet<Uuid>)>>,
     /// The process is shutting down (see [`Hub::shutdown`]): connections end
@@ -243,6 +246,7 @@ impl Hub {
 
     pub(crate) fn with_resume_key(resume_key: Vec<u8>) -> Self {
         Self {
+            access: RwLock::new(()),
             departed: Mutex::new(HashMap::new()),
             resumed: Mutex::new(HashSet::new()),
             resume_key,
@@ -1419,6 +1423,7 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
     match command {
         Command::Ping => state.realtime.direct(id, json!({ "type": "pong" })),
         Command::Watch { server_id } => {
+            let _access = state.realtime.access.read().await;
             if let Some(server) = server_id {
                 require_member(&state.db, server, user.id).await?;
             }
@@ -1430,6 +1435,7 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             deafened,
             resume,
         } => {
+            let _access = state.realtime.access.read().await;
             let channel = require_channel(&state.db, channel_id, user.id, "voice").await?;
             restrict(state, &channel).await?;
             // Silenced by the moderation: it lasts across calls.
@@ -1473,8 +1479,12 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
                 screen_audio,
             },
         )?,
-        Command::Signal { peer_id, data } => state.realtime.signal(id, peer_id, data)?,
+        Command::Signal { peer_id, data } => {
+            let _access = state.realtime.access.read().await;
+            state.realtime.signal(id, peer_id, data)?;
+        }
         Command::Typing { channel_id } => {
+            let _access = state.realtime.access.read().await;
             // Access is checked once per connection and channel: typing is chatty.
             let scope = match state.realtime.typing_scope(id, channel_id) {
                 Some(scope) => scope,
@@ -1808,6 +1818,60 @@ mod tests {
             },
         );
         id
+    }
+
+    #[tokio::test]
+    async fn watching_joining_and_signaling_wait_for_access_revocation() {
+        let state = AppState::new(
+            DatabaseConnection::Disconnected,
+            "https://app.example.com".into(),
+            crate::google::GoogleConfig::disabled(),
+        );
+        let hub = &state.realtime;
+        let user = UserView {
+            id: Uuid::new_v4(),
+            ..Default::default()
+        };
+        let server = Uuid::new_v4();
+        let room = room(server);
+        let id = client(hub, user.id);
+        let peer = client(hub, Uuid::new_v4());
+        hub.join(id, room.clone(), false, false, false, ROOM)
+            .unwrap();
+        hub.join(peer, room.clone(), false, false, false, ROOM)
+            .unwrap();
+        hub.watch(id, Some(server));
+
+        let revocation = hub.access.write().await;
+        let mut commands = [
+            Command::Watch {
+                server_id: Some(server),
+            },
+            Command::Join {
+                channel_id: room.id,
+                muted: false,
+                deafened: false,
+                resume: false,
+            },
+            Command::Signal {
+                peer_id: peer,
+                data: Value::Null,
+            },
+        ]
+        .map(|input| Box::pin(command(&state, id, &user, input)));
+        for pending in &mut commands {
+            assert!(futures_util::poll!(pending.as_mut()).is_pending());
+        }
+        let [watching, joining, signaling] = commands;
+        // Admission would query the database after the lock is released.
+        drop((watching, joining));
+        hub.remove_from_server(server, Some(user.id));
+        drop(revocation);
+        assert!(signaling.await.is_err());
+        let clients = hub.clients.lock().unwrap();
+        assert!(clients[&id].watching.is_none());
+        assert!(clients[&id].voice.is_none());
+        assert!(clients[&peer].voice.is_some());
     }
 
     #[test]

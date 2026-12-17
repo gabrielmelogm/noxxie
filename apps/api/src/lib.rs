@@ -1304,6 +1304,7 @@ async fn remove_channel(
     Extension(user): Extension<UserView>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
+    let _access = state.realtime.access.write().await;
     let (server, channel) = managed_channel(&state, id, user.id).await?;
     // Only who saw a private channel hears it is gone.
     let audience = match privacy::audience(&state.db, &channel).await? {

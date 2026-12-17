@@ -106,6 +106,7 @@ pub(crate) async fn remove(
     Extension(user): Extension<UserView>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
+    let access_guard = state.realtime.access.write().await;
     require_member(&state.db, id, user.id).await?;
     let server = roles::find_server(&state.db, id).await?;
     if server.owner_id != user.id {
@@ -123,6 +124,7 @@ pub(crate) async fn remove(
         serde_json::json!({ "type": "server.deleted", "serverId": id, "serverName": server.name }),
     );
     state.realtime.remove_from_server(id, None);
+    drop(access_guard);
     if let Some(icon) = server.icon_url.as_deref().and_then(files::stored_id) {
         files::discard(&state, icon).await;
     }
@@ -182,6 +184,7 @@ pub(crate) async fn ban(
     Path((id, target)): Path<(Uuid, Uuid)>,
     input: Option<Json<BanInput>>,
 ) -> ApiResult<StatusCode> {
+    let _access = state.realtime.access.write().await;
     let (server, access) = roles::require(&state.db, id, user.id, Permission::BanMembers).await?;
     let reason = input.map(|Json(i)| i.reason).unwrap_or_default();
     let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -301,6 +304,7 @@ pub(crate) async fn leave(
 ) -> ApiResult<StatusCode> {
     use sea_orm::{PaginatorTrait, QuerySelect};
     let input = input.map(|Json(i)| i).unwrap_or_default();
+    let access_guard = state.realtime.access.write().await;
     require_member(&state.db, id, user.id).await?;
     let tx = state.db.begin().await?;
     // Locked so the owner can't change between the check and the leave.
@@ -374,12 +378,27 @@ pub(crate) async fn leave(
         }
         None => None,
     };
+    let audiences = if owner {
+        crate::privacy::audiences(&tx, id).await?
+    } else {
+        Default::default()
+    };
     tx.commit().await?;
-
     state.realtime.publish_server(
         id,
         serde_json::json!({ "type": "member.left", "serverId": id, "userId": user.id }),
     );
+    // The user's other windows drop the server before the call is closed.
+    state.realtime.publish_users(
+        &HashSet::from([user.id]),
+        serde_json::json!({ "type": "server.left", "serverId": id, "serverName": server.name }),
+    );
+    state.realtime.remove_from_server(id, Some(user.id));
+    let has_private = !audiences.is_empty();
+    if owner {
+        state.realtime.restrict_server(id, audiences);
+    }
+    drop(access_guard);
     if let Some(next) = new_owner {
         let person = user::Entity::find_by_id(next.user_id)
             .one(&state.db)
@@ -397,15 +416,9 @@ pub(crate) async fn leave(
             );
         }
     }
-    // The user's other windows drop the server too.
-    state.realtime.publish_users(
-        &HashSet::from([user.id]),
-        serde_json::json!({ "type": "server.left", "serverId": id, "serverName": server.name }),
-    );
-    state.realtime.remove_from_server(id, Some(user.id));
     // The new owner sees every private channel.
-    if owner {
-        crate::privacy::resync_if_private(&state, id).await?;
+    if has_private {
+        crate::privacy::publish_changed(&state, id).await?;
     }
     if let Some((channel, row)) = notice {
         let view = crate::messages::view_one(&state.db, row).await?;

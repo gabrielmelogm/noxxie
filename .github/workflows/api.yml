@@ -163,7 +163,7 @@ jobs:
           # Writes NAME=<stdin> into the server .env, replacing any old line.
           # Single quotes: everything runs on the server, reading the value from stdin.
           sync() {
-            if [ -z "$2" ]; then
+            if [ -z "$2" ] && [ "${3:-}" != allow-empty ]; then
               echo "::warning::$1 is not set; the server keeps its current value."
               return
             fi
@@ -172,7 +172,12 @@ jobs:
           }
           sync KLIPY_TOKEN "$KLIPY_TOKEN"
           sync RELEASE_NOTIFY_TOKEN "$RELEASE_NOTIFY_TOKEN"
-          sync ADMIN_EMAILS "$ADMIN_EMAILS"
+          # Removing the GitHub variable also removes the last administrator.
+          if [[ "$ADMIN_EMAILS" == *$'\n'* || "$ADMIN_EMAILS" == *$'\r'* ]]; then
+            echo "::error::ADMIN_EMAILS must be a single comma-separated line."
+            exit 1
+          fi
+          sync ADMIN_EMAILS "$ADMIN_EMAILS" allow-empty
           # Without the key the iPhone gets no push notifications. The .env
           # holds one line per value, so the PEM goes with \n escaped (the
           # API turns them back into line breaks).

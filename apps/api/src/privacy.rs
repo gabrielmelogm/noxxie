@@ -306,60 +306,56 @@ pub(crate) async fn update(
     Path(id): Path<Uuid>,
     Json(input): Json<AccessInput>,
 ) -> ApiResult<Json<AccessView>> {
+    let access_guard = state.realtime.access.write().await;
     let (server, channel) = managed_channel(&state, id, user.id).await?;
     let tx = state.db.begin().await?;
     let access = validate(&tx, server, input).await?;
     store(&tx, server, channel.id, &access).await?;
-    tx.commit().await?;
+    commit_access(&state, tx, server).await?;
+    drop(access_guard);
+    publish_changed(&state, server).await?;
     let channel = channel::Entity::find_by_id(channel.id)
         .one(&state.db)
         .await?
         .ok_or_else(not_found)?;
-    resync(&state, server).await?;
     Ok(Json(view_of(&state.db, &channel).await?))
 }
 
-/// After who sees the private channels of a server may have changed (their
-/// lists, someone's roles, a role deleted, a new owner): the hub learns the
-/// new audiences, whoever lost a room they are talking in leaves the call,
-/// and every member's app reloads the channel list (`channels.changed`).
-pub(crate) async fn resync(state: &AppState, server: Uuid) -> ApiResult<()> {
+/// Computes the audiences before committing access changes, so a database
+/// error cannot commit the changes while leaving the hub with its old ACLs.
+pub(crate) async fn audiences(
+    db: &impl ConnectionTrait,
+    server: Uuid,
+) -> ApiResult<HashMap<Uuid, HashSet<Uuid>>> {
     let private = channel::Entity::find()
         .filter(channel::Column::ServerId.eq(server))
         .filter(channel::Column::Private.eq(true))
-        .all(&state.db)
+        .all(db)
         .await?;
     let mut audiences = HashMap::new();
     for channel in &private {
-        audiences.insert(
-            channel.id,
-            private_audience(&state.db, server, channel.id).await?,
-        );
+        audiences.insert(channel.id, private_audience(db, server, channel.id).await?);
     }
+    Ok(audiences)
+}
+
+/// The caller holds the hub's access write lock from before the mutation.
+pub(crate) async fn commit_access(
+    state: &AppState,
+    tx: sea_orm::DatabaseTransaction,
+    server: Uuid,
+) -> ApiResult<bool> {
+    let audiences = audiences(&tx, server).await?;
+    let has_private = !audiences.is_empty();
+    tx.commit().await?;
     state.realtime.restrict_server(server, audiences);
+    Ok(has_private)
+}
+
+pub(crate) async fn publish_changed(state: &AppState, server: Uuid) -> ApiResult<()> {
     state.realtime.publish_users(
         &servers::member_ids(&state.db, server).await?,
         serde_json::json!({ "type": "channels.changed", "serverId": server }),
     );
-    Ok(())
-}
-
-/// Whether the server has private channels at all, so changes to roles only
-/// resync servers where they matter.
-pub(crate) async fn has_private(db: &impl ConnectionTrait, server: Uuid) -> ApiResult<bool> {
-    Ok(channel::Entity::find()
-        .filter(channel::Column::ServerId.eq(server))
-        .filter(channel::Column::Private.eq(true))
-        .count(db)
-        .await?
-        > 0)
-}
-
-/// [`resync`], for changes that only matter when the server has private
-/// channels (someone's roles, a role deleted, a new owner).
-pub(crate) async fn resync_if_private(state: &AppState, server: Uuid) -> ApiResult<()> {
-    if has_private(&state.db, server).await? {
-        resync(state, server).await?;
-    }
     Ok(())
 }

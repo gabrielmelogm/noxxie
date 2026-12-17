@@ -12,7 +12,7 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 - Secret `KLIPY_TOKEN`: chave da API do Klipy (GIFs). O deploy grava o valor no `.env` do servidor.
 - Secrets `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`: chave do bucket de arquivos (veja "Arquivos" no README do `noxxie-infra`).
 - Secret `RELEASE_NOTIFY_TOKEN` e variável opcional `BACKUP_AGE_RECIPIENT`: descritos abaixo.
-- Variável `ADMIN_EMAILS` (opcional): e-mails das contas que veem a aba **Administração** do app (limites dos planos e quem tem o Pro), separados por vírgula. O deploy grava o valor no `.env` do servidor. Sem ela, ninguém é administrador.
+- Variável `ADMIN_EMAILS` (opcional): e-mails das contas que veem a aba **Administração** do app (limites dos planos e quem tem o Pro), separados por vírgula em uma linha. O deploy sempre sincroniza essa lista com o `.env`, inclusive quando ela está vazia ou foi removida no GitHub. A lista nova vale assim que o novo contêiner assume o tráfego.
 - Variáveis `APNS_KEY_ID` e `APNS_TEAM_ID` e secret `APNS_KEY` (opcionais): notificações push do app do iPhone. `APNS_KEY` é o conteúdo do `.p8` criado em developer.apple.com > Keys com "Apple Push Notifications service" (exige o Apple Developer Program). O deploy grava as três no `.env` do servidor, com a chave numa linha só (`\n` no lugar das quebras). Sem elas, a API só avisa no log que as notificações estão desativadas.
 - Secret `FCM_SERVICE_ACCOUNT` (o JSON da conta de serviço do Firebase, como baixado) e variáveis `FCM_APP_ID` e `FCM_API_KEY` (opcionais): notificações push do app Android. O deploy grava o JSON em base64 no `.env` do servidor.
 - Variável `ANDROID_CERT_SHA256` (opcional): impressões SHA-256 dos certificados do app Android, separadas por vírgula. Com ela, os links de convite abrem direto no app.
@@ -24,7 +24,7 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 1. A API roda em duas cores, `api-blue` e `api-green`, e só uma atende por vez (`/opt/disc-voice/.active-color`). A imagem nova recebe a tag da cor parada (`disc-voice-api:blue` ou `:green`) e sobe nela. As migrações rodam antes de a porta abrir.
 2. Quando `/api/health` responde direto no container novo, o script reescreve `upstream.caddy` e recarrega o Caddy. O `stream_close_delay` mantém os WebSockets abertos durante o reload.
 3. A cor antiga recebe SIGTERM. A API fecha os WebSockets com o código 1012 (Service Restart), sem avisar ninguém que as pessoas saíram das chamadas ou ficaram offline, e termina as requisições em andamento. O app reconecta na cor nova em até 1 s (sem o backoff) e retoma a chamada com o mesmo id de conexão, comprovado por um HMAC da sessão. Áudio e vídeo vão direto entre os participantes, então a chamada não cai.
-4. A cor antiga fica parada, mas guardada. Se `/api/health` público falhar depois da troca, o workflow roda `deploy.sh rollback`, que religa a cor antiga e volta o Caddy para ela. Se a cor nova nem ficar saudável, o Caddy nunca sai da antiga.
+4. A imagem da cor anterior fica guardada. Se `/api/health` público falhar depois da troca, o workflow roda `deploy.sh rollback`, que recria a cor anterior com a imagem antiga e o `.env` atual. O Caddy só volta para ela quando ficar saudável. Se a cor nova nem ficar saudável, o Caddy nunca sai da antiga.
 
 Regras para não quebrar isso:
 

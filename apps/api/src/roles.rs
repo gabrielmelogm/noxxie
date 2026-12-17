@@ -435,6 +435,7 @@ pub(crate) async fn remove(
     Extension(user): Extension<UserView>,
     Path((id, role_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
+    let access_guard = state.realtime.access.write().await;
     let (_, access) = require(&state.db, id, user.id, Permission::ManageRoles).await?;
     let role = managed_role(&state, &access, id, role_id).await?;
     if role.id == id {
@@ -451,10 +452,13 @@ pub(crate) async fn remove(
         .filter(role::Column::Position.gt(role.position))
         .exec(&tx)
         .await?;
-    tx.commit().await?;
+    let has_private = crate::privacy::commit_access(&state, tx, id).await?;
+    drop(access_guard);
     publish(&state, id).await?;
     // Its members lose the private channels it gave them.
-    crate::privacy::resync_if_private(&state, id).await?;
+    if has_private {
+        crate::privacy::publish_changed(&state, id).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -524,6 +528,7 @@ pub(crate) async fn assign(
     method: axum::http::Method,
     Path((id, member_id, role_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> ApiResult<Json<crate::members::MemberView>> {
+    let access_guard = state.realtime.access.write().await;
     let (server, access) = require(&state.db, id, user.id, Permission::ManageRoles).await?;
     let role = managed_role(&state, &access, id, role_id).await?;
     if role.id == id {
@@ -557,6 +562,7 @@ pub(crate) async fn assign(
             "Você só pode mudar os cargos de pessoas com cargos abaixo do seu.".into(),
         ));
     }
+    let tx = state.db.begin().await?;
     if method == axum::http::Method::PUT {
         member_role::Entity::insert(member_role::ActiveModel {
             server_id: Set(id),
@@ -572,13 +578,15 @@ pub(crate) async fn assign(
             .do_nothing()
             .to_owned(),
         )
-        .exec_without_returning(&state.db)
+        .exec_without_returning(&tx)
         .await?;
     } else {
         member_role::Entity::delete_by_id((id, member_id, role.id))
-            .exec(&state.db)
+            .exec(&tx)
             .await?;
     }
+    let has_private = crate::privacy::commit_access(&state, tx, id).await?;
+    drop(access_guard);
     let roles = roles_of(&state.db, id, member_id).await?;
     let view = crate::members::view(&state, &server, &member, person.into(), roles);
     state.realtime.publish_server(
@@ -586,7 +594,9 @@ pub(crate) async fn assign(
         serde_json::json!({ "type": "member.updated", "serverId": id, "member": view }),
     );
     // A role may open or close private channels to the person.
-    crate::privacy::resync_if_private(&state, id).await?;
+    if has_private {
+        crate::privacy::publish_changed(&state, id).await?;
+    }
     Ok(Json(view))
 }
 
