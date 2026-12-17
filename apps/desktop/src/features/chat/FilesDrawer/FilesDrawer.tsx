@@ -72,7 +72,7 @@ export function FilesDrawer({ onClose }: { onClose: () => void }) {
     </header>
 
     <section className={styles.filesUsage} aria-label={t("filesSpace")}>
-      <div><strong>{fileSize(used)}</strong><span>{t("filesUsedOf", { quota: fileSize(gallery?.quota || 1024 ** 3) })}</span></div>
+      <div><strong>{fileSize(used)}</strong><span>{gallery && t("filesUsedOf", { quota: fileSize(gallery.quota) })}</span></div>
       <div className={`${styles.usageBar} ${percent >= 90 ? "full" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} aria-label={t("filesUsed")}>
         <span style={{ width: `${percent}%` }} />
       </div>

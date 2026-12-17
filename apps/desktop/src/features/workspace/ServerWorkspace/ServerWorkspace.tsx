@@ -21,6 +21,7 @@ import { useRoles } from "@/hooks/useRoles";
 import { usePresenceStatus } from "@/hooks/usePresenceStatus";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useRealtime } from "@/hooks/useRealtime";
+import { useAccountSync } from "@/hooks/useAccountSync";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { isCompact, useCompact } from "@/hooks/useCompact";
 import { synced } from "@/lib/realtime";
@@ -263,9 +264,8 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       setParticipants(current => ({ ...current, [event.channelId]: event.participants }));
     }
     if (event.type === "user.updated") {
+      // The account's own profile follows in useAccountSync.
       setProfiles(current => ({ ...current, [event.user.id]: event.user }));
-      // The broadcast leaves out the e-mail address; keep the account's own.
-      if (event.user.id === user.id) onUserChange({ ...event.user, email: user.email });
     }
     if (event.type === "server.updated") {
       setServers(current => current.map(s => s.id === event.server.id ? { ...s, ...event.server } : s));
@@ -274,7 +274,10 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       removeServer(event.serverId, workspace.t(event.type === "server.deleted" ? "serverDeleted"
         : event.type === "server.banned" ? "serverBanned" : "serverLeft", { name: event.serverName }));
     }
-  }), [realtime.client, selected, user.id, onUserChange, removeServer, dropChannel]);
+  }), [realtime.client, selected, removeServer, dropChannel]);
+  useAccountSync(realtime.client, user, onUserChange);
+  // Screen sharing stays within the plan's size and frame rate.
+  useEffect(() => voice.setLimits(user.limits), [voice, user.limits]);
 
   useEffect(() => { if (realtime.status !== "connected") setParticipants({}); }, [realtime.status]);
 

@@ -1,8 +1,8 @@
 import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
-  Activity, AuthSession, Ban, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
+  Activity, AdminConfig, AuthSession, Ban, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
-  Friends, MessagePage, ProfileUpdate, Reaction, ReadState, InviteOptions, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
+  Friends, MessagePage, Plans, ProfileUpdate, ProUser, Reaction, ReadState, InviteOptions, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
 import { errors } from "@/locales/errors";
 
@@ -149,6 +149,18 @@ export const api = {
   discordLogin: (ticket: string) => request<AuthSession>("/auth/discord", { method: "POST", body: { ticket }, public: true }),
   me: (signal?: AbortSignal) => request<User>("/me", { signal }),
   updateProfile: (changes: ProfileUpdate) => request<User>("/me", { method: "PATCH", body: changes }),
+  /** The remote configuration: the limits of each plan. */
+  config: (signal?: AbortSignal) => request<{ plans: Plans }>("/config", { signal }),
+  /** Administrators only, like everything under /admin. */
+  adminConfig: (signal?: AbortSignal) => request<AdminConfig>("/admin/config", { signal }),
+  saveAdminPlans: (plans: Plans) => request<AdminConfig>("/admin/config/plans", { method: "PUT", body: plans }),
+  /** Accounts whose e-mail or name has `q`; without it, everyone granted Pro. */
+  adminUsers: (q?: string, signal?: AbortSignal) =>
+    request<ProUser[]>(`/admin/users${q ? `?${new URLSearchParams({ q })}` : ""}`, { signal }),
+  /** Grants Pro until `until` (ISO), or with no end date. */
+  grantPro: (userId: string, until: string | null) =>
+    request<ProUser>(`/admin/users/${encodeURIComponent(userId)}/pro`, { method: "PUT", body: { until } }),
+  revokePro: (userId: string) => request<ProUser>(`/admin/users/${encodeURIComponent(userId)}/pro`, { method: "DELETE" }),
   /** Everything kept about the account, to save as a JSON file. */
   exportData: () => request<Record<string, unknown>>("/me/export"),
   /** Deletes the account for good; refused while it owns a server with other people. */

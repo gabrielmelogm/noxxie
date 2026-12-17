@@ -83,6 +83,8 @@ export default {
   frameRate30Hint: "text and slides",
   frameRate60Hint: "videos and games",
   biggerUsesMore: "Higher quality and frame rates use more data.",
+  onlyPro: "Pro plan only",
+  proLimitHint: "On your plan, the screen goes up to {quality} at {fps} fps. Higher options come with the Pro plan.",
   shareComputerAudio: "Share computer audio",
   shareComputerAudioHint: "The call's audio is left out, so there's no echo.",
   drawOnScreen: "Drawing on the screen",

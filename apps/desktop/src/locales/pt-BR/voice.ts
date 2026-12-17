@@ -81,6 +81,8 @@ export default {
   frameRate30Hint: "textos e slides",
   frameRate60Hint: "vídeos e jogos",
   biggerUsesMore: "Qualidade e quadros maiores usam mais internet.",
+  onlyPro: "Só no plano Pro",
+  proLimitHint: "No seu plano, a tela vai até {quality} a {fps} fps. As opções maiores são do plano Pro.",
   shareComputerAudio: "Compartilhar o áudio do computador",
   shareComputerAudioHint: "O áudio da chamada fica de fora, sem eco.",
   drawOnScreen: "Desenho na tela",
