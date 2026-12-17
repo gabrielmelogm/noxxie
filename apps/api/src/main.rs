@@ -1,5 +1,7 @@
 use disc_api::{
+    app_links,
     discord::DiscordConfig,
+    fcm::{Fcm, FcmConfig},
     google::GoogleConfig,
     klipy::KlipyConfig,
     migration::Migrator,
@@ -127,6 +129,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => tracing::warn!(
             "Notificações push do iPhone desativadas: defina APNS_KEY_ID, APNS_TEAM_ID e APNS_KEY (ou APNS_KEY_PATH) com a chave .p8 do APNs."
         ),
+    }
+    match FcmConfig::from_env().map(Fcm::new) {
+        Some(Ok(fcm)) => {
+            tracing::info!("Notificações push do Android ativas (Firebase)");
+            state = state.with_fcm(fcm);
+        }
+        Some(Err(error)) => tracing::error!(error, "Notificações push do Android desativadas"),
+        None => tracing::warn!(
+            "Notificações push do Android desativadas: defina FCM_SERVICE_ACCOUNT (ou FCM_SERVICE_ACCOUNT_PATH), FCM_APP_ID e FCM_API_KEY com os dados do projeto no Firebase."
+        ),
+    }
+    match env::var("ANDROID_CERT_SHA256") {
+        Ok(list) if !list.trim().is_empty() => match app_links::statements(&list) {
+            Some(statements) => state = state.with_app_links(statements),
+            None => tracing::error!(
+                "ANDROID_CERT_SHA256 inválido: use as impressões SHA-256 (AA:BB:...) separadas por vírgula"
+            ),
+        },
+        _ => {}
     }
     match env::var("RELEASE_NOTIFY_TOKEN") {
         Ok(token) if !token.trim().is_empty() => {

@@ -117,14 +117,14 @@ impl Attachment {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MessageView {
-    id: String,
+    pub(crate) id: String,
     channel_id: Uuid,
     client_id: Uuid,
-    author: UserView,
-    content: String,
+    pub(crate) author: UserView,
+    pub(crate) content: String,
     created_at: chrono::DateTime<Utc>,
     /// When the author last changed the text.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,10 +133,10 @@ pub(crate) struct MessageView {
     #[serde(skip_serializing_if = "Option::is_none")]
     discord_id: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    attachments: Vec<Attachment>,
+    pub(crate) attachments: Vec<Attachment>,
     /// People mentioned as `<@id>` in the text, to show their names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    mentions: Vec<UserView>,
+    pub(crate) mentions: Vec<UserView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reactions: Vec<ReactionView>,
     /// The message this one answers.
@@ -539,6 +539,8 @@ pub(crate) async fn send(
         .filter(message::Column::ClientId.eq(input.client_id))
         .one(&tx)
         .await?;
+    // The app sent it again (it missed the answer): the phones already know.
+    let repeated = existing.is_some();
     let row = if let Some(existing) = existing {
         if existing.channel_id != id
             || existing.content != content
@@ -579,6 +581,9 @@ pub(crate) async fn send(
             )
             .await?
         }
+    }
+    if !repeated {
+        crate::push::message(&state, &channel, &view);
     }
     Ok(Json(view))
 }
