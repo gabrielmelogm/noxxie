@@ -51,11 +51,13 @@ impl MigrationTrait for ProPlan {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         // The Pro plan (see `plans.rs`): an admin grants it, optionally until
         // a date (`pro_until` null means no end), and the person chooses
-        // whether their profile shows the badge. `app_config` keeps the remote
+        // whether their profile shows the badge and where (`pro_badge_in`:
+        // `profile`, `messages`, `members`). `pro_since` is when the plan was
+        // granted, null without it. `app_config` keeps the remote
         // configuration edited in the admin tab, such as the limits of each
-        // plan; without a row the defaults in the code apply. Only new columns
-        // with defaults and a new table: the version still running during a
-        // deploy ignores them.
+        // plan and the price of Pro; without a row the defaults in the code
+        // apply. Only new columns with defaults and a new table: the version
+        // still running during a deploy ignores them.
         manager
             .get_connection()
             .execute_unprepared(
@@ -63,6 +65,8 @@ impl MigrationTrait for ProPlan {
             ALTER TABLE users ADD COLUMN pro boolean NOT NULL DEFAULT false;
             ALTER TABLE users ADD COLUMN pro_until timestamptz NULL;
             ALTER TABLE users ADD COLUMN show_pro_badge boolean NOT NULL DEFAULT true;
+            ALTER TABLE users ADD COLUMN pro_since timestamptz NULL;
+            ALTER TABLE users ADD COLUMN pro_badge_in text[] NOT NULL DEFAULT '{profile,messages}';
             CREATE TABLE app_config (
                 key text PRIMARY KEY,
                 value jsonb NOT NULL,
@@ -81,6 +85,8 @@ impl MigrationTrait for ProPlan {
             .execute_unprepared(
                 r#"
             DROP TABLE app_config;
+            ALTER TABLE users DROP COLUMN pro_badge_in;
+            ALTER TABLE users DROP COLUMN pro_since;
             ALTER TABLE users DROP COLUMN show_pro_badge;
             ALTER TABLE users DROP COLUMN pro_until;
             ALTER TABLE users DROP COLUMN pro;

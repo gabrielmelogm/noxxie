@@ -24,6 +24,9 @@ pub(crate) struct ProfileInput {
     /// Whether the profile shows the Pro badge while the plan is active.
     #[serde(rename = "showProBadge")]
     show_pro_badge: Option<bool>,
+    /// Where the badge shows: `profile`, `messages`, `members`.
+    #[serde(rename = "proBadgeIn")]
+    pro_badge_in: Option<Vec<String>>,
 }
 
 /// Languages the app is translated into.
@@ -133,6 +136,11 @@ pub(crate) async fn update(
     // either way; changing it may show or hide the badge for everyone.
     if let Some(show) = input.show_pro_badge {
         row.show_pro_badge = Set(show);
+        changed = true;
+    }
+    if let Some(places) = input.pro_badge_in {
+        let places = crate::plans::ProBadgePlace::from_input(&places)?;
+        row.pro_badge_in = Set(places.iter().map(|p| p.code().to_owned()).collect());
         changed = true;
     }
     // Private to the account: changing only the language tells no one.

@@ -1,9 +1,9 @@
-//! The admin tab: the limits of each plan (remote configuration, see
-//! [`crate::plans`]) and who has the Pro plan. Only the accounts whose e-mail
+//! The admin tab: the limits of each plan and the price of Pro (remote
+//! configuration, see [`crate::plans`]) and who has the Pro plan. Only the accounts whose e-mail
 //! address is in `ADMIN_EMAILS` may use it.
 
 use super::*;
-use crate::plans::{self, PlanName, Plans};
+use crate::plans::{self, PlanName, Plans, Pricing};
 use axum::extract::Query;
 use chrono::DateTime;
 use sea_orm::QuerySelect;
@@ -29,13 +29,16 @@ fn require_admin(state: &AppState, user: &UserView) -> ApiResult<()> {
 #[derive(Serialize)]
 pub(crate) struct ConfigView {
     plans: Plans,
+    pricing: Pricing,
 }
 
-/// The plans and their limits, for every signed-in app (the Pro labels on
-/// the options the person's plan does not reach).
+/// The plans, their limits and the price of Pro, for every signed-in app
+/// (the Pro labels on the options the person's plan does not reach, the
+/// subscription screens).
 pub(crate) async fn config(State(state): State<AppState>) -> ApiResult<Json<ConfigView>> {
     Ok(Json(ConfigView {
         plans: plans::plans(&state.db).await?,
+        pricing: plans::load_pricing(&state.db).await?.0,
     }))
 }
 
@@ -43,8 +46,22 @@ pub(crate) async fn config(State(state): State<AppState>) -> ApiResult<Json<Conf
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AdminConfigView {
     plans: Plans,
-    /// When an admin last saved them; null while the defaults apply.
+    pricing: Pricing,
+    /// When an admin last saved the plans or the price, the latest of the
+    /// two; null while the defaults apply.
     updated_at: Option<DateTime<Utc>>,
+}
+
+impl AdminConfigView {
+    async fn load(state: &AppState) -> ApiResult<Self> {
+        let (plans, plans_at) = plans::load(&state.db).await?;
+        let (pricing, pricing_at) = plans::load_pricing(&state.db).await?;
+        Ok(Self {
+            plans,
+            pricing,
+            updated_at: plans_at.max(pricing_at),
+        })
+    }
 }
 
 pub(crate) async fn get_config(
@@ -52,8 +69,7 @@ pub(crate) async fn get_config(
     Extension(user): Extension<UserView>,
 ) -> ApiResult<Json<AdminConfigView>> {
     require_admin(&state, &user)?;
-    let (plans, updated_at) = plans::load(&state.db).await?;
-    Ok(Json(AdminConfigView { plans, updated_at }))
+    Ok(Json(AdminConfigView::load(&state).await?))
 }
 
 /// Saves the limits of both plans; every open app reloads them.
@@ -64,15 +80,28 @@ pub(crate) async fn save_plans(
 ) -> ApiResult<Json<AdminConfigView>> {
     require_admin(&state, &user)?;
     input.validate()?;
-    let updated_at = plans::save(&state.db, &input, user.id).await?;
+    plans::save(&state.db, &input, user.id).await?;
     tracing::info!(admin = %user.id, "Limites dos planos atualizados");
     state
         .realtime
         .publish_all(json!({ "type": "config.updated" }));
-    Ok(Json(AdminConfigView {
-        plans: input,
-        updated_at: Some(updated_at),
-    }))
+    Ok(Json(AdminConfigView::load(&state).await?))
+}
+
+/// Saves the price of the Pro plan; every open app reloads it.
+pub(crate) async fn save_pricing(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserView>,
+    Json(input): Json<Pricing>,
+) -> ApiResult<Json<AdminConfigView>> {
+    require_admin(&state, &user)?;
+    input.validate()?;
+    plans::save_pricing(&state.db, &input, user.id).await?;
+    tracing::info!(admin = %user.id, "Preço do plano Pro atualizado");
+    state
+        .realtime
+        .publish_all(json!({ "type": "config.updated" }));
+    Ok(Json(AdminConfigView::load(&state).await?))
 }
 
 #[derive(Serialize)]
@@ -87,6 +116,8 @@ pub(crate) struct ProUser {
     /// The stored grant, even past its end date.
     pro: bool,
     pro_until: Option<DateTime<Utc>>,
+    /// When the plan was granted; null without it.
+    pro_since: Option<DateTime<Utc>>,
 }
 
 impl From<user::Model> for ProUser {
@@ -99,6 +130,7 @@ impl From<user::Model> for ProUser {
             avatar: user.avatar_url,
             pro: user.pro,
             pro_until: user.pro_until,
+            pro_since: user.pro_since,
         }
     }
 }
@@ -201,16 +233,23 @@ async fn set_pro(
     pro: bool,
     until: Option<DateTime<Utc>>,
 ) -> ApiResult<ProUser> {
-    if user::Entity::find_by_id(id).one(&state.db).await?.is_none() {
+    let Some(current) = user::Entity::find_by_id(id).one(&state.db).await? else {
         return Err(ApiError(
             StatusCode::NOT_FOUND,
             "Usuário não encontrado.".into(),
         ));
-    }
+    };
+    // A renewal keeps the date the plan started; a new grant starts now.
+    let since = match (pro, plans::plan_of(&current)) {
+        (false, _) => None,
+        (true, PlanName::Pro) => current.pro_since.or_else(|| Some(Utc::now())),
+        (true, PlanName::Free) => Some(Utc::now()),
+    };
     let row = user::ActiveModel {
         id: Set(id),
         pro: Set(pro),
         pro_until: Set(until),
+        pro_since: Set(since),
         ..Default::default()
     }
     .update(&state.db)

@@ -11,6 +11,12 @@ use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
 
 /// Key of the plan limits in `app_config`.
 const PLANS_KEY: &str = "plans";
+/// Key of the price of the Pro plan in `app_config`.
+const PRICING_KEY: &str = "pricing";
+/// Highest price of the Pro plan, in cents (R$ 1.000,00).
+const MAX_PRICE_CENTS: i64 = 100_000;
+/// Longest period of the Pro plan, in days.
+const MAX_PERIOD_DAYS: i64 = 365;
 /// The most storage a plan may give (100 GB).
 pub(crate) const MAX_STORAGE_BYTES: i64 = 100 * 1024 * 1024 * 1024;
 /// People in a voice room: calls are a P2P mesh, which does not hold more.
@@ -127,6 +133,111 @@ impl Plans {
     }
 }
 
+/// Currencies the price may be in; only Brazilian reais for now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Currency {
+    #[default]
+    #[serde(rename = "BRL")]
+    Brl,
+}
+
+/// The price of the Pro plan, shown on the subscription screens. There is no
+/// payment yet: while `checkout_available` is false the apps only announce it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Pricing {
+    pub price_cents: i64,
+    pub currency: Currency,
+    /// How long one payment lasts.
+    pub period_days: i64,
+    /// Whether the apps may offer the subscription.
+    pub checkout_available: bool,
+}
+
+impl Default for Pricing {
+    /// R$ 5,00 every 30 days, used while no admin has saved a price.
+    fn default() -> Self {
+        Self {
+            price_cents: 500,
+            currency: Currency::Brl,
+            period_days: 30,
+            checkout_available: false,
+        }
+    }
+}
+
+impl Pricing {
+    pub(crate) fn validate(&self) -> ApiResult<()> {
+        if !(1..=MAX_PRICE_CENTS).contains(&self.price_cents) {
+            return Err(ApiError::bad(
+                "O preço deve ficar entre R$ 0,01 e R$ 1.000,00.",
+            ));
+        }
+        if !(1..=MAX_PERIOD_DAYS).contains(&self.period_days) {
+            return Err(ApiError::bad("O período deve ser de 1 a 365 dias."));
+        }
+        Ok(())
+    }
+}
+
+/// Where the Pro badge shows to other people.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProBadgePlace {
+    /// The profile card.
+    Profile,
+    /// Beside the name on messages.
+    Messages,
+    /// The list of members of a server.
+    Members,
+}
+
+impl ProBadgePlace {
+    const ALL: [Self; 3] = [Self::Profile, Self::Messages, Self::Members];
+
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Profile => "profile",
+            Self::Messages => "messages",
+            Self::Members => "members",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|place| place.code() == value)
+    }
+
+    /// The places stored in `users.pro_badge_in`, in their fixed order.
+    /// Values this version does not know (saved by a newer one) are skipped.
+    pub(crate) fn from_stored(stored: &[String]) -> Vec<Self> {
+        let mut places: Vec<_> = stored.iter().filter_map(|v| Self::parse(v)).collect();
+        places.sort();
+        places.dedup();
+        places
+    }
+
+    /// The places a person chose: known values, each once, at most three.
+    /// Returns them in the fixed order (profile, messages, members) to store.
+    pub(crate) fn from_input(input: &[String]) -> ApiResult<Vec<Self>> {
+        let invalid =
+            || ApiError::bad("Escolha onde o selo aparece: perfil, mensagens ou lista de pessoas.");
+        if input.len() > Self::ALL.len() {
+            return Err(invalid());
+        }
+        let mut places = input
+            .iter()
+            .map(|v| Self::parse(v).ok_or_else(invalid))
+            .collect::<ApiResult<Vec<_>>>()?;
+        places.sort();
+        let count = places.len();
+        places.dedup();
+        if places.len() != count {
+            return Err(invalid());
+        }
+        Ok(places)
+    }
+}
+
 /// Whether a Pro grant holds now: no end date, or one still ahead.
 pub(crate) fn active(pro: bool, until: Option<DateTime<Utc>>) -> bool {
     pro && until.is_none_or(|until| until > Utc::now())
@@ -146,31 +257,75 @@ struct ConfigRow {
     updated_at: DateTime<Utc>,
 }
 
-/// The saved plans and when they were saved; the defaults (and no date)
-/// while there is no row. A row that no longer fits (saved by another
-/// version) also gives the defaults, and the detail goes to the log.
-pub(crate) async fn load(db: &impl ConnectionTrait) -> ApiResult<(Plans, Option<DateTime<Utc>>)> {
+/// One entry of the remote configuration, and when it was saved; the
+/// default (and no date) while there is no row. A row that no longer fits
+/// (saved by another version) also gives the default, and the detail goes to
+/// the log.
+async fn load_key<T: serde::de::DeserializeOwned + Default>(
+    db: &impl ConnectionTrait,
+    key: &str,
+    valid: impl Fn(&T) -> bool,
+) -> ApiResult<(T, Option<DateTime<Utc>>)> {
     let row = ConfigRow::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "SELECT value, updated_at FROM app_config WHERE key = $1",
-        [PLANS_KEY.into()],
+        [key.into()],
     ))
     .one(db)
     .await?;
     let Some(row) = row else {
-        return Ok((Plans::default(), None));
+        return Ok((T::default(), None));
     };
-    match serde_json::from_value::<Plans>(row.value) {
-        Ok(plans) if plans.validate().is_ok() => Ok((plans, Some(row.updated_at))),
+    match serde_json::from_value::<T>(row.value) {
+        Ok(value) if valid(&value) => Ok((value, Some(row.updated_at))),
         Ok(_) | Err(_) => {
-            tracing::error!("Configuração de planos inválida no banco; usando os padrões");
-            Ok((Plans::default(), Some(row.updated_at)))
+            tracing::error!(key, "Configuração inválida no banco; usando os padrões");
+            Ok((T::default(), Some(row.updated_at)))
         }
     }
 }
 
+/// Saves one entry of the remote configuration; returns when it was saved.
+async fn save_key(
+    db: &impl ConnectionTrait,
+    key: &str,
+    value: serde_json::Value,
+    by: Uuid,
+) -> ApiResult<DateTime<Utc>> {
+    #[derive(FromQueryResult)]
+    struct Saved {
+        updated_at: DateTime<Utc>,
+    }
+    let saved = Saved::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO app_config (key, value, updated_at, updated_by) VALUES ($1, $2, now(), $3) \
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, \
+         updated_by = EXCLUDED.updated_by RETURNING updated_at",
+        [key.into(), value.into(), by.into()],
+    ))
+    .one(db)
+    .await?
+    .ok_or_else(|| ApiError::internal("app_config sem retorno"))?;
+    Ok(saved.updated_at)
+}
+
+/// The saved plans and when they were saved.
+pub(crate) async fn load(db: &impl ConnectionTrait) -> ApiResult<(Plans, Option<DateTime<Utc>>)> {
+    load_key(db, PLANS_KEY, |plans: &Plans| plans.validate().is_ok()).await
+}
+
 pub(crate) async fn plans(db: &impl ConnectionTrait) -> ApiResult<Plans> {
     Ok(load(db).await?.0)
+}
+
+/// The saved price of the Pro plan and when it was saved.
+pub(crate) async fn load_pricing(
+    db: &impl ConnectionTrait,
+) -> ApiResult<(Pricing, Option<DateTime<Utc>>)> {
+    load_key(db, PRICING_KEY, |pricing: &Pricing| {
+        pricing.validate().is_ok()
+    })
+    .await
 }
 
 /// Saves validated plans; returns when they were saved.
@@ -181,21 +336,18 @@ pub(crate) async fn save(
 ) -> ApiResult<DateTime<Utc>> {
     plans.validate()?;
     let value = serde_json::to_value(plans).map_err(ApiError::internal)?;
-    #[derive(FromQueryResult)]
-    struct Saved {
-        updated_at: DateTime<Utc>,
-    }
-    let saved = Saved::find_by_statement(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO app_config (key, value, updated_at, updated_by) VALUES ($1, $2, now(), $3) \
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, \
-         updated_by = EXCLUDED.updated_by RETURNING updated_at",
-        [PLANS_KEY.into(), value.into(), by.into()],
-    ))
-    .one(db)
-    .await?
-    .ok_or_else(|| ApiError::internal("app_config sem retorno"))?;
-    Ok(saved.updated_at)
+    save_key(db, PLANS_KEY, value, by).await
+}
+
+/// Saves a validated price; returns when it was saved.
+pub(crate) async fn save_pricing(
+    db: &impl ConnectionTrait,
+    pricing: &Pricing,
+    by: Uuid,
+) -> ApiResult<DateTime<Utc>> {
+    pricing.validate()?;
+    let value = serde_json::to_value(pricing).map_err(ApiError::internal)?;
+    save_key(db, PRICING_KEY, value, by).await
 }
 
 /// The limits of this person's plan.
@@ -322,6 +474,55 @@ mod tests {
             Some(Utc::now() - chrono::Duration::seconds(1))
         ));
         assert!(!active(false, None));
+    }
+
+    #[test]
+    fn pricing_defaults_and_ranges() {
+        let pricing = Pricing::default();
+        assert!(pricing.validate().is_ok());
+        assert_eq!(
+            serde_json::to_value(pricing).unwrap(),
+            serde_json::json!({ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false })
+        );
+        let cases: [fn(&mut Pricing); 4] = [
+            |p| p.price_cents = 0,
+            |p| p.price_cents = MAX_PRICE_CENTS + 1,
+            |p| p.period_days = 0,
+            |p| p.period_days = MAX_PERIOD_DAYS + 1,
+        ];
+        for change in cases {
+            let mut invalid = pricing;
+            change(&mut invalid);
+            assert!(invalid.validate().is_err(), "{invalid:?}");
+        }
+        let edge = Pricing {
+            price_cents: MAX_PRICE_CENTS,
+            period_days: MAX_PERIOD_DAYS,
+            ..pricing
+        };
+        assert!(edge.validate().is_ok());
+        let usd = serde_json::json!({ "priceCents": 500, "currency": "USD", "periodDays": 30, "checkoutAvailable": false });
+        assert!(serde_json::from_value::<Pricing>(usd).is_err());
+    }
+
+    #[test]
+    fn badge_places_are_known_unique_and_ordered() {
+        let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        use ProBadgePlace::*;
+        assert_eq!(
+            ProBadgePlace::from_input(&strings(&["members", "profile"])).unwrap(),
+            vec![Profile, Members]
+        );
+        assert_eq!(ProBadgePlace::from_input(&[]).unwrap(), vec![]);
+        assert!(ProBadgePlace::from_input(&strings(&["profile", "profile"])).is_err());
+        assert!(ProBadgePlace::from_input(&strings(&["perfil"])).is_err());
+        assert!(
+            ProBadgePlace::from_input(&strings(&["profile", "messages", "members", "x"])).is_err()
+        );
+        assert_eq!(
+            ProBadgePlace::from_stored(&strings(&["messages", "future", "profile", "messages"])),
+            vec![Profile, Messages]
+        );
     }
 
     #[test]

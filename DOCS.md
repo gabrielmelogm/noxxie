@@ -329,10 +329,11 @@ ADMIN_EMAILS=ana@exemplo.com,bia@exemplo.com
 
 - Administradores são as contas cujo e-mail está em `ADMIN_EMAILS` (separados por vírgula, sem diferenciar maiúsculas). Sem a variável, ninguém vê a aba.
 - A API lê a configuração do banco a cada uso, sem cache, para as duas cores do deploy blue/green verem a mesma coisa.
-- `GET /api/me` traz `plan`, `proUntil`, `showProBadge`, `admin` e `limits` (os limites do plano da pessoa). `GET /api/config` devolve `{ plans }` para qualquer sessão.
-- Quem é Pro mostra o selo "Pro" no perfil (`pro: true` na visão pública), e pode escondê-lo com `PATCH /api/me` `{ "showProBadge": false }`.
-- Rotas de administração (403 para quem não é administrador): `GET /api/admin/config`, `PUT /api/admin/config/plans` (valores fora das faixas dão 400), `GET /api/admin/users?q=<e-mail ou nome>` (sem `q`, lista quem tem Pro), `PUT /api/admin/users/:id/pro` `{ "until": "<ISO>" | null }` e `DELETE /api/admin/users/:id/pro`.
-- Pelo tempo real, salvar os planos envia `config.updated` a todos, e conceder ou tirar o Pro envia `plan.updated` à pessoa e `user.updated` aos servidores dela.
+- O preço do Pro também fica em `app_config` (chave `pricing`): `{ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false }` é o padrão (R$ 5,00 a cada 30 dias). Enquanto `checkoutAvailable` for `false`, os apps só anunciam a assinatura ("em breve"); o Pro continua vindo do administrador.
+- `GET /api/me` traz `plan`, `proUntil`, `proSince` (quando o Pro foi concedido; renovar mantém a data), `showProBadge`, `proBadgeIn`, `admin` e `limits` (os limites do plano da pessoa). `GET /api/config` devolve `{ plans, pricing }` para qualquer sessão.
+- Quem é Pro mostra o selo "Pro" (`pro: true` na visão pública, com `proBadgeIn`: os lugares onde ele aparece, entre `profile`, `messages` e `members`; padrão perfil e mensagens). A pessoa esconde o selo com `PATCH /api/me` `{ "showProBadge": false }` e escolhe os lugares com `{ "proBadgeIn": ["profile", "members"] }`; sem nenhum lugar, o selo some. Os lugares ficam na coluna `users.pro_badge_in` (`text[]`).
+- Rotas de administração (403 para quem não é administrador): `GET /api/admin/config` (`{ plans, pricing, updatedAt }`), `PUT /api/admin/config/plans` e `PUT /api/admin/config/pricing` (valores fora das faixas dão 400), `GET /api/admin/users?q=<e-mail ou nome>` (sem `q`, lista quem tem Pro), `PUT /api/admin/users/:id/pro` `{ "until": "<ISO>" | null }` e `DELETE /api/admin/users/:id/pro`.
+- Pelo tempo real, salvar os planos ou o preço envia `config.updated` a todos, e conceder ou tirar o Pro envia `plan.updated` à pessoa e `user.updated` aos servidores dela.
 - Resolução e fps não podem ser impostos pela API, porque o vídeo vai direto entre os participantes: o app limita as opções. Pessoas e telas por sala, a API recusa (`voice.join` e `voice.state` respondem com um erro de tempo real).
 
 ## Executar no Windows

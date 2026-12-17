@@ -218,6 +218,10 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route("/config", get(admin::config))
         .route("/admin/config", get(admin::get_config))
         .route("/admin/config/plans", axum::routing::put(admin::save_plans))
+        .route(
+            "/admin/config/pricing",
+            axum::routing::put(admin::save_pricing),
+        )
         .route("/admin/users", get(admin::users))
         .route(
             "/admin/users/{id}/pro",
@@ -529,9 +533,12 @@ pub struct UserView {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
     /// The Pro badge: present only while the plan is active and the person
-    /// chose to show it.
+    /// chose to show it somewhere.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pro: bool,
+    /// Where the badge shows; sent only with `pro`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pro_badge_in: Option<Vec<plans::ProBadgePlace>>,
     /// The plan in effect (private, through [`OwnUserView`]).
     #[serde(skip)]
     pub plan: plans::PlanName,
@@ -539,6 +546,13 @@ pub struct UserView {
     pub pro_until: Option<chrono::DateTime<Utc>>,
     #[serde(skip)]
     pub show_pro_badge: bool,
+    /// When the Pro plan was granted (private).
+    #[serde(skip)]
+    pub pro_since: Option<chrono::DateTime<Utc>>,
+    /// Where the person chose to show the badge, even while it is hidden
+    /// (private).
+    #[serde(skip)]
+    pub badge_places: Vec<plans::ProBadgePlace>,
 }
 
 impl UserView {
@@ -557,6 +571,8 @@ impl UserView {
 impl From<user::Model> for UserView {
     fn from(user: user::Model) -> Self {
         let plan = plans::plan_of(&user);
+        let badge_places = plans::ProBadgePlace::from_stored(&user.pro_badge_in);
+        let pro = plan == plans::PlanName::Pro && user.show_pro_badge && !badge_places.is_empty();
         Self {
             id: user.id,
             email: user.email,
@@ -572,10 +588,13 @@ impl From<user::Model> for UserView {
             banner_still: user.banner_still,
             discord: None,
             removed: false,
-            pro: plan == plans::PlanName::Pro && user.show_pro_badge,
+            pro,
+            pro_badge_in: pro.then(|| badge_places.clone()),
             plan,
             pro_until: user.pro_until,
             show_pro_badge: user.show_pro_badge,
+            pro_since: user.pro_since,
+            badge_places,
         }
     }
 }
@@ -593,7 +612,12 @@ pub(crate) struct OwnUserView {
     plan: plans::PlanName,
     /// When the Pro plan ends; null without an end date or without Pro.
     pro_until: Option<chrono::DateTime<Utc>>,
+    /// When the Pro plan was granted; null without Pro.
+    pro_since: Option<chrono::DateTime<Utc>>,
     show_pro_badge: bool,
+    /// Where the badge shows, even while it is hidden.
+    #[serde(rename = "proBadgeIn")]
+    own_badge_in: Vec<plans::ProBadgePlace>,
     /// May use the admin tab (`ADMIN_EMAILS`).
     admin: bool,
     /// The limits of the plan in effect.
@@ -601,13 +625,18 @@ pub(crate) struct OwnUserView {
 }
 
 impl OwnUserView {
-    fn new(user: UserView, admin: bool, plans: &plans::Plans) -> Self {
+    fn new(mut user: UserView, admin: bool, plans: &plans::Plans) -> Self {
+        // The own `proBadgeIn` below always carries the places; the public
+        // one would repeat the key.
+        user.pro_badge_in = None;
         Self {
             email: user.email.clone(),
             language: user.language.clone(),
             plan: user.plan,
             pro_until: user.pro_until.filter(|_| user.plan == plans::PlanName::Pro),
+            pro_since: user.pro_since.filter(|_| user.plan == plans::PlanName::Pro),
             show_pro_badge: user.show_pro_badge,
+            own_badge_in: user.badge_places.clone(),
             admin,
             limits: plans.limits(user.plan),
             user,
@@ -1385,6 +1414,8 @@ mod tests {
             pro,
             pro_until: until,
             show_pro_badge: badge,
+            pro_since: None,
+            pro_badge_in: vec!["profile".into(), "messages".into()],
         };
         let badge = |model| {
             serde_json::to_value(UserView::from(model))
@@ -1401,6 +1432,34 @@ mod tests {
         );
         let expired = UserView::from(row(true, Some(Utc::now() - Duration::days(1)), true));
         assert_eq!(expired.plan, plans::PlanName::Free);
+        // The places go with the badge, and no place means no badge.
+        let public = serde_json::to_value(UserView::from(row(true, None, true))).unwrap();
+        assert_eq!(
+            public["proBadgeIn"],
+            serde_json::json!(["profile", "messages"])
+        );
+        let hidden = serde_json::to_value(UserView::from(row(true, None, false))).unwrap();
+        assert!(hidden.get("proBadgeIn").is_none(), "{hidden}");
+        let nowhere = user::Model {
+            pro_badge_in: vec![],
+            ..row(true, None, true)
+        };
+        let nowhere = serde_json::to_value(UserView::from(nowhere)).unwrap();
+        assert!(nowhere.get("pro").is_none(), "{nowhere}");
+        // The own view always says where, once.
+        let own = OwnUserView::new(
+            UserView::from(row(true, None, true)),
+            false,
+            &Default::default(),
+        );
+        let text = serde_json::to_string(&own).unwrap();
+        assert_eq!(text.matches("\"proBadgeIn\"").count(), 1, "{text}");
+        let own = serde_json::to_value(own).unwrap();
+        assert_eq!(
+            own["proBadgeIn"],
+            serde_json::json!(["profile", "messages"])
+        );
+        assert_eq!(own["proSince"], serde_json::Value::Null);
         let state = AppState::new(
             DatabaseConnection::Disconnected,
             "https://noxxie.example".into(),

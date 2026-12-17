@@ -2923,7 +2923,9 @@ async fn profile_editing_and_global_search() {
         "language",
         "plan",
         "proUntil",
+        "proSince",
         "showProBadge",
+        "proBadgeIn",
         "admin",
         "limits",
     ] {
@@ -8462,7 +8464,7 @@ async fn pro_plan_and_remote_configuration() {
         .await
         .unwrap();
     Migrator::up(&db, None).await.unwrap();
-    db.execute_unprepared("DELETE FROM app_config WHERE key = 'plans'")
+    db.execute_unprepared("DELETE FROM app_config WHERE key IN ('plans', 'pricing')")
         .await
         .unwrap();
     let suffix = Uuid::new_v4().simple().to_string();
@@ -8510,9 +8512,15 @@ async fn pro_plan_and_remote_configuration() {
         json!({ "screenMaxHeight": 720, "screenMaxFps": 30, "storageBytes": 524288000u64, "roomCapacity": 10, "roomScreens": 2 })
     );
     assert!(me.get("pro").is_none(), "{me}");
+    assert_eq!(me["proSince"], Value::Null);
+    assert_eq!(me["proBadgeIn"], json!(["profile", "messages"]));
     let (status, config) = call(&app, "GET", "/config", Some(&ana), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(config["plans"]["pro"]["storageBytes"], 5368709120u64);
+    assert_eq!(
+        config["pricing"],
+        json!({ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false })
+    );
     assert_eq!(
         call(&app, "GET", "/config", None, None).await.0,
         StatusCode::UNAUTHORIZED
@@ -8524,6 +8532,11 @@ async fn pro_plan_and_remote_configuration() {
     for (method, path, body) in [
         ("GET", "/admin/config".to_owned(), None),
         ("PUT", "/admin/config/plans".to_owned(), Some(plans.clone())),
+        (
+            "PUT",
+            "/admin/config/pricing".to_owned(),
+            Some(config["pricing"].clone()),
+        ),
         ("GET", "/admin/users".to_owned(), None),
         ("GET", "/admin/users?q=ana".to_owned(), None),
         (
@@ -8546,6 +8559,7 @@ async fn pro_plan_and_remote_configuration() {
     let (status, saved) = call(&app, "GET", "/admin/config", Some(&admin), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["plans"], plans);
+    assert_eq!(saved["pricing"], config["pricing"]);
     assert_eq!(saved["updatedAt"], Value::Null);
 
     // Values out of range are refused.
@@ -8583,8 +8597,60 @@ async fn pro_plan_and_remote_configuration() {
         Value::Null
     );
 
-    // Saving tells every open app.
+    // The price of Pro: out of range is refused, saving tells every app.
+    for (field, value) in [
+        ("priceCents", json!(0)),
+        ("priceCents", json!(100001)),
+        ("periodDays", json!(0)),
+        ("periodDays", json!(366)),
+    ] {
+        let mut invalid = config["pricing"].clone();
+        invalid[field] = value.clone();
+        let (status, body) = call(
+            &app,
+            "PUT",
+            "/admin/config/pricing",
+            Some(&admin),
+            Some(invalid),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}={value}: {body}");
+        assert!(body["error"].is_string());
+    }
+    // Only reais for now; another currency does not even parse.
+    let mut dollars = config["pricing"].clone();
+    dollars["currency"] = json!("USD");
+    let (status, body) = call(
+        &app,
+        "PUT",
+        "/admin/config/pricing",
+        Some(&admin),
+        Some(dollars),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "Requisição inválida.");
     let (mut bia_ws, _) = socket(&ws_url, &bia).await;
+    let pricing = json!({ "priceCents": 990, "currency": "BRL", "periodDays": 31, "checkoutAvailable": true });
+    let (status, saved) = call(
+        &app,
+        "PUT",
+        "/admin/config/pricing",
+        Some(&admin),
+        Some(pricing.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["pricing"], pricing);
+    assert_eq!(saved["plans"], plans);
+    assert!(saved["updatedAt"].is_string());
+    event(&mut bia_ws, "config.updated").await;
+    assert_eq!(
+        call(&app, "GET", "/config", Some(&bia), None).await.1["pricing"],
+        pricing
+    );
+
+    // Saving the plans tells every open app.
     let mut changed = plans.clone();
     changed["free"]["storageBytes"] = json!(1024);
     changed["free"]["roomCapacity"] = json!(2);
@@ -8727,13 +8793,35 @@ async fn pro_plan_and_remote_configuration() {
     assert_eq!(granted["plan"], "pro");
     assert_eq!(granted["pro"], true);
     assert!(granted["proUntil"].is_string());
+    let since = granted["proSince"].clone();
+    assert!(since.is_string(), "{granted}");
     event(&mut ana_ws, "plan.updated").await;
     let updated = event(&mut bia_ws, "user.updated").await;
     assert_eq!(updated["user"]["id"], ana_id);
     assert_eq!(updated["user"]["pro"], true);
+    assert_eq!(
+        updated["user"]["proBadgeIn"],
+        json!(["profile", "messages"])
+    );
     let (_, me) = call(&app, "GET", "/me", Some(&ana), None).await;
     assert_eq!(me["plan"], "pro");
     assert!(me["proUntil"].is_string());
+    assert_eq!(me["proSince"], since);
+    assert_eq!(me["proBadgeIn"], json!(["profile", "messages"]));
+    // A renewal keeps the date the plan started.
+    let (status, renewed) = call(
+        &app,
+        "PUT",
+        &format!("/admin/users/{ana_id}/pro"),
+        Some(&admin),
+        Some(json!({ "until": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renewed}");
+    assert_eq!(renewed["proSince"], since);
+    assert_eq!(renewed["proUntil"], Value::Null);
+    event(&mut ana_ws, "plan.updated").await;
+    event(&mut bia_ws, "user.updated").await;
     assert_eq!(me["limits"]["storageBytes"], 5368709120u64);
     assert_eq!(me["limits"]["screenMaxHeight"], 1080);
     assert_eq!(me["pro"], true);
@@ -8744,6 +8832,71 @@ async fn pro_plan_and_remote_configuration() {
         async move { call(&app, "GET", &path, Some(&token), None).await.1 }
     };
     assert_eq!(profile(bia.clone()).await["user"]["pro"], true);
+    assert_eq!(
+        profile(bia.clone()).await["user"]["proBadgeIn"],
+        json!(["profile", "messages"])
+    );
+    // Where the badge shows: known places, each once.
+    for invalid in [
+        json!(["perfil"]),
+        json!(["profile", "profile"]),
+        json!(["profile", "messages", "members", "profile"]),
+    ] {
+        let (status, body) = call(
+            &app,
+            "PATCH",
+            "/me",
+            Some(&ana),
+            Some(json!({ "proBadgeIn": invalid })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+        assert_eq!(
+            body["error"],
+            "Escolha onde o selo aparece: perfil, mensagens ou lista de pessoas."
+        );
+    }
+    let (status, places) = call(
+        &app,
+        "PATCH",
+        "/me",
+        Some(&ana),
+        Some(json!({ "proBadgeIn": ["members", "profile"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{places}");
+    assert_eq!(places["proBadgeIn"], json!(["profile", "members"]));
+    assert_eq!(
+        event(&mut bia_ws, "user.updated").await["user"]["proBadgeIn"],
+        json!(["profile", "members"])
+    );
+    assert_eq!(
+        profile(bia.clone()).await["user"]["proBadgeIn"],
+        json!(["profile", "members"])
+    );
+    // Nowhere: no badge at all, but the account keeps the choice.
+    let (_, nowhere) = call(
+        &app,
+        "PATCH",
+        "/me",
+        Some(&ana),
+        Some(json!({ "proBadgeIn": [] })),
+    )
+    .await;
+    assert_eq!(nowhere["proBadgeIn"], json!([]));
+    assert!(nowhere.get("pro").is_none(), "{nowhere}");
+    let gone = event(&mut bia_ws, "user.updated").await;
+    assert!(gone["user"].get("pro").is_none(), "{gone}");
+    assert!(gone["user"].get("proBadgeIn").is_none(), "{gone}");
+    call(
+        &app,
+        "PATCH",
+        "/me",
+        Some(&ana),
+        Some(json!({ "proBadgeIn": ["profile", "messages"] })),
+    )
+    .await;
+    event(&mut bia_ws, "user.updated").await;
     let (status, hidden) = call(
         &app,
         "PATCH",
@@ -8847,13 +9000,14 @@ async fn pro_plan_and_remote_configuration() {
         (revoked["pro"].clone(), revoked["plan"].clone()),
         (json!(false), json!("free"))
     );
+    assert_eq!(revoked["proSince"], Value::Null);
     event(&mut ana_ws, "plan.updated").await;
     let (_, me) = call(&app, "GET", "/me", Some(&ana), None).await;
     assert_eq!(me["plan"], "free");
     assert_eq!(me["limits"]["storageBytes"], 1024);
 
     // Back to the defaults for the other tests.
-    db.execute_unprepared("DELETE FROM app_config WHERE key = 'plans'")
+    db.execute_unprepared("DELETE FROM app_config WHERE key IN ('plans', 'pricing')")
         .await
         .unwrap();
 }

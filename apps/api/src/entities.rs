@@ -33,6 +33,10 @@ pub mod user {
         pub pro_until: Option<DateTimeUtc>,
         /// Whether the profile shows the Pro badge while the plan is active.
         pub show_pro_badge: bool,
+        /// When the Pro plan was granted; null without Pro.
+        pub pro_since: Option<DateTimeUtc>,
+        /// Where the badge shows (`profile`, `messages`, `members`).
+        pub pro_badge_in: Vec<String>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}

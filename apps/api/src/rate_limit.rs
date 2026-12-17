@@ -108,9 +108,9 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("POST", "/channels/{id}/read") => per(120, 60),
         // Registering an iPhone writes a row; the app does it once per launch.
         ("PUT", "/push/devices") | ("DELETE", "/push/devices/{token}") => per(10, 60),
-        // Admin tab (see `admin.rs`): saving the plans reaches every open
+        // Admin tab (see `admin.rs`): saving the plans or the price reaches every open
         // app; granting or taking Pro reaches the person's servers.
-        ("PUT", "/admin/config/plans") => per(10, 60),
+        ("PUT", "/admin/config/plans" | "/admin/config/pricing") => per(10, 60),
         ("GET", "/admin/users") => per(30, 60),
         ("PUT" | "DELETE", "/admin/users/{id}/pro") => per(20, 60),
         // A guessed bearer token would publish a fake update notice.
@@ -376,6 +376,7 @@ mod tests {
             (Method::PUT, "/api/push/devices"),
             (Method::DELETE, "/api/push/devices/{token}"),
             (Method::PUT, "/api/admin/config/plans"),
+            (Method::PUT, "/api/admin/config/pricing"),
             (Method::GET, "/api/admin/users"),
             (Method::PUT, "/api/admin/users/{id}/pro"),
             (Method::DELETE, "/api/admin/users/{id}/pro"),
