@@ -18,4 +18,9 @@ export default {
   errorPttPortalUnavailable: "The system doesn't offer global shortcuts. The shortcut only works while noxxie is focused.",
   errorPttNotConfirmed: "The shortcut wasn't confirmed in the system. It only works while noxxie is focused.",
   errorPttRefused: "The system refused the shortcut. Try another key.",
+  errorMediaKindInvalid: "Invalid device type.",
+  errorMediaPermissionFailed: "Couldn't ask the system for permission.",
+  errorPrivacySettingsFailed: "Couldn't open System Settings.",
+  errorPrivacySettingsUnsupported: "The app can only open the privacy settings on macOS.",
+  errorScreenCaptureDenied: "macOS blocked screen recording for noxxie. Allow it in System Settings › Privacy & Security › Screen & System Audio Recording.",
 } satisfies Translation<typeof pt>;

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "noxxie",
+        "width": 1280,
+        "height": 940,
+        "minWidth": 800,
+        "minHeight": 650,
+        "center": true,
+        "useHttpsScheme": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#1b1b1b",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ]
+  }
+}

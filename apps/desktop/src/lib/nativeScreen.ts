@@ -13,8 +13,10 @@ let current: { onTaken: () => void } | null = null;
 
 /**
  * Screen captured by the native engine (Linux: ScreenCast portal + PipeWire;
- * Windows: Windows.Graphics.Capture). Frames are JPEG images pulled from
- * Rust, drawn like the native camera.
+ * Windows: Windows.Graphics.Capture; macOS: ScreenCaptureKit). Frames are
+ * JPEG images pulled from Rust, drawn like the native camera; Windows and
+ * macOS send them through a canvas capture (`screenTrack`), which checks
+ * that the webview has `captureStream`.
  */
 export const nativeScreen = {
   supported: async () => isTauri() && (await invoke<boolean>("screen_native").catch(() => false)),
@@ -27,7 +29,8 @@ export const nativeScreen = {
   /**
    * The computer's audio for a shared screen, minus what this app plays (no
    * echo of the call). Each message is 20 ms of 48 kHz stereo, interleaved
-   * `f32`. Rejects with a message where the system cannot capture it.
+   * `f32`. Rejects with a message where the system cannot capture it
+   * (`screen_capture_denied` when macOS denies Screen Recording).
    */
   audio: {
     start(onAudio: (samples: Float32Array) => void) {

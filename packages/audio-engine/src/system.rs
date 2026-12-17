@@ -6,6 +6,8 @@
 //! - Windows: WASAPI process loopback excluding our WebView2 browser
 //!   process and its children, among them the audio service that plays the
 //!   call (see `system_windows::excluded_process`).
+//! - macOS: an audio-only ScreenCaptureKit stream of the whole system, with
+//!   this app's own audio excluded (macOS 14 and later).
 //! - Linux: one PulseAudio monitor per playback stream of other applications,
 //!   mixed together (what pavucontrol does for its per-stream meters).
 //!
@@ -30,7 +32,7 @@ pub type ChunkSink = Box<dyn FnMut(&[f32]) + Send>;
 /// Whether this build can capture the computer's audio at all (the system
 /// may still refuse at runtime, with a message saying why).
 pub const fn supported() -> bool {
-    cfg!(any(windows, target_os = "linux"))
+    cfg!(any(windows, target_os = "linux", target_os = "macos"))
 }
 
 /// A running capture; dropping it stops it.
@@ -39,6 +41,8 @@ pub struct SystemAudio {
     _capture: crate::system_windows::Capture,
     #[cfg(target_os = "linux")]
     _capture: crate::system_pulse::Capture,
+    #[cfg(target_os = "macos")]
+    _capture: crate::system_sck::Capture,
 }
 
 impl SystemAudio {
@@ -56,17 +60,59 @@ impl SystemAudio {
         })
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    pub fn start(sink: impl FnMut(&[f32]) + Send + 'static) -> Result<Self, String> {
+        Ok(Self {
+            _capture: crate::system_sck::Capture::start(Box::new(sink))?,
+        })
+    }
+
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     pub fn start(_sink: impl FnMut(&[f32]) + Send + 'static) -> Result<Self, String> {
         Err("A captura do áudio do computador não está disponível neste sistema.".into())
     }
 }
 
+/// Appends planar audio (one slice per channel, as Core Audio hands
+/// non-interleaved buffers) to `out` as interleaved stereo: mono is copied
+/// to both sides, channels past the second are dropped, and a channel
+/// shorter than the others cuts every channel to its length.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn planar_to_stereo(planes: &[&[f32]], out: &mut Vec<f32>) {
+    let (left, right) = match planes {
+        [] => return,
+        [mono] => (*mono, *mono),
+        [left, right, ..] => (*left, *right),
+    };
+    let frames = left.len().min(right.len());
+    out.reserve(frames * CHANNELS);
+    for (&l, &r) in left[..frames].iter().zip(&right[..frames]) {
+        out.extend_from_slice(&[l, r]);
+    }
+}
+
+/// Appends interleaved audio with any number of channels to `out` as
+/// interleaved stereo, like [`planar_to_stereo`]. A trailing partial frame
+/// is dropped.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn interleaved_to_stereo(samples: &[f32], channels: usize, out: &mut Vec<f32>) {
+    if channels == 0 {
+        return;
+    }
+    let frames = samples.chunks_exact(channels);
+    out.reserve(frames.len() * CHANNELS);
+    for frame in frames {
+        let left = frame[0];
+        let right = *frame.get(1).unwrap_or(&left);
+        out.extend_from_slice(&[left, right]);
+    }
+}
+
 /// Silence is added once nothing arrived for this long...
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 const GAP: Duration = Duration::from_millis(60);
 /// ...and the clock is re-anchored when real audio runs this far ahead of it.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 const AHEAD: Duration = Duration::from_millis(100);
 
 fn frames(duration: Duration) -> u64 {
@@ -75,7 +121,7 @@ fn frames(duration: Duration) -> u64 {
 
 /// Turns irregular captured audio into steady chunks, filling silence while
 /// nothing plays.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(crate) struct Pacer {
     sink: ChunkSink,
     pending: Vec<f32>,
@@ -84,7 +130,7 @@ pub(crate) struct Pacer {
     sent: u64,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 impl Pacer {
     pub fn new(sink: ChunkSink, now: Instant) -> Self {
         Self {
@@ -287,6 +333,47 @@ mod tests {
         let count = chunks.lock().unwrap().len();
         // Silence fills in while nothing plays: about 50 chunks in 500 ms.
         assert!((35..=60).contains(&count), "{count} chunks");
+    }
+
+    #[test]
+    fn interleaves_planar_stereo() {
+        let mut out = vec![9.0];
+        planar_to_stereo(&[&[0.1, 0.2, 0.3], &[-0.1, -0.2, -0.3]], &mut out);
+        assert_eq!(out, [9.0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3]);
+    }
+
+    #[test]
+    fn planar_mono_goes_to_both_sides() {
+        let mut out = Vec::new();
+        planar_to_stereo(&[&[0.5, -0.5]], &mut out);
+        assert_eq!(out, [0.5, 0.5, -0.5, -0.5]);
+    }
+
+    #[test]
+    fn planar_keeps_the_first_two_channels_and_the_shortest_length() {
+        let mut out = Vec::new();
+        planar_to_stereo(&[&[1.0, 2.0, 3.0], &[4.0, 5.0], &[7.0, 8.0, 9.0]], &mut out);
+        assert_eq!(out, [1.0, 4.0, 2.0, 5.0]);
+        out.clear();
+        planar_to_stereo(&[], &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn interleaved_audio_becomes_stereo() {
+        let mut out = Vec::new();
+        interleaved_to_stereo(&[0.1, 0.2, 0.3, 0.4], 2, &mut out);
+        assert_eq!(out, [0.1, 0.2, 0.3, 0.4]);
+        out.clear();
+        interleaved_to_stereo(&[0.1, 0.2], 1, &mut out);
+        assert_eq!(out, [0.1, 0.1, 0.2, 0.2]);
+        out.clear();
+        // Six channels, plus a partial frame that is dropped.
+        interleaved_to_stereo(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], 6, &mut out);
+        assert_eq!(out, [1.0, 2.0]);
+        out.clear();
+        interleaved_to_stereo(&[1.0], 0, &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

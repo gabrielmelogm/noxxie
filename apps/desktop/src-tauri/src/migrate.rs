@@ -39,7 +39,12 @@ fn bases() -> Vec<PathBuf> {
             .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
             .collect()
     }
-    #[cfg(not(windows))]
+    // Disc Voice never shipped for macOS: there is nothing to bring over.
+    #[cfg(target_os = "macos")]
+    {
+        Vec::new()
+    }
+    #[cfg(target_os = "linux")]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let xdg = |name: &str, fallback: &str| {

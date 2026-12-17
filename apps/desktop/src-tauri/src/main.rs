@@ -1,16 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod app;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod browser;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod call;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod camera;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod discord_rpc;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod game_overlay;
 #[cfg(target_os = "linux")]
 mod gnome_shell;
@@ -20,25 +20,29 @@ mod kwin;
 mod layer_shell;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(desktop_app)]
+mod media_permission;
+#[cfg(desktop_app)]
 mod migrate;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod notify;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod overlay;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod pip;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod ptt;
 #[cfg(target_os = "linux")]
 mod pushed_frames;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod room_chat;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod screen;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod sounds;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 mod tray;
 #[cfg(windows)]
 mod webview2;
@@ -47,7 +51,7 @@ mod x11_windows;
 #[cfg(target_os = "linux")]
 mod xwayland_overlay;
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(desktop_app)]
 fn main() {
     #[cfg(target_os = "linux")]
     linux::use_bundled_fonts();
@@ -61,8 +65,8 @@ fn main() {
     app::run();
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(desktop_app))]
 fn main() {
-    eprintln!("noxxie está disponível somente para Windows e Linux.");
+    eprintln!("noxxie está disponível somente para Windows, Linux e macOS.");
     std::process::exit(1);
 }

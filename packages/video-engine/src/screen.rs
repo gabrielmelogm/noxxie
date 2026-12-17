@@ -3,7 +3,7 @@
 //!
 //! Unlike cameras there is nothing to enumerate: the system shows its own
 //! picker (the ScreenCast portal on Linux, `GraphicsCapturePicker` on
-//! Windows) when a capture starts, so a
+//! Windows, `SCContentSharingPicker` on macOS) when a capture starts, so a
 //! backend only opens captures. Frames reach the UI as JPEG images through
 //! the same [`FrameSink`] the camera uses, so both previews share one path.
 
@@ -153,7 +153,7 @@ pub trait ScreenBackend {
 }
 
 /// Lets through at most one frame per `interval` on average. Screen casts
-/// (PipeWire, Windows.Graphics.Capture) send frames when the screen changes, at up to the display's refresh
+/// (PipeWire, Windows.Graphics.Capture, ScreenCaptureKit) send frames when the screen changes, at up to the display's refresh
 /// rate, so a 144 Hz monitor must not cost 144 encodes per second.
 pub(crate) struct Throttle {
     interval: Duration,
@@ -220,6 +220,12 @@ impl ScreenEngine {
     #[cfg(target_os = "linux")]
     pub fn new() -> Result<Self, String> {
         Self::with_backend(crate::screencast::ScreenCastBackend::new)
+    }
+
+    /// Starts the worker with ScreenCaptureKit (macOS 14+).
+    #[cfg(target_os = "macos")]
+    pub fn new() -> Result<Self, String> {
+        Self::with_backend(crate::sck::SckBackend::new)
     }
 
     /// Starts the worker with Windows.Graphics.Capture. `owner` is the HWND

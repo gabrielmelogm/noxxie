@@ -21,6 +21,12 @@ const MESSAGES = {
   ptt_portal_unavailable: "errorPttPortalUnavailable",
   ptt_not_confirmed: "errorPttNotConfirmed",
   ptt_refused: "errorPttRefused",
+  media_kind_invalid: "errorMediaKindInvalid",
+  media_permission_failed: "errorMediaPermissionFailed",
+  privacy_settings_failed: "errorPrivacySettingsFailed",
+  privacy_settings_unsupported: "errorPrivacySettingsUnsupported",
+  // macOS: the screen engines' rejection when Screen Recording is denied.
+  screen_capture_denied: "errorScreenCaptureDenied",
 } as const;
 
 export function isNativeErrorCode(cause: unknown): cause is keyof typeof MESSAGES {

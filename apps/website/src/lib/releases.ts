@@ -18,16 +18,17 @@ export const DOWNLOADS = {
   deb: "noxxie_amd64.deb",
   rpm: "noxxie_x86_64.rpm",
   flatpak: "noxxie_x86_64.flatpak",
-  mac: "noxxie_x64.dmg",
+  mac: "noxxie_universal.dmg",
 } as const;
 
-/** Names used before the rename to noxxie, served until a noxxie release is uploaded. */
+/** Older object names, served until their replacements are uploaded. */
 const LEGACY_DOWNLOADS: Partial<Record<keyof typeof DOWNLOADS, string>> = {
   windows: "DiscVoice-Setup.exe",
   appimage: "DiscVoice_x86_64.AppImage",
   deb: "DiscVoice_amd64.deb",
   rpm: "DiscVoice_x86_64.rpm",
   flatpak: "DiscVoice_x86_64.flatpak",
+  mac: "noxxie_x64.dmg",
 };
 
 export type Download = keyof typeof DOWNLOADS;
@@ -57,19 +58,14 @@ function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store" } });
 }
 
-/**
- * Where a download goes while the bucket lacks it: the GitHub releases page,
- * or for the macOS beta (built outside the release workflow, not in the
- * bucket yet) its file in the release that has it.
- */
+/** The original Intel beta is still on GitHub even if neither DMG is in the bucket. */
 const FALLBACKS: Partial<Record<Download, string>> = {
   mac: `${RELEASES_PAGE}/download/v0.1.0-beta.8/noxxie_0.1.0-beta.8_x64.dmg`,
 };
 
 /**
- * Redirects to a signed link for the file, or to its fallback (the GitHub
- * releases page) when the bucket is not configured or the file was not
- * uploaded yet (a package that a release before it did not have).
+ * Redirects to a signed link for the file, or to its GitHub fallback when
+ * no matching file can be served from the bucket.
  */
 export async function redirectToDownload(download: Download): Promise<Response> {
   const fallback = FALLBACKS[download] ?? RELEASES_PAGE;

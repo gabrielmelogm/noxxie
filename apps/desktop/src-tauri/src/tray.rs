@@ -3,14 +3,19 @@
 //! The menu opens the window or one of the recently used servers, mutes or unmutes the
 //! microphone during a call, and quits for real. On Windows a left click also brings the
 //! window back; AppIndicator (Linux) has no click events and opens the menu on any click,
-//! and shows no tooltip. The icon gets a green dot while the user is in a call. The page
+//! and shows no tooltip; on macOS any click opens the menu, as in the other apps of the
+//! menu bar. The icon gets a green dot while the user is in a call. The page
 //! tells this module what to show (`set_tray_status`) and acts on the `tray-*` events it
 //! emits. The page also sends the menu's texts in the app language (`set_tray_labels`); until
 //! then they are in Portuguese.
 //!
 //! On Linux the icon needs the AppIndicator library and a panel that shows tray icons
 //! (GNOME only does with the AppIndicator extension). Without them closing the window
-//! quits, as there would be no way back to a hidden one.
+//! quits, as there would be no way back to a hidden one. On macOS the icon sits in the
+//! menu bar as a template image (the system tints it for a light or dark bar), made from
+//! the app icon's glyph. A template cannot be colored, so during a call the menu bar shows
+//! the colored app icon with the green dot instead. Closing the window there always hides
+//! it: the Dock icon brings it back (`RunEvent::Reopen`, app.rs).
 
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,7 +58,8 @@ struct Shown {
     labels: TrayLabels,
 }
 
-#[cfg(windows)]
+/// Windows and macOS always have a tray (the notification area, the menu bar).
+#[cfg(any(windows, target_os = "macos"))]
 mod platform {
     pub fn can_build() -> bool {
         true
@@ -67,6 +73,10 @@ mod platform {
         None
     }
 }
+
+/// macOS opens the menu on a left click too, as every menu bar item does; elsewhere a
+/// left click brings the window back (AppIndicator opens the menu on any click anyway).
+const MENU_ON_LEFT_CLICK: bool = cfg!(target_os = "macos");
 
 #[cfg(target_os = "linux")]
 mod platform {
@@ -128,8 +138,13 @@ fn available<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.tray_by_id(TRAY_ID).is_some() && platform::shows_icons()
 }
 
-/// Whether closing this window should hide it in the tray instead of quitting.
+/// Whether closing this window should hide it in the tray instead of quitting. On macOS
+/// it always does: the app stays in the Dock, which brings the window back, and Quit
+/// (⌘Q, the app menu, the tray menu) exits.
 pub fn hides_on_close<R: Runtime>(window: &Window<R>) -> bool {
+    if cfg!(target_os = "macos") {
+        return true;
+    }
     window
         .try_state::<TrayState>()
         .is_some_and(|state| state.close_to_tray.load(Ordering::Relaxed))
@@ -322,6 +337,76 @@ fn icon(in_call: bool) -> tauri::Result<Image<'static>> {
     ))
 }
 
+/// The app icon in a larger size, for the menu bar glyph (drawn 18 points high, so 36 or
+/// more pixels on a Retina display).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const TEMPLATE_SOURCE: &[u8] = include_bytes!("../icons/128x128.png");
+
+/// A menu bar template from the app icon: the light strokes of its glyph become opaque
+/// black and its dark square becomes transparent, then the picture is cropped to the
+/// glyph with a small margin. macOS draws only the alpha of a template, in the bar's color.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn template_glyph(rgba: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
+    // The icon's background (#1b1b1b) has this luma; brighter pixels belong to the glyph.
+    const BACKGROUND: f32 = 27.0;
+    let mut alpha = vec![0u8; (width * height) as usize];
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y * width + x) * 4) as usize;
+            let [r, g, b, a] = [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]];
+            let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+            let strength = ((luma - BACKGROUND) / (255.0 - BACKGROUND)).clamp(0.0, 1.0);
+            // A curve, so the antialiased edges of the strokes don't look faded.
+            let value = (strength.sqrt() * f32::from(a)).round() as u8;
+            alpha[(y * width + x) as usize] = value;
+            if value > 64 {
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x);
+                bottom = bottom.max(y);
+            }
+        }
+    }
+    if left > right || top > bottom {
+        // No glyph found: the whole picture, still as a template.
+        let out = alpha.iter().flat_map(|a| [0, 0, 0, *a]).collect();
+        return (out, width, height);
+    }
+    // A square around the glyph, centered on it, with a margin of an eighth of its side.
+    let side = (right - left + 1).max(bottom - top + 1);
+    let margin = side / 8;
+    let side = side + 2 * margin;
+    let center_x = (left + right) / 2;
+    let center_y = (top + bottom) / 2;
+    let origin_x = center_x as i64 - i64::from(side / 2);
+    let origin_y = center_y as i64 - i64::from(side / 2);
+    let mut out = vec![0u8; (side * side * 4) as usize];
+    for y in 0..side {
+        for x in 0..side {
+            let (sx, sy) = (origin_x + i64::from(x), origin_y + i64::from(y));
+            if sx < 0 || sy < 0 || sx >= i64::from(width) || sy >= i64::from(height) {
+                continue;
+            }
+            let value = alpha[(sy as u32 * width + sx as u32) as usize];
+            out[((y * side + x) * 4 + 3) as usize] = value;
+        }
+    }
+    (out, side, side)
+}
+
+/// The menu bar icon (macOS): the template glyph, or the colored icon with the green dot
+/// during a call. The second value says whether it is a template.
+#[cfg(target_os = "macos")]
+fn menu_bar_icon(in_call: bool) -> tauri::Result<(Image<'static>, bool)> {
+    if in_call {
+        return Ok((icon(true)?, false));
+    }
+    let source = Image::from_bytes(TEMPLATE_SOURCE)?;
+    let (rgba, width, height) = template_glyph(source.rgba(), source.width(), source.height());
+    Ok((Image::new_owned(rgba, width, height), true))
+}
+
 /// Replaces the menu's items with these entries.
 fn fill<R: Runtime>(app: &AppHandle<R>, menu: &Menu<R>, entries: &[Entry]) -> tauri::Result<()> {
     while menu.remove_at(0)?.is_some() {}
@@ -364,6 +449,10 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 }
 
 fn on_icon<R: Runtime>(tray: &TrayIcon<R>, event: TrayIconEvent) {
+    // Where the left click opens the menu, it does only that.
+    if MENU_ON_LEFT_CLICK {
+        return;
+    }
     if let TrayIconEvent::Click {
         button: MouseButton::Left,
         button_state: MouseButtonState::Up,
@@ -385,11 +474,19 @@ fn build<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     if let Some(dir) = platform::icon_dir() {
         builder = builder.temp_dir_path(dir);
     }
+    #[cfg(target_os = "macos")]
+    {
+        let (image, template) = menu_bar_icon(false)?;
+        builder = builder.icon(image).icon_as_template(template);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.icon(icon(false)?);
+    }
     builder
-        .icon(icon(false)?)
         .tooltip(tooltip(&status, &labels))
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(MENU_ON_LEFT_CLICK)
         .on_menu_event(on_menu)
         .on_tray_icon_event(on_icon)
         .build(app)?;
@@ -443,6 +540,9 @@ pub fn set_tray_asleep<R: Runtime>(app: AppHandle<R>, asleep: bool) {
     }
     #[cfg(windows)]
     crate::webview2::set_low_memory(&app, asleep);
+    // macOS: WKWebView has no call to give memory back; nothing to do yet.
+    #[cfg(target_os = "macos")]
+    let _ = (app, asleep);
 }
 
 /// Changes what the tray shows: `change` updates the status or the texts, then the icon,
@@ -457,6 +557,12 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut Shown)) -> Re
         let in_call = shown.status.call.is_some();
         // On Linux every new icon is written to a file: only change it when it differs.
         if shown.in_call != in_call {
+            #[cfg(target_os = "macos")]
+            {
+                let (image, template) = menu_bar_icon(in_call)?;
+                tray.set_icon_with_as_template(Some(image), template)?;
+            }
+            #[cfg(not(target_os = "macos"))]
             tray.set_icon(Some(icon(in_call)?))?;
             shown.in_call = in_call;
         }
@@ -600,6 +706,31 @@ mod tests {
         assert_eq!(label("  A & B "), "A && B");
         let long = "x".repeat(40);
         assert_eq!(label(&long), format!("{}…", "x".repeat(MAX_NAME_CHARS)));
+    }
+
+    #[test]
+    fn the_template_is_the_glyph_in_black_cropped_square() {
+        let source = Image::from_bytes(TEMPLATE_SOURCE).unwrap();
+        let (rgba, width, height) = template_glyph(source.rgba(), source.width(), source.height());
+        assert_eq!(width, height);
+        assert_eq!(rgba.len(), (width * height * 4) as usize);
+        // Cropped to the glyph: smaller than the icon, but still big enough for Retina.
+        assert!(width < source.width() && width >= 36, "{width}");
+        // Only black, with the glyph opaque in the middle (where the strokes cross)
+        // and the corners clear.
+        assert!(rgba.chunks(4).all(|pixel| pixel[..3] == [0, 0, 0]));
+        let alpha = |x: u32, y: u32| rgba[((y * width + x) * 4 + 3) as usize];
+        assert!(alpha(width / 2, height / 2) > 200);
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(width - 1, height - 1), 0);
+    }
+
+    #[test]
+    fn a_picture_without_a_glyph_stays_whole() {
+        let dark = [0x1b, 0x1b, 0x1b, 0xff].repeat(4 * 4);
+        let (rgba, width, height) = template_glyph(&dark, 4, 4);
+        assert_eq!((width, height), (4, 4));
+        assert!(rgba.chunks(4).all(|pixel| pixel == [0, 0, 0, 0]));
     }
 
     #[test]

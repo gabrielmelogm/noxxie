@@ -7,6 +7,9 @@
 //! frames, which have one reader each), and a hidden page would stop drawing.
 //! The page says when picture-in-picture makes sense (`set_pip_ready`) and
 //! draws the compact view while it is on (`pip-changed`).
+//!
+//! On macOS the floating window also follows the user to every Space,
+//! fullscreen apps' included, and goes back to its own afterwards.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -28,6 +31,9 @@ struct Saved {
     position: PhysicalPosition<i32>,
     size: PhysicalSize<u32>,
     maximized: bool,
+    /// The window's `NSWindowCollectionBehavior` before floating, when read.
+    #[cfg(target_os = "macos")]
+    spaces: Option<usize>,
 }
 
 #[derive(Default)]
@@ -101,6 +107,11 @@ fn enter<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
         position: window.outer_position()?,
         size: window.inner_size()?,
         maximized: window.is_maximized()?,
+        #[cfg(target_os = "macos")]
+        // Without it the window only floats on its own Space.
+        spaces: crate::overlay::mac::join_all_spaces(window)
+            .inspect_err(|error| eprintln!("noxxie: pip spaces: {error}"))
+            .ok(),
     };
     if saved.maximized {
         window.unmaximize()?;
@@ -148,6 +159,12 @@ fn exit<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
         return Ok(());
     };
     window.set_always_on_top(false)?;
+    #[cfg(target_os = "macos")]
+    if let Some(spaces) = saved.spaces {
+        if let Err(error) = crate::overlay::mac::restore_spaces(window, spaces) {
+            eprintln!("noxxie: pip spaces: {error}");
+        }
+    }
     window.unminimize()?;
     #[cfg(target_os = "linux")]
     window.set_decorations(true)?;

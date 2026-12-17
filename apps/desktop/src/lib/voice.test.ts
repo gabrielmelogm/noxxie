@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { RealtimeCommand, RealtimeEvent } from "@noxxie/shared";
 import { api } from "./api";
 import { nativeCall, type CallEvent } from "./nativeCall";
@@ -98,6 +99,15 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); });
 
+/** The macOS app, whose commands answer as `commands` says (`null` otherwise). Returns the commands called. */
+function macApp(commands: Record<string, unknown>) {
+  vi.stubGlobal("isTauri", true);
+  const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15");
+  const calls: string[] = [];
+  mockIPC(cmd => { calls.push(cmd); return commands[cmd] ?? null; });
+  return { calls, restore: () => { clearMocks(); agent.mockRestore(); vi.stubGlobal("isTauri", undefined); } };
+}
+
 describe("voice moderation", () => {
   function microphone() {
     const media = stream();
@@ -154,6 +164,46 @@ describe("voice moderation", () => {
 });
 
 describe("voice lifecycle", () => {
+  it("on macOS, does not open a microphone the system denied and links to its settings", async () => {
+    const getUserMedia = vi.fn();
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      getUserMedia, enumerateDevices: vi.fn().mockResolvedValue([]), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } });
+    const mac = macApp({ media_permission: "denied" });
+    try {
+      const { voice, send } = setup();
+      await voice.join(channel);
+      expect(getUserMedia).not.toHaveBeenCalled();
+      expect(send.mock.calls.some(([event]) => event.type === "voice.join")).toBe(false);
+      expect(voice.getSnapshot()).toMatchObject({ status: "error", errorPrivacy: "microphone" });
+      expect(voice.getSnapshot().error).toMatch(/Privacidade e Segurança › Microfone/);
+      voice.openPrivacySettings("microphone");
+      await vi.waitFor(() => expect(mac.calls).toContain("open_privacy_settings"));
+      // Leaving clears the error and its link.
+      voice.leave();
+      expect(voice.getSnapshot()).toMatchObject({ error: "", errorPrivacy: null });
+      voice.dispose();
+    } finally { mac.restore(); }
+  });
+
+  it("on macOS, opens the microphone once the system allows it", async () => {
+    const media = stream();
+    const getUserMedia = vi.fn().mockResolvedValue(media.media);
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      getUserMedia, enumerateDevices: vi.fn().mockResolvedValue([]), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } });
+    const mac = macApp({ media_permission: "granted" });
+    try {
+      const { voice, send } = setup();
+      await voice.join(channel);
+      expect(mac.calls).toContain("media_permission");
+      expect(getUserMedia).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "voice.join" }));
+      expect(voice.getSnapshot().errorPrivacy).toBeNull();
+      voice.dispose();
+    } finally { mac.restore(); }
+  });
+
   it("discards late microphone permissions after leaving", async () => {
     const media = stream();
     let resolve!: (stream: MediaStream) => void;
@@ -1102,6 +1152,19 @@ describe("webcam in a call (webview)", () => {
   const webcam = (deviceId: string, label: string) => ({ kind: "videoinput", deviceId, label, groupId: "", toJSON: () => ({}) }) as MediaDeviceInfo;
 
   const cameraSenders = (peer: CameraPeer, track: unknown) => peer.addTrack.mock.calls.filter(([sent]) => sent === track);
+
+  it("on macOS, does not open a camera the system denied and links to its settings", async () => {
+    const { voice, getUserMedia } = await inCall();
+    const mac = macApp({ media_permission: "denied" });
+    try {
+      getUserMedia.mockClear();
+      await voice.startCamera();
+      expect(getUserMedia).not.toHaveBeenCalled();
+      expect(voice.getSnapshot()).toMatchObject({ camera: "idle", cameraPrivacy: "camera" });
+      expect(voice.getSnapshot().cameraError).toMatch(/Privacidade e Segurança › Câmera/);
+      voice.dispose();
+    } finally { mac.restore(); }
+  });
 
   it("sends the camera to every peer at the chosen quality, names its stream, and stops it", async () => {
     const { voice, send, event, getUserMedia, cams } = await inCall();
