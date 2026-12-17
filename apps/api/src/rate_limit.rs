@@ -53,6 +53,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         // Silencing reaches the user's other devices.
         ("PUT" | "DELETE", "/channels/{id}/mute") => per(20, 10),
         ("POST", "/files") => per(20, 60),
+        // Changes the plan and tells the person's servers (the badge).
+        ("POST", "/me/pro/trial") => per(5, 60),
         // Public, and each one reads the image from the bucket through the API.
         ("GET", "/files/{id}/{name}/raw") => per(30, 60),
         // Each search spends the paid Klipy quota.
@@ -377,6 +379,7 @@ mod tests {
             (Method::DELETE, "/api/push/devices/{token}"),
             (Method::PUT, "/api/admin/config/plans"),
             (Method::PUT, "/api/admin/config/pricing"),
+            (Method::POST, "/api/me/pro/trial"),
             (Method::GET, "/api/admin/users"),
             (Method::PUT, "/api/admin/users/{id}/pro"),
             (Method::DELETE, "/api/admin/users/{id}/pro"),

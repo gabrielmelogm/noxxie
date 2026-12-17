@@ -118,6 +118,8 @@ pub(crate) struct ProUser {
     pro_until: Option<DateTime<Utc>>,
     /// When the plan was granted; null without it.
     pro_since: Option<DateTime<Utc>>,
+    /// `beta` or `admin`; null without the plan.
+    pro_source: Option<plans::ProSource>,
 }
 
 impl From<user::Model> for ProUser {
@@ -131,6 +133,7 @@ impl From<user::Model> for ProUser {
             pro: user.pro,
             pro_until: user.pro_until,
             pro_since: user.pro_since,
+            pro_source: plans::ProSource::from_stored(user.pro_source.as_deref()),
         }
     }
 }
@@ -209,9 +212,32 @@ pub(crate) async fn grant_pro(
             ));
         }
     }
-    let user = set_pro(&state, id, true, input.until).await?;
+    let user = set_pro(&state, id, Some(plans::ProSource::Admin), input.until)
+        .await?
+        .into();
     tracing::info!(admin = %admin.id, user = %id, until = ?input.until, "Plano Pro concedido");
     Ok(Json(user))
+}
+
+/// "Experimente grátis": while the app is in beta (`pricing.betaFree`) anyone
+/// may turn the Pro plan on for themselves, with no end date.
+pub(crate) async fn start_trial(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserView>,
+) -> ApiResult<Json<OwnUserView>> {
+    if user.plan == PlanName::Pro {
+        return Ok(Json(OwnUserView::load(&state, user).await?));
+    }
+    let (pricing, _) = plans::load_pricing(&state.db).await?;
+    if !pricing.beta_free {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "O Pro grátis da versão beta terminou.".into(),
+        ));
+    }
+    let row = set_pro(&state, user.id, Some(plans::ProSource::Beta), None).await?;
+    tracing::info!(user = %user.id, "Plano Pro grátis do beta ativado");
+    Ok(Json(OwnUserView::load(&state, row.into()).await?))
 }
 
 pub(crate) async fn revoke_pro(
@@ -220,19 +246,21 @@ pub(crate) async fn revoke_pro(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<ProUser>> {
     require_admin(&state, &admin)?;
-    let user = set_pro(&state, id, false, None).await?;
+    let user = set_pro(&state, id, None, None).await?.into();
     tracing::info!(admin = %admin.id, user = %id, "Plano Pro retirado");
     Ok(Json(user))
 }
 
 /// Stores the grant and tells the person's apps (their limits change) and
 /// their servers (the badge may appear or go away).
-async fn set_pro(
+/// `source` is how the plan comes (`None` takes it away).
+pub(crate) async fn set_pro(
     state: &AppState,
     id: Uuid,
-    pro: bool,
+    source: Option<plans::ProSource>,
     until: Option<DateTime<Utc>>,
-) -> ApiResult<ProUser> {
+) -> ApiResult<user::Model> {
+    let pro = source.is_some();
     let Some(current) = user::Entity::find_by_id(id).one(&state.db).await? else {
         return Err(ApiError(
             StatusCode::NOT_FOUND,
@@ -250,6 +278,7 @@ async fn set_pro(
         pro: Set(pro),
         pro_until: Set(until),
         pro_since: Set(since),
+        pro_source: Set(source.map(|s| s.as_str().to_owned())),
         ..Default::default()
     }
     .update(&state.db)
@@ -259,7 +288,7 @@ async fn set_pro(
         json!({ "type": "plan.updated" }),
     );
     profile::broadcast(state, &UserView::from(row.clone())).await?;
-    Ok(row.into())
+    Ok(row)
 }
 
 #[cfg(test)]

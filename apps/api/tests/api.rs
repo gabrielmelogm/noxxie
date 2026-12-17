@@ -2924,6 +2924,7 @@ async fn profile_editing_and_global_search() {
         "plan",
         "proUntil",
         "proSince",
+        "proSource",
         "showProBadge",
         "proBadgeIn",
         "admin",
@@ -8519,7 +8520,7 @@ async fn pro_plan_and_remote_configuration() {
     assert_eq!(config["plans"]["pro"]["storageBytes"], 5368709120u64);
     assert_eq!(
         config["pricing"],
-        json!({ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false })
+        json!({ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false, "betaFree": true })
     );
     assert_eq!(
         call(&app, "GET", "/config", None, None).await.0,
@@ -8631,7 +8632,7 @@ async fn pro_plan_and_remote_configuration() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "Requisição inválida.");
     let (mut bia_ws, _) = socket(&ws_url, &bia).await;
-    let pricing = json!({ "priceCents": 990, "currency": "BRL", "periodDays": 31, "checkoutAvailable": true });
+    let pricing = json!({ "priceCents": 990, "currency": "BRL", "periodDays": 31, "checkoutAvailable": true, "betaFree": false });
     let (status, saved) = call(
         &app,
         "PUT",
@@ -8795,6 +8796,7 @@ async fn pro_plan_and_remote_configuration() {
     assert!(granted["proUntil"].is_string());
     let since = granted["proSince"].clone();
     assert!(since.is_string(), "{granted}");
+    assert_eq!(granted["proSource"], "admin");
     event(&mut ana_ws, "plan.updated").await;
     let updated = event(&mut bia_ws, "user.updated").await;
     assert_eq!(updated["user"]["id"], ana_id);
@@ -9005,6 +9007,63 @@ async fn pro_plan_and_remote_configuration() {
     let (_, me) = call(&app, "GET", "/me", Some(&ana), None).await;
     assert_eq!(me["plan"], "free");
     assert_eq!(me["limits"]["storageBytes"], 1024);
+    assert_eq!(me["proSource"], Value::Null);
+
+    // Bia saw the badge go away with the plan.
+    let updated = event(&mut bia_ws, "user.updated").await;
+    assert_eq!(updated["user"]["pro"], Value::Null);
+
+    // "Experimente grátis": refused once the beta gift is off (saved above)…
+    let (status, body) = call(&app, "POST", "/me/pro/trial", Some(&ana), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "O Pro grátis da versão beta terminou.");
+    assert_eq!(
+        call(&app, "GET", "/me", Some(&ana), None).await.1["plan"],
+        "free"
+    );
+    // …and Pro with no end date while it is on.
+    let (_, current) = call(&app, "GET", "/admin/config", Some(&admin), None).await;
+    let mut beta = current["pricing"].clone();
+    beta["betaFree"] = json!(true);
+    let (status, _) = call(
+        &app,
+        "PUT",
+        "/admin/config/pricing",
+        Some(&admin),
+        Some(beta),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    event(&mut ana_ws, "config.updated").await;
+    let (status, trial) = call(&app, "POST", "/me/pro/trial", Some(&ana), None).await;
+    assert_eq!(status, StatusCode::OK, "{trial}");
+    assert_eq!(trial["plan"], "pro");
+    assert_eq!(trial["proSource"], "beta");
+    assert_eq!(trial["proUntil"], Value::Null);
+    assert!(trial["proSince"].is_string(), "{trial}");
+    assert_eq!(trial["limits"]["storageBytes"], 5368709120u64);
+    assert!(trial["email"].is_string(), "{trial}");
+    event(&mut ana_ws, "plan.updated").await;
+    let updated = event(&mut bia_ws, "user.updated").await;
+    assert_eq!(updated["user"]["pro"], true);
+    // Asking again changes nothing.
+    let (status, again) = call(&app, "POST", "/me/pro/trial", Some(&ana), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["proSince"], trial["proSince"]);
+    let (_, listed) = call(&app, "GET", "/admin/users", Some(&admin), None).await;
+    let listed = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == ana_id)
+        .cloned()
+        .unwrap();
+    assert_eq!(listed["proSource"], "beta");
+    // Without a session it is refused like any other private route.
+    assert_eq!(
+        call(&app, "POST", "/me/pro/trial", None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
 
     // Back to the defaults for the other tests.
     db.execute_unprepared("DELETE FROM app_config WHERE key IN ('plans', 'pricing')")
@@ -9078,6 +9137,18 @@ async fn beta_testers_become_pro_for_good() {
             )
         }
     };
+    let source = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pro_source FROM users WHERE id = $1",
+            [tester.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<Option<String>>("", "pro_source")
+        .unwrap();
+    assert_eq!(source.as_deref(), Some("beta"));
     let (pro, forever, since) = plan(tester).await;
     assert!(
         pro && forever && since.is_some(),

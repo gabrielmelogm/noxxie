@@ -152,6 +152,42 @@ pub(crate) struct Pricing {
     pub period_days: i64,
     /// Whether the apps may offer the subscription.
     pub checkout_available: bool,
+    /// While the app is in beta anyone may turn Pro on for free, with no end
+    /// date (`POST /me/pro/trial`). Configs saved before it existed read as on.
+    #[serde(default = "beta_free_default")]
+    pub beta_free: bool,
+}
+
+fn beta_free_default() -> bool {
+    true
+}
+
+/// How someone got the Pro plan (`users.pro_source`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProSource {
+    /// Free while the app is in beta (the gift to the first accounts, or
+    /// "Experimente grátis").
+    Beta,
+    /// Granted in the admin tab.
+    Admin,
+}
+
+impl ProSource {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Beta => "beta",
+            Self::Admin => "admin",
+        }
+    }
+
+    pub(crate) fn from_stored(value: Option<&str>) -> Option<Self> {
+        match value {
+            Some("beta") => Some(Self::Beta),
+            Some("admin") => Some(Self::Admin),
+            _ => None,
+        }
+    }
 }
 
 impl Default for Pricing {
@@ -162,6 +198,7 @@ impl Default for Pricing {
             currency: Currency::Brl,
             period_days: 30,
             checkout_available: false,
+            beta_free: true,
         }
     }
 }
@@ -482,8 +519,14 @@ mod tests {
         assert!(pricing.validate().is_ok());
         assert_eq!(
             serde_json::to_value(pricing).unwrap(),
-            serde_json::json!({ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false })
+            serde_json::json!({ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false, "betaFree": true })
         );
+        // A price saved before the beta gift existed keeps it on.
+        let saved: Pricing = serde_json::from_value(serde_json::json!(
+            { "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false }
+        ))
+        .unwrap();
+        assert!(saved.beta_free);
         let cases: [fn(&mut Pricing); 4] = [
             |p| p.price_cents = 0,
             |p| p.price_cents = MAX_PRICE_CENTS + 1,

@@ -53,7 +53,8 @@ impl MigrationTrait for BetaProBonus {
         // A one-time gift to the beta testers: every account that exists when
         // this runs becomes Pro with no end date. It runs once, so accounts
         // created afterwards start on the Free plan. Whoever already had Pro
-        // keeps the date it began. Only columns of `ProPlan` change, which the
+        // keeps the date it began. All of them are marked as gifts of the beta
+        // (`pro_source`), so they can be told apart when it ends. Only columns of `ProPlan` change, which the
         // version still running during the deploy never reads.
         manager
             .get_connection()
@@ -62,7 +63,8 @@ impl MigrationTrait for BetaProBonus {
             UPDATE users
                 SET pro = true,
                     pro_until = NULL,
-                    pro_since = COALESCE(pro_since, now());
+                    pro_since = COALESCE(pro_since, now()),
+                    pro_source = 'beta';
             "#,
             )
             .await?;
@@ -104,6 +106,7 @@ impl MigrationTrait for ProPlan {
             ALTER TABLE users ADD COLUMN pro_until timestamptz NULL;
             ALTER TABLE users ADD COLUMN show_pro_badge boolean NOT NULL DEFAULT true;
             ALTER TABLE users ADD COLUMN pro_since timestamptz NULL;
+            ALTER TABLE users ADD COLUMN pro_source text NULL;
             ALTER TABLE users ADD COLUMN pro_badge_in text[] NOT NULL DEFAULT '{profile,messages}';
             CREATE TABLE app_config (
                 key text PRIMARY KEY,
@@ -124,6 +127,7 @@ impl MigrationTrait for ProPlan {
                 r#"
             DROP TABLE app_config;
             ALTER TABLE users DROP COLUMN pro_badge_in;
+            ALTER TABLE users DROP COLUMN pro_source;
             ALTER TABLE users DROP COLUMN pro_since;
             ALTER TABLE users DROP COLUMN show_pro_badge;
             ALTER TABLE users DROP COLUMN pro_until;

@@ -215,6 +215,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             get(me).patch(profile::update).delete(account::remove),
         )
         .route("/me/export", get(account::export))
+        .route("/me/pro/trial", post(admin::start_trial))
         .route("/config", get(admin::config))
         .route("/admin/config", get(admin::get_config))
         .route("/admin/config/plans", axum::routing::put(admin::save_plans))
@@ -553,6 +554,9 @@ pub struct UserView {
     /// (private).
     #[serde(skip)]
     pub badge_places: Vec<plans::ProBadgePlace>,
+    /// How the Pro plan was granted (private).
+    #[serde(skip)]
+    pub pro_source: Option<plans::ProSource>,
 }
 
 impl UserView {
@@ -594,6 +598,7 @@ impl From<user::Model> for UserView {
             pro_until: user.pro_until,
             show_pro_badge: user.show_pro_badge,
             pro_since: user.pro_since,
+            pro_source: plans::ProSource::from_stored(user.pro_source.as_deref()),
             badge_places,
         }
     }
@@ -614,6 +619,8 @@ pub(crate) struct OwnUserView {
     pro_until: Option<chrono::DateTime<Utc>>,
     /// When the Pro plan was granted; null without Pro.
     pro_since: Option<chrono::DateTime<Utc>>,
+    /// `beta` (free while the app is in beta) or `admin`; null without Pro.
+    pro_source: Option<plans::ProSource>,
     show_pro_badge: bool,
     /// Where the badge shows, even while it is hidden.
     #[serde(rename = "proBadgeIn")]
@@ -635,6 +642,9 @@ impl OwnUserView {
             plan: user.plan,
             pro_until: user.pro_until.filter(|_| user.plan == plans::PlanName::Pro),
             pro_since: user.pro_since.filter(|_| user.plan == plans::PlanName::Pro),
+            pro_source: user
+                .pro_source
+                .filter(|_| user.plan == plans::PlanName::Pro),
             show_pro_badge: user.show_pro_badge,
             own_badge_in: user.badge_places.clone(),
             admin,
@@ -1416,6 +1426,7 @@ mod tests {
             show_pro_badge: badge,
             pro_since: None,
             pro_badge_in: vec!["profile".into(), "messages".into()],
+            pro_source: None,
         };
         let badge = |model| {
             serde_json::to_value(UserView::from(model))

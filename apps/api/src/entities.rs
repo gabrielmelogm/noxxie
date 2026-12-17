@@ -37,6 +37,8 @@ pub mod user {
         pub pro_since: Option<DateTimeUtc>,
         /// Where the badge shows (`profile`, `messages`, `members`).
         pub pro_badge_in: Vec<String>,
+        /// `beta` or `admin`: how the Pro plan was granted; null without it.
+        pub pro_source: Option<String>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
