@@ -24,6 +24,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-alpha.2",
+    date: "2026-12-21",
+    added: [
+      {
+        "pt-BR": "Agora você pode usar o Noxxie no Mac. A versão para macOS está em beta e funciona no macOS 14 ou mais novo, em Macs com Apple Silicon ou Intel.",
+        en: "You can now use Noxxie on Mac. The macOS version is in beta and works on macOS 14 or newer, on Macs with Apple Silicon or Intel.",
+        es: "Ahora puedes usar Noxxie en Mac. La versión para macOS está en beta y funciona en macOS 14 o posterior, en Mac con Apple Silicon o Intel.",
+      },
+    ],
+    fixed: [
+      {
+        "pt-BR": "O nome do app agora aparece sempre como Noxxie, nas janelas, notificações e na bandeja do sistema.",
+        en: "The app name now always shows as Noxxie, in windows, notifications, and the system tray.",
+        es: "El nombre de la app ahora siempre aparece como Noxxie, en las ventanas, las notificaciones y la bandeja del sistema.",
+      },
+    ],
+  },
+  {
     version: "0.2.0-alpha.1",
     date: "2026-12-17",
     added: [
