@@ -152,7 +152,7 @@ describe("camera background", () => {
     expect(screen.queryByRole("radiogroup", { name: "Intensidade do desfoque" })).not.toBeInTheDocument();
     const images = screen.getByRole("radiogroup", { name: "Imagem de fundo" });
     expect(within(images).getAllByRole("radio").map(radio => radio.getAttribute("aria-label")))
-      .toEqual(["Escritório", "Praia", "Montanhas", "noxxie", "Espaço"]);
+      .toEqual(["Escritório", "Praia", "Montanhas", "Noxxie", "Espaço"]);
     await user.click(within(images).getByRole("radio", { name: "Espaço" }));
     expect(saved()).toMatchObject({ mode: "image", image: "space" });
     expect(within(images).getByRole("radio", { name: "Espaço" })).toHaveAttribute("aria-checked", "true");

@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * Colors from the noxxie design system (apps/desktop/src/lib/theme.ts). Dark by
+ * Colors from the Noxxie design system (apps/desktop/src/lib/theme.ts). Dark by
  * default; the light values follow the visitor's system, below.
  */
 @theme {
@@ -203,7 +203,7 @@ body {
   .legal-prose a { font-weight: 600; color: var(--color-brand-text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
   .legal-prose code { border-radius: 0.375rem; background: var(--color-fill); padding: 0.1rem 0.35rem; font-size: 0.9em; }
 
-  /* The noxxie "x" drawn from two chevrons (components/Brand.tsx). */
+  /* The Noxxie "x" drawn from two chevrons (components/Brand.tsx). */
   .mark-left { stroke: var(--color-ink); }
   .mark-right { stroke: var(--color-brand-text); }
 }

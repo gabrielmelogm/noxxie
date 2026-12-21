@@ -6,8 +6,8 @@ import type { Locale } from "@/i18n/config";
 
 const en = {
   meta: {
-    title: "noxxie — Your place for friends and communities",
-    description: "Create servers, talk with your friends by voice and share your screen. Download noxxie for Windows, Linux and macOS.",
+    title: "Noxxie — Your place for friends and communities",
+    description: "Create servers, talk with your friends by voice and share your screen. Download Noxxie for Windows, Linux and macOS.",
     ogDescription: "Create servers, talk with your friends by voice and share your screen.",
   },
   header: {
@@ -29,8 +29,8 @@ export type CommonDictionary = typeof en;
 
 const ptBR: CommonDictionary = {
   meta: {
-    title: "noxxie — Seu espaço para amigos e comunidades",
-    description: "Crie servidores, converse por voz com seus amigos e compartilhe a tela. Baixe o noxxie para Windows, Linux e macOS.",
+    title: "Noxxie — Seu espaço para amigos e comunidades",
+    description: "Crie servidores, converse por voz com seus amigos e compartilhe a tela. Baixe o Noxxie para Windows, Linux e macOS.",
     ogDescription: "Crie servidores, converse por voz com seus amigos e compartilhe a tela.",
   },
   header: {
@@ -50,8 +50,8 @@ const ptBR: CommonDictionary = {
 
 const es: CommonDictionary = {
   meta: {
-    title: "noxxie — Tu espacio para amigos y comunidades",
-    description: "Crea servidores, habla por voz con tus amigos y comparte tu pantalla. Descarga noxxie para Windows, Linux y macOS.",
+    title: "Noxxie — Tu espacio para amigos y comunidades",
+    description: "Crea servidores, habla por voz con tus amigos y comparte tu pantalla. Descarga Noxxie para Windows, Linux y macOS.",
     ogDescription: "Crea servidores, habla por voz con tus amigos y comparte tu pantalla.",
   },
   header: {

@@ -1,11 +1,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="public/brand/noxxie-mark.svg" />
-    <img src="public/brand/noxxie-mark-light.svg" alt="Logo do noxxie" width="120" />
+    <img src="public/brand/noxxie-mark-light.svg" alt="Logo do Noxxie" width="120" />
   </picture>
 </p>
 
-<h1 align="center">noxxie</h1>
+<h1 align="center">Noxxie</h1>
 
 <p align="center">
   <strong>Seu espaço para amigos e comunidades.</strong><br />
@@ -34,7 +34,7 @@
 
 ## 🎧 Um lugar para a sua comunidade
 
-O **noxxie** reúne contas, servidores com convites, canais de texto e ferramentas
+O **Noxxie** reúne contas, servidores com convites, canais de texto e ferramentas
 de voz e vídeo em um aplicativo desktop feito com **Tauri 2, React, TypeScript e Rust**.
 A interface é toda em português e o áudio nativo usa **WASAPI/CPAL** no Windows e
 **PulseAudio/PipeWire** no Linux para funcionar de verdade com seus dispositivos.
@@ -77,7 +77,7 @@ Ao criar um canal, escolha **Texto** ou **Voz**. As chamadas continuam enquanto 
    serve para conferir o download.
 2. **Execute o `.exe`** e siga o assistente de instalação. O WebView2 é baixado
    automaticamente caso ainda não esteja presente.
-3. **Abra o noxxie**, crie sua conta e comece a montar sua comunidade.
+3. **Abra o Noxxie**, crie sua conta e comece a montar sua comunidade.
 
 ### Usar no Linux
 
@@ -118,7 +118,7 @@ assinatura ad-hoc, em `target/universal-apple-darwin/release/bundle/dmg/`. Os re
 No macOS, os textos dos pedidos de microfone e câmera ficam em `apps/desktop/src-tauri/macos/Info.plist`.
 O `src-tauri/Info.plist` é um link para ele: o Tauri só embute esse arquivo no binário do
 `npm run tauri dev`, e sem esses textos o macOS encerra o app no primeiro pedido. No `tauri dev` o
-sistema atribui as permissões ao Terminal que rodou o comando; no `.app`, ao noxxie. Se você negou
+sistema atribui as permissões ao Terminal que rodou o comando; no `.app`, ao Noxxie. Se você negou
 uma delas, libere em Ajustes do Sistema › Privacidade e Segurança, ou zere com
 `tccutil reset Microphone` (ou `Camera`, `ScreenCapture`).
 
@@ -152,7 +152,7 @@ Toda ajuda é bem-vinda! Antes de abrir uma issue:
 2. Use um título claro e descritivo, como `[Bug] Microfone não aparece após conectar via USB`.
 3. Descreva o que aconteceu com o máximo de detalhes: passos para reproduzir, comportamento
    esperado e comportamento atual.
-4. Informe a **versão do noxxie** (`0.2.0-alpha.1`), o sistema (versão do Windows ou distro Linux e desktop), o modelo do
+4. Informe a **versão do Noxxie** (`0.2.0-alpha.1`), o sistema (versão do Windows ou distro Linux e desktop), o modelo do
    microfone, da saída de áudio ou da webcam quando o problema for relacionado a dispositivos.
 5. Anexe prints, vídeos ou logs que ajudem a entender o problema.
 6. Clique em **Submit new issue** e acompanhe as respostas.
@@ -164,7 +164,7 @@ Você pode copiar este modelo para o corpo da issue:
 Uma descrição curta e clara do que aconteceu.
 
 ## Como reproduzir
-1. Abra o noxxie
+1. Abra o Noxxie
 2. Vá em '...'
 3. Clique em '...'
 4. Veja o erro
@@ -210,6 +210,6 @@ Sugestões e ideias de novas funcionalidades também são bem-vindas na
 <p align="center">
   <img src="public/app-icon.png" alt="" width="40" />
   <br />
-  <sub><strong>noxxie</strong> · versão 0.2.0-alpha.1 · feito com Tauri, React, Rust e TypeScript</sub><br />
+  <sub><strong>Noxxie</strong> · versão 0.2.0-alpha.1 · feito com Tauri, React, Rust e TypeScript</sub><br />
   <sub>Projeto independente, sem vínculo com o Discord.</sub>
 </p>

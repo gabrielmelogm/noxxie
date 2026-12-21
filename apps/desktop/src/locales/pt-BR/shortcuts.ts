@@ -41,5 +41,5 @@ export default {
   conflict: "{keys} já é usado em {command}. Trocar para este comando?",
   cancel: "Cancelar",
   swap: "Trocar",
-  footer: "Os atalhos funcionam com o noxxie em foco, em qualquer tela, e os de chamada não disparam enquanto você digita. Ficam salvos só neste computador.",
+  footer: "Os atalhos funcionam com o Noxxie em foco, em qualquer tela, e os de chamada não disparam enquanto você digita. Ficam salvos só neste computador.",
 };

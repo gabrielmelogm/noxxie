@@ -812,7 +812,7 @@ pub mod native {
             LABEL,
             WebviewUrl::App("index.html#game-overlay".into()),
         )
-        .title("noxxie overlay")
+        .title("Noxxie overlay")
         .transparent(true)
         .decorations(false)
         .shadow(false)
@@ -1738,7 +1738,7 @@ pub mod native {
             shell.set_monitor(gtk_window.upcast_ref(), gdk_monitor.as_ref());
             return Ok(());
         }
-        let (window, gtk_window) = build(app, "noxxie overlay", false)?;
+        let (window, gtk_window) = build(app, "Noxxie overlay", false)?;
         let layered = is_wayland(&gtk_window.display())
             && shell.attach(gtk_window.upcast_ref(), gdk_monitor.as_ref());
         if !layered {
@@ -1760,7 +1760,7 @@ pub mod native {
                 .map(|elapsed| elapsed.as_nanos())
                 .unwrap_or_default();
             format!(
-                "noxxie overlay {:x}",
+                "Noxxie overlay {:x}",
                 nanos ^ u128::from(std::process::id())
             )
         })
@@ -1816,7 +1816,7 @@ pub mod native {
             place(&gtk_window);
             return Ok(());
         }
-        let (window, gtk_window) = build(app, "noxxie overlay", true)?;
+        let (window, gtk_window) = build(app, "Noxxie overlay", true)?;
         // Without a compositor the transparent window would hide the game.
         let composited =
             GtkWindowExt::screen(&gtk_window).is_some_and(|screen| screen.is_composited());
@@ -2212,7 +2212,7 @@ pub mod native {
             LABEL,
             WebviewUrl::App("index.html#game-overlay".into()),
         )
-        .title("noxxie overlay")
+        .title("Noxxie overlay")
         .transparent(true)
         .decorations(false)
         .shadow(false)

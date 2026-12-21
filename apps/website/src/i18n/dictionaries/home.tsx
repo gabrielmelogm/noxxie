@@ -21,7 +21,7 @@ const en = {
   og: {
     /** Under the wordmark in the share image. */
     tagline: "Your crew, your voice, your screen.",
-    alt: "noxxie — Your crew, your voice, your screen.",
+    alt: "Noxxie — Your crew, your voice, your screen.",
   },
   hero: {
     beta: "Beta",
@@ -53,12 +53,12 @@ const en = {
   speed: {
     eyebrow: "Light and fast",
     title: "Fast inside, light on your PC.",
-    text: "noxxie is built in Rust, a language used to make fast, efficient programs. In practice: the app opens quickly and doesn't slow your computer down, even with a call going.",
+    text: "Noxxie is built in Rust, a language used to make fast, efficient programs. In practice: the app opens quickly and doesn't slow your computer down, even with a call going.",
     stat: "~25 ms",
     statText: "to prepare each frame of your screen. Faster than the blink of an eye.",
     items: {
       games: { title: "Play without stutters", text: "The call uses little of your computer, so your game, video or work keeps running smoothly." },
-      light: { title: "Made to stay open", text: "Many apps carry a whole hidden browser. noxxie doesn't, so it takes up less space and less memory." },
+      light: { title: "Made to stay open", text: "Many apps carry a whole hidden browser. Noxxie doesn't, so it takes up less space and less memory." },
       messages: { title: "Messages right away", text: "Our servers are built in Rust too, so your messages and alerts arrive without delay." },
     } satisfies Record<SpeedId, Item>,
   },
@@ -84,7 +84,7 @@ export type HomeDictionary = typeof en;
 const ptBR: HomeDictionary = {
   og: {
     tagline: "Sua turma, sua voz, sua tela.",
-    alt: "noxxie — Sua turma, sua voz, sua tela.",
+    alt: "Noxxie — Sua turma, sua voz, sua tela.",
   },
   hero: {
     beta: "Beta",
@@ -115,12 +115,12 @@ const ptBR: HomeDictionary = {
   speed: {
     eyebrow: "Leve e rápido",
     title: "Rápido por dentro, leve no seu PC.",
-    text: "O noxxie é feito em Rust, uma linguagem usada para criar programas rápidos e econômicos. Na prática: o app abre rápido e não deixa seu computador lento, mesmo com a chamada rolando.",
+    text: "O Noxxie é feito em Rust, uma linguagem usada para criar programas rápidos e econômicos. Na prática: o app abre rápido e não deixa seu computador lento, mesmo com a chamada rolando.",
     stat: "~25 ms",
     statText: "para preparar cada imagem da sua tela. Mais rápido que um piscar de olhos.",
     items: {
       games: { title: "Jogue sem travar", text: "A chamada usa pouco do seu computador, então o jogo, o vídeo ou o trabalho continuam fluindo." },
-      light: { title: "Feito para ficar aberto", text: "Muitos apps carregam um navegador inteiro escondido. O noxxie não, então ocupa menos espaço e menos memória." },
+      light: { title: "Feito para ficar aberto", text: "Muitos apps carregam um navegador inteiro escondido. O Noxxie não, então ocupa menos espaço e menos memória." },
       messages: { title: "Mensagens na hora", text: "Nossos servidores também são feitos em Rust, para suas mensagens e avisos chegarem sem demora." },
     },
   },
@@ -143,7 +143,7 @@ const ptBR: HomeDictionary = {
 const es: HomeDictionary = {
   og: {
     tagline: "Tu gente, tu voz, tu pantalla.",
-    alt: "noxxie — Tu gente, tu voz, tu pantalla.",
+    alt: "Noxxie — Tu gente, tu voz, tu pantalla.",
   },
   hero: {
     beta: "Beta",
@@ -174,12 +174,12 @@ const es: HomeDictionary = {
   speed: {
     eyebrow: "Ligero y rápido",
     title: "Rápido por dentro, ligero en tu PC.",
-    text: "noxxie está hecho en Rust, un lenguaje que se usa para crear programas rápidos y eficientes. En la práctica: la app abre rápido y no vuelve lenta tu computadora, incluso en plena llamada.",
+    text: "Noxxie está hecho en Rust, un lenguaje que se usa para crear programas rápidos y eficientes. En la práctica: la app abre rápido y no vuelve lenta tu computadora, incluso en plena llamada.",
     stat: "~25 ms",
     statText: "para preparar cada imagen de tu pantalla. Más rápido que un parpadeo.",
     items: {
       games: { title: "Juega sin tirones", text: "La llamada usa poco de tu computadora, así que el juego, el video o el trabajo siguen fluyendo." },
-      light: { title: "Hecho para quedarse abierto", text: "Muchas apps cargan un navegador entero escondido. noxxie no, así que ocupa menos espacio y menos memoria." },
+      light: { title: "Hecho para quedarse abierto", text: "Muchas apps cargan un navegador entero escondido. Noxxie no, así que ocupa menos espacio y menos memoria." },
       messages: { title: "Mensajes al instante", text: "Nuestros servidores también están hechos en Rust, para que tus mensajes y avisos lleguen sin demora." },
     },
   },

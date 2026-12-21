@@ -20,7 +20,7 @@ export function ProBadgeSettings({ user, onUserChange, realtime, onPlan }: {
   user: User;
   onUserChange: (user: User) => void;
   realtime?: Realtime;
-  /** Opens the "noxxie Pro" page. */
+  /** Opens the "Noxxie Pro" page. */
   onPlan: () => void;
 }) {
   const t = useT(planMessages);

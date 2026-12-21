@@ -27,7 +27,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 
 const TRAY_ID: &str = "main";
 const ICON: &[u8] = include_bytes!("../icons/32x32.png");
-const APP_NAME: &str = "noxxie";
+const APP_NAME: &str = "Noxxie";
 const MAX_RECENT: usize = 5;
 const MAX_NAME_CHARS: usize = 32;
 const MAX_LABEL_CHARS: usize = 64;
@@ -176,7 +176,7 @@ pub struct TrayLabels {
     mute: String,
     unmute: String,
     quit: String,
-    /// The tooltip during a call: "noxxie — {in_call}: {channel}".
+    /// The tooltip during a call: "Noxxie — {in_call}: {channel}".
     in_call: String,
 }
 
@@ -661,11 +661,11 @@ mod tests {
     #[test]
     fn shows_the_labels_sent_by_the_page() {
         let labels: TrayLabels = serde_json::from_value(serde_json::json!({
-            "open": "Open noxxie",
+            "open": "Open Noxxie",
             "recentServers": "Recent servers",
             "mute": "Mute microphone",
             "unmute": "Unmute microphone",
-            "quit": "Quit noxxie",
+            "quit": "Quit Noxxie",
             "inCall": "In a call",
         }))
         .unwrap();
@@ -676,17 +676,17 @@ mod tests {
             ..Default::default()
         };
         let entries = menu_entries(&status, &labels);
-        assert_eq!(find(&entries, OPEN), Some(("Open noxxie", true)));
+        assert_eq!(find(&entries, OPEN), Some(("Open Noxxie", true)));
         assert_eq!(
             find(&entries, RECENT_TITLE),
             Some(("Recent servers", false))
         );
         assert_eq!(find(&entries, MUTE), Some(("Mute microphone", true)));
-        assert_eq!(find(&entries, QUIT), Some(("Quit noxxie", true)));
-        assert_eq!(tooltip(&status, &labels), "noxxie — In a call: General");
+        assert_eq!(find(&entries, QUIT), Some(("Quit Noxxie", true)));
+        assert_eq!(tooltip(&status, &labels), "Noxxie — In a call: General");
         assert_eq!(
             tooltip(&status, &TrayLabels::default()),
-            "noxxie — Em chamada: General"
+            "Noxxie — Em chamada: General"
         );
     }
 
@@ -696,7 +696,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "open": "  ", "quit": "x".repeat(100) }))
                 .unwrap();
         let labels = labels.cleaned();
-        assert_eq!(labels.open, "Abrir noxxie");
+        assert_eq!(labels.open, "Abrir Noxxie");
         assert_eq!(labels.mute, "Silenciar microfone");
         assert_eq!(labels.quit.chars().count(), MAX_LABEL_CHARS);
     }

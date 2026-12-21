@@ -4,7 +4,7 @@ export default {
   signingInWithDiscord: "Entrando com Discord…",
   signingInWithGoogle: "Entrando com Google…",
   // The preloader animates its own dots after these, so they end without "…".
-  connecting: "Conectando ao noxxie",
+  connecting: "Conectando ao Noxxie",
   stillConnecting: "Ainda conectando",
   stillConnectingHint: "Está levando mais que o normal. Se sua internet estiver instável, isso pode demorar um pouco.",
   cannotConnect: "Não deu para conectar",
@@ -15,7 +15,7 @@ export default {
 
   // Sign-in screen
   continueInBrowser: "Continue no navegador…",
-  welcome: "Boas-vindas ao noxxie",
+  welcome: "Boas-vindas ao Noxxie",
   introDiscord: "Entre com o Discord para trazer sua foto, sua atividade e seus servidores, ou use sua conta Google.",
   introGoogle: "Entre com sua conta Google para voltar às suas comunidades, chamadas e conversas.",
   hasInvite: "Você tem um convite. Entre para continuar.",
@@ -38,7 +38,7 @@ export default {
   inviteInvalidTitle: "Esse convite não vale mais",
   inviteInvalid: "O link expirou ou é inválido.",
   askForNewInvite: "Peça um novo para quem te convidou.",
-  goToApp: "Ir para o noxxie",
+  goToApp: "Ir para o Noxxie",
 
   // Google and Discord sign-in errors
   googleNotConfigured: "O login com Google não está configurado neste servidor.",

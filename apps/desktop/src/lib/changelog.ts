@@ -28,9 +28,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: "2026-12-17",
     added: [
       {
-        "pt-BR": "Você já pode experimentar o noxxie Pro de graça durante o beta. Compartilhe a tela em até 1080p a 60 fps, tenha 5 GB de armazenamento e receba até 20 pessoas e 5 telas compartilhadas por sala nos seus servidores.",
-        en: "You can now try noxxie Pro for free during the beta. Share your screen at up to 1080p and 60 fps, get 5 GB of storage, and host up to 20 people and 5 shared screens per room on your servers.",
-        es: "Ya puedes probar noxxie Pro gratis durante la beta. Comparte tu pantalla hasta en 1080p a 60 fps, obtén 5 GB de almacenamiento y reúne hasta 20 personas y 5 pantallas compartidas por sala en tus servidores.",
+        "pt-BR": "Você já pode experimentar o Noxxie Pro de graça durante o beta. Compartilhe a tela em até 1080p a 60 fps, tenha 5 GB de armazenamento e receba até 20 pessoas e 5 telas compartilhadas por sala nos seus servidores.",
+        en: "You can now try Noxxie Pro for free during the beta. Share your screen at up to 1080p and 60 fps, get 5 GB of storage, and host up to 20 people and 5 shared screens per room on your servers.",
+        es: "Ya puedes probar Noxxie Pro gratis durante la beta. Comparte tu pantalla hasta en 1080p a 60 fps, obtén 5 GB de almacenamiento y reúne hasta 20 personas y 5 pantallas compartidas por sala en tus servidores.",
       },
       {
         "pt-BR": "Se você tem o Pro, pode escolher onde mostrar seu selo: no perfil, nas mensagens ou na lista de membros. Você também pode escondê-lo.",
@@ -40,9 +40,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
     improved: [
       {
-        "pt-BR": "O noxxie ganhou suporte a avisos de mensagens e chamadas no Android e de novas entradas em salas de voz no iPhone, mesmo com o app fechado.",
-        en: "noxxie now supports message and call notifications on Android and alerts when someone joins a voice room on iPhone, even when the app is closed.",
-        es: "noxxie ahora admite notificaciones de mensajes y llamadas en Android y avisos cuando alguien entra a una sala de voz en iPhone, incluso con la app cerrada.",
+        "pt-BR": "O Noxxie ganhou suporte a avisos de mensagens e chamadas no Android e de novas entradas em salas de voz no iPhone, mesmo com o app fechado.",
+        en: "Noxxie now supports message and call notifications on Android and alerts when someone joins a voice room on iPhone, even when the app is closed.",
+        es: "Noxxie ahora admite notificaciones de mensajes y llamadas en Android y avisos cuando alguien entra a una sala de voz en iPhone, incluso con la app cerrada.",
       },
       {
         "pt-BR": "O site agora está em português, inglês e espanhol. Nele você pode comparar os planos e conferir os downloads disponíveis para cada sistema.",
@@ -111,14 +111,14 @@ export const CHANGELOG: ChangelogEntry[] = [
         es: "Los servidores ahora están en una fila sobre la barra, y los controles de la llamada y el botón de la cámara están siempre a mano, incluso fuera de la sala de la llamada.",
       },
       {
-        "pt-BR": "Quando o noxxie é atualizado, sua chamada continua e o app se reconecta sozinho em instantes.",
-        en: "When noxxie gets updated, your call keeps going and the app reconnects on its own in moments.",
-        es: "Cuando noxxie se actualiza, tu llamada continúa y la app se reconecta sola en un instante.",
+        "pt-BR": "Quando o Noxxie é atualizado, sua chamada continua e o app se reconecta sozinho em instantes.",
+        en: "When Noxxie gets updated, your call keeps going and the app reconnects on its own in moments.",
+        es: "Cuando Noxxie se actualiza, tu llamada continúa y la app se reconecta sola en un instante.",
       },
       {
-        "pt-BR": "A extensão opcional do overlay no GNOME ficou mais segura: só o noxxie consegue ver suas janelas por ela. Se você usa a extensão, o app vai pedir para atualizá-la.",
-        en: "The optional overlay extension for GNOME is now more secure: only noxxie can see your windows through it. If you use the extension, the app will ask you to update it.",
-        es: "La extensión opcional del overlay en GNOME ahora es más segura: solo noxxie puede ver tus ventanas a través de ella. Si usas la extensión, la app te pedirá actualizarla.",
+        "pt-BR": "A extensão opcional do overlay no GNOME ficou mais segura: só o Noxxie consegue ver suas janelas por ela. Se você usa a extensão, o app vai pedir para atualizá-la.",
+        en: "The optional overlay extension for GNOME is now more secure: only Noxxie can see your windows through it. If you use the extension, the app will ask you to update it.",
+        es: "La extensión opcional del overlay en GNOME ahora es más segura: solo Noxxie puede ver tus ventanas a través de ella. Si usas la extensión, la app te pedirá actualizarla.",
       },
     ],
     fixed: [
@@ -369,9 +369,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: "2026-11-30",
     added: [
       {
-        "pt-BR": "O Disc Voice agora se chama noxxie, com nome, ícone e cores novos. Suas conversas, servidores e configurações continuam do mesmo jeito.",
-        en: "Disc Voice is now called noxxie, with a new name, icon and colors. Your conversations, servers and settings stay just as they were.",
-        es: "Disc Voice ahora se llama noxxie, con nombre, ícono y colores nuevos. Tus conversaciones, servidores y configuración siguen igual.",
+        "pt-BR": "O Disc Voice agora se chama Noxxie, com nome, ícone e cores novos. Suas conversas, servidores e configurações continuam do mesmo jeito.",
+        en: "Disc Voice is now called Noxxie, with a new name, icon and colors. Your conversations, servers and settings stay just as they were.",
+        es: "Disc Voice ahora se llama Noxxie, con nombre, ícono y colores nuevos. Tus conversaciones, servidores y configuración siguen igual.",
       },
     ],
     improved: [

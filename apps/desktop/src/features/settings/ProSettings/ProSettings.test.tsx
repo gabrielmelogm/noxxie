@@ -40,11 +40,11 @@ beforeEach(() => {
   stubDialogs();
 });
 
-describe("noxxie Pro page", () => {
+describe("Noxxie Pro page", () => {
   it("is in the menu for everyone, with the Pro badge", () => {
     mockProApi();
     open(freeUser, "overview");
-    const link = within(nav()).getByRole("button", { name: /noxxie Pro/ });
+    const link = within(nav()).getByRole("button", { name: /Noxxie Pro/ });
     expect(within(link).getByTitle("Plano Pro")).toBeVisible();
     expect(within(nav()).queryByRole("button", { name: "Selo Pro" })).not.toBeInTheDocument();
   });
@@ -76,7 +76,7 @@ describe("noxxie Pro page", () => {
   it("keeps the subscribe button off while there is no payment", async () => {
     mockProApi();
     open(freeUser);
-    const subscribe = await screen.findByRole("button", { name: "Assinar noxxie Pro" });
+    const subscribe = await screen.findByRole("button", { name: "Assinar Noxxie Pro" });
     expect(subscribe).toBeDisabled();
     expect(subscribe).toHaveAccessibleDescription("Em breve");
   });
@@ -84,7 +84,7 @@ describe("noxxie Pro page", () => {
   it("tells subscriptions are coming soon when an administrator turns them on", async () => {
     mockProApi(path => path.endsWith("/config") ? { body: { plans: defaultPlans, pricing: { ...defaultPricing, checkoutAvailable: true } } } : undefined);
     open(freeUser);
-    const subscribe = await screen.findByRole("button", { name: "Assinar noxxie Pro" });
+    const subscribe = await screen.findByRole("button", { name: "Assinar Noxxie Pro" });
     expect(subscribe).toBeEnabled();
     await userEvent.click(subscribe);
     expect(screen.getByRole("status")).toHaveTextContent("A assinatura chega em breve.");
@@ -93,8 +93,8 @@ describe("noxxie Pro page", () => {
   it("shows Pro members that they already subscribe, with a way to the badge", async () => {
     mockProApi();
     const onPage = open(proUser);
-    expect(await screen.findByText("Você já assina o noxxie Pro")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Assinar noxxie Pro" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Você já assina o Noxxie Pro")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Assinar Noxxie Pro" })).not.toBeInTheDocument();
     expect(screen.getByText(/R\$\s5,00/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Configurar o selo Pro" }));
     expect(onPage).toHaveBeenCalledWith("proBadge");
@@ -125,26 +125,26 @@ describe("free Pro during the beta", () => {
     const hero = await screen.findByRole("region", { name: "Sua tela em alta, suas salas maiores" });
     const tryFree = within(hero).getByRole("button", { name: "Experimente grátis" });
     expect(tryFree).toBeEnabled();
-    expect(tryFree).toHaveAccessibleDescription("O noxxie Pro fica grátis enquanto durar a versão beta do app.");
+    expect(tryFree).toHaveAccessibleDescription("O Noxxie Pro fica grátis enquanto durar a versão beta do app.");
     expect(within(hero).getByText("Depois do beta, R$ 5,00 a cada 30 dias.")).toBeVisible();
-    expect(within(hero).queryByRole("button", { name: "Assinar noxxie Pro" })).not.toBeInTheDocument();
+    expect(within(hero).queryByRole("button", { name: "Assinar Noxxie Pro" })).not.toBeInTheDocument();
     expect(hero).not.toHaveTextContent("Cancele quando quiser");
   });
 
   it("is not offered when the beta's free Pro is off", async () => {
     mockProApi();
     open(freeUser);
-    expect(await screen.findByRole("button", { name: "Assinar noxxie Pro" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Assinar Noxxie Pro" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Experimente grátis" })).not.toBeInTheDocument();
-    expect(screen.queryByText("O noxxie Pro fica grátis enquanto durar a versão beta do app.")).not.toBeInTheDocument();
+    expect(screen.queryByText("O Noxxie Pro fica grátis enquanto durar a versão beta do app.")).not.toBeInTheDocument();
   });
 
   it("is not offered to who already has Pro", async () => {
     mockProApi(withBeta);
     open(betaProUser);
-    expect(await screen.findByText("Você tem o noxxie Pro grátis durante o beta")).toBeVisible();
+    expect(await screen.findByText("Você tem o Noxxie Pro grátis durante o beta")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Experimente grátis" })).not.toBeInTheDocument();
-    expect(screen.queryByText("O noxxie Pro fica grátis enquanto durar a versão beta do app.")).not.toBeInTheDocument();
+    expect(screen.queryByText("O Noxxie Pro fica grátis enquanto durar a versão beta do app.")).not.toBeInTheDocument();
   });
 
   it("turns Pro on, keeps the account and opens the badge page", async () => {

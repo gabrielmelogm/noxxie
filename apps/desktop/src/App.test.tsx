@@ -322,7 +322,7 @@ describe("startup screen", () => {
 
     const status = screen.getByRole("status");
     expect(status).toHaveAttribute("aria-live", "polite");
-    expect(status).toHaveTextContent("Conectando ao noxxie");
+    expect(status).toHaveTextContent("Conectando ao Noxxie");
     expect(screen.getByRole("main")).toHaveAttribute("data-state", "connecting");
     expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
 

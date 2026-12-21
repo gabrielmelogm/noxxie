@@ -27,7 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const APP_NAME: &str = "noxxie";
+const APP_NAME: &str = "Noxxie";
 const UNAVAILABLE: &str = "Não foi possível conectar ao servidor de áudio (PipeWire/PulseAudio). \
                            Verifique se ele está em execução.";
 const NOT_RESPONDING: &str = "O servidor de áudio não respondeu. Tente novamente.";

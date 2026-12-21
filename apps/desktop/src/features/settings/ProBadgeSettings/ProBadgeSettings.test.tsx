@@ -41,7 +41,7 @@ describe("Pro badge page", () => {
     mockProApi();
     open(proUser);
     expect(screen.getByRole("heading", { level: 1, name: "Selo Pro" })).toBeVisible();
-    expect(screen.getByText("Escolha se as outras pessoas veem que você assina o noxxie Pro.")).toBeVisible();
+    expect(screen.getByText("Escolha se as outras pessoas veem que você assina o Noxxie Pro.")).toBeVisible();
     expect(screen.getByRole("switch", { name: /Mostrar selo Pro/ })).toBeChecked();
     expect(screen.getByRole("switch", { name: "No perfil" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Ao lado do nome nas mensagens" })).toBeChecked();

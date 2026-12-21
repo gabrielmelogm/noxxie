@@ -15,7 +15,6 @@ OUT=${MACOS_DMG_DIR:-$HOME/noxxie-builds}
 
 vm() { ssh -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 "$VM_USER@localhost" "$@"; }
 version_of() { echo "${1#v}"; }
-dmg_name() { echo "noxxie_$(version_of "$1")_x64.dmg"; }
 
 start_vm() {
   if vm true 2>/dev/null; then echo "A VM já está no ar."; return; fi
@@ -68,13 +67,14 @@ status() {
 }
 
 fetch() {
-  local tag=$1 name bundle
-  name=$(dmg_name "$tag")
+  local tag=$1 product name bundle
+  product=$(git show "$tag:apps/desktop/src-tauri/tauri.conf.json" | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).productName')
+  name="${product}_$(version_of "$tag")_x64.dmg"
   bundle='~/noxxie-target/x86_64-apple-darwin/release/bundle'
   # Ad-hoc signed with the hardened runtime, the microphone and camera entitlements, macOS 14+.
-  vm "codesign -dv --entitlements - $bundle/macos/noxxie.app 2>&1 | grep -E 'flags=|audio-input|camera'; \
-      /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :LSMinimumSystemVersion' $bundle/macos/noxxie.app/Contents/Info.plist; \
-      ls -l $bundle/dmg/$name"
+  vm "codesign -dv --entitlements - $bundle/macos/'$product.app' 2>&1 | grep -E 'flags=|audio-input|camera'; \
+      /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :LSMinimumSystemVersion' $bundle/macos/'$product.app'/Contents/Info.plist; \
+      ls -l $bundle/dmg/'$name'"
   mkdir -p "$OUT"
   scp -P "$SSH_PORT" -q "$VM_USER@localhost:${bundle#\~/}/dmg/$name" "$OUT/$name"
   sha256sum "$OUT/$name"

@@ -331,7 +331,7 @@ pub(crate) struct ServerView {
     imports: Vec<ImportView>,
 }
 
-/// The Discord servers connected to a noxxie server, their text
+/// The Discord servers connected to a Noxxie server, their text
 /// channels and how each import is going.
 pub(crate) async fn server(
     State(state): State<AppState>,
@@ -438,7 +438,7 @@ pub(crate) struct ImportInput {
     channel_id: String,
 }
 
-/// The noxxie form of a Discord channel name ("Geral 💬" → "geral").
+/// The Noxxie form of a Discord channel name ("Geral 💬" → "geral").
 fn mirror_base(name: &str) -> String {
     let mut base = String::new();
     for c in name.to_lowercase().chars() {
@@ -695,9 +695,9 @@ fn page(title: &str, text: &str) -> Html<String> {
 /// Never framed by another site, so nobody can trick a click on "Confirmar".
 fn document(title: &str, text: &str, extra: &str) -> Html<String> {
     Html(format!(
-        r##"<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>noxxie</title>
+        r##"<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noxxie</title>
 <body style="font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:16px;box-sizing:border-box;text-align:center">
-<main style="max-width:420px"><svg width="40" height="40" viewBox="0 0 100 100" fill="none" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" aria-label="noxxie"><polyline points="22,22 50,50 22,78" stroke="#1b1b1b"/><polyline points="78,22 50,50 78,78" stroke="#4d5e0a"/></svg><h1 style="font-size:22px">{}</h1><p>{}</p>{extra}</main></body></html>"##,
+<main style="max-width:420px"><svg width="40" height="40" viewBox="0 0 100 100" fill="none" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" aria-label="Noxxie"><polyline points="22,22 50,50 22,78" stroke="#1b1b1b"/><polyline points="78,22 50,50 78,78" stroke="#4d5e0a"/></svg><h1 style="font-size:22px">{}</h1><p>{}</p>{extra}</main></body></html>"##,
         escape(title),
         escape(text)
     ))
@@ -728,14 +728,14 @@ fn masked_email(email: &str) -> String {
     }
 }
 
-/// Asks the person in the browser to confirm the noxxie account (and
+/// Asks the person in the browser to confirm the Noxxie account (and
 /// server) a Discord authorization is for, before anything is linked.
 async fn confirmation(state: &AppState, discord: &Discord, flow: Flow, code: String) -> Response {
     let (user_id, server_id) = match &flow {
         Flow::Account { user } => (*user, None),
         Flow::Install { user, server, .. } => (*user, Some(*server)),
         Flow::Login { .. } | Flow::Confirm { .. } => {
-            return page("Resposta inválida", "Tente de novo pelo noxxie.").into_response()
+            return page("Resposta inválida", "Tente de novo pelo Noxxie.").into_response()
         }
     };
     let owner = user::Entity::find_by_id(user_id).one(&state.db).await;
@@ -749,7 +749,7 @@ async fn confirmation(state: &AppState, discord: &Discord, flow: Flow, code: Str
     let account = format!("{} ({})", owner.name, masked_email(&owner.email));
     let text = match server_id {
         None => format!(
-            "Você está vinculando sua conta do Discord à conta do noxxie de {account}. \
+            "Você está vinculando sua conta do Discord à conta do Noxxie de {account}. \
              Confirme só se esta conta for sua."
         ),
         Some(server) => {
@@ -761,7 +761,7 @@ async fn confirmation(state: &AppState, discord: &Discord, flow: Flow, code: Str
                 .map(|s| s.name)
                 .unwrap_or_default();
             format!(
-                "Você está conectando um servidor do Discord ao servidor “{name}” do noxxie, \
+                "Você está conectando um servidor do Discord ao servidor “{name}” do Noxxie, \
                  de {account}. Confirme só se esta conta for sua."
             )
         }
@@ -802,7 +802,7 @@ pub(crate) async fn confirm(
     let Some(Flow::Confirm { flow, code }) = discord.take_flow(&form.state) else {
         return page(
             "Link expirado",
-            "Este pedido de autorização expirou. Volte ao noxxie e tente de novo.",
+            "Este pedido de autorização expirou. Volte ao Noxxie e tente de novo.",
         )
         .into_response();
     };
@@ -818,7 +818,7 @@ pub(crate) async fn confirm(
     match result {
         Ok(text) => page(
             "Tudo certo!",
-            &format!("{text} Você já pode fechar esta aba e voltar ao noxxie."),
+            &format!("{text} Você já pode fechar esta aba e voltar ao Noxxie."),
         )
         .into_response(),
         Err(error) => page("Não deu certo", &error.1).into_response(),
@@ -842,7 +842,7 @@ pub(crate) async fn callback(
     let Some(flow) = flow else {
         return page(
             "Link expirado",
-            "Este pedido de autorização expirou. Volte ao noxxie e tente de novo.",
+            "Este pedido de autorização expirou. Volte ao Noxxie e tente de novo.",
         )
         .into_response();
     };
@@ -980,7 +980,7 @@ fn discord_name(profile: &super::DiscordUser) -> String {
     .unwrap_or_else(|| "Usuário".into())
 }
 
-/// Finds or creates the noxxie account of a Discord user.
+/// Finds or creates the Noxxie account of a Discord user.
 async fn login(state: &AppState, discord: &Discord, code: &str) -> ApiResult<Uuid> {
     let token = discord
         .exchange(code, &redirect_uri(state))
@@ -999,7 +999,7 @@ async fn login(state: &AppState, discord: &Discord, code: &str) -> ApiResult<Uui
         .map(str::trim)
         .filter(|e| !e.is_empty() && e.len() <= 254 && profile.verified == Some(true))
         .ok_or_else(|| {
-            ApiError::bad("Confirme seu e-mail no Discord para entrar com ele no noxxie.")
+            ApiError::bad("Confirme seu e-mail no Discord para entrar com ele no Noxxie.")
         })?
         .to_owned();
     let photo = super::avatar_url(&id, profile.avatar.as_deref());
@@ -1113,7 +1113,7 @@ async fn link(state: &AppState, discord: &Discord, user: Uuid, code: &str) -> Ap
     if owner.is_some_and(|a| a.user_id != user) {
         return Err(ApiError(
             StatusCode::CONFLICT,
-            "Esta conta do Discord já está vinculada a outro usuário do noxxie.".into(),
+            "Esta conta do Discord já está vinculada a outro usuário do Noxxie.".into(),
         ));
     }
     let display = profile
@@ -1198,11 +1198,11 @@ async fn connect_guild(
         ));
     }
     Ok(format!(
-        "O servidor “{name}” do Discord foi conectado. Escolha os canais para importar no noxxie."
+        "O servidor “{name}” do Discord foi conectado. Escolha os canais para importar no Noxxie."
     ))
 }
 
-/// Connects a Discord server (where the bot is) to a noxxie server.
+/// Connects a Discord server (where the bot is) to a Noxxie server.
 async fn link_guild(
     state: &AppState,
     user: Uuid,
@@ -1236,8 +1236,8 @@ async fn link_guild(
 /// Most channels a Discord server can have.
 const MAX_CHANNELS: usize = 500;
 
-/// Creates the text and voice channels of a Discord server in a noxxie
-/// server, in Discord's order. They start empty and belong to noxxie;
+/// Creates the text and voice channels of a Discord server in a Noxxie
+/// server, in Discord's order. They start empty and belong to Noxxie;
 /// history can still be imported per channel.
 async fn build_structure(
     state: &AppState,
@@ -1299,7 +1299,7 @@ async fn build_structure(
     Ok(count)
 }
 
-/// Discord servers already imported by the user, with their noxxie server.
+/// Discord servers already imported by the user, with their Noxxie server.
 async fn imported_guilds(state: &AppState, user: Uuid) -> ApiResult<HashMap<String, Uuid>> {
     let owned: Vec<Uuid> = server::Entity::find()
         .filter(server::Column::OwnerId.eq(user))
@@ -1336,7 +1336,7 @@ pub(crate) struct GuildOption {
     icon: Option<String>,
     /// The bot is already there: importing needs no extra authorization.
     bot_installed: bool,
-    /// Already imported into this noxxie server.
+    /// Already imported into this Noxxie server.
     imported_server_id: Option<Uuid>,
 }
 
@@ -1378,7 +1378,7 @@ pub(crate) struct GuildImportView {
     warning: Option<String>,
 }
 
-/// Creates a noxxie server from a Discord server the user manages: its
+/// Creates a Noxxie server from a Discord server the user manages: its
 /// name and icon right away, its text and voice channels once the bot is in.
 pub(crate) async fn import_guild(
     State(state): State<AppState>,

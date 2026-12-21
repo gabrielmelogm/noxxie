@@ -646,7 +646,7 @@ function Connections({ realtime }: { realtime?: Realtime }) {
   </section>;
 }
 
-/** The app's own themes; `by` is the key of a text, or null for just "noxxie". */
+/** The app's own themes; `by` is the key of a text, or null for just "Noxxie". */
 const builtInThemes: { id: Appearance; name: SettingsMessage; by: SettingsMessage | null }[] = [
   { id: "system", name: "appearanceSystem", by: "themeByDefault" },
   { id: "light", name: "appearanceLight", by: null },
@@ -763,7 +763,7 @@ function Themes() {
       <div className={styles.themeGrid}>
         {builtInThemes.map(theme => <article key={theme.id} className={`${styles.themeCard} ${appearance === theme.id ? "selected" : ""}`}>
           <div className={`${styles.themePreview} preview-${theme.id}`} aria-hidden="true"><span /><span /><span /><span /></div>
-          <strong>{t(theme.name)}</strong><small>{theme.by ? t(theme.by) : "noxxie"}</small>
+          <strong>{t(theme.name)}</strong><small>{theme.by ? t(theme.by) : "Noxxie"}</small>
           {appearance === theme.id ? <span className="status-chip brand">{t("inUse")}</span> : <button className="button secondary small" aria-label={t("useTheme", { name: t(theme.name) })} onClick={() => setAppearance(theme.id)}>{t("use")}</button>}
         </article>)}
         {themes.map(theme => {

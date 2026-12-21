@@ -11,19 +11,19 @@ export const TERMS_UPDATED = "2026-12-01";
 
 const en: LegalDocument = {
   meta: {
-    title: "Terms of Service — noxxie",
-    description: "The rules for using noxxie: account, content, conduct, Discord import and responsibilities.",
+    title: "Terms of Service — Noxxie",
+    description: "The rules for using Noxxie: account, content, conduct, Discord import and responsibilities.",
   },
   title: "Terms of Service",
-  intro: <p>These are the rules for using noxxie. We kept the text short and direct so you know exactly what to expect.</p>,
+  intro: <p>These are the rules for using Noxxie. We kept the text short and direct so you know exactly what to expect.</p>,
   sections: [
     {
       id: "aceitacao",
       title: "Acceptance",
       body: (
         <p>
-          These terms apply to the noxxie app and to this website, maintained by the noxxie team. By creating an account
-          or using noxxie, you agree to them and to the <Link href={localePath("en", "/privacy")}>Privacy Policy</Link>.
+          These terms apply to the Noxxie app and to this website, maintained by the Noxxie team. By creating an account
+          or using Noxxie, you agree to them and to the <Link href={localePath("en", "/privacy")}>Privacy Policy</Link>.
           If you do not agree, do not use the service.
         </p>
       ),
@@ -34,7 +34,7 @@ const en: LegalDocument = {
       body: (
         <>
           <p>
-            noxxie lets you create servers, chat by text and voice, share your screen and import the structure of
+            Noxxie lets you create servers, chat by text and voice, share your screen and import the structure of
             Discord servers. It is in <strong>beta</strong>:
           </p>
           <ul>
@@ -43,7 +43,7 @@ const en: LegalDocument = {
             <li>it may have bugs that affect messages, files or calls, so keep a copy of anything important.</li>
           </ul>
           <p>
-            noxxie is an independent project and <strong>is not affiliated with, sponsored or endorsed by Discord
+            Noxxie is an independent project and <strong>is not affiliated with, sponsored or endorsed by Discord
             Inc.</strong> &quot;Discord&quot; is a trademark of its respective owners.
           </p>
         </>
@@ -72,7 +72,7 @@ const en: LegalDocument = {
           <p>
             Messages, files, images and other content you send remain yours. For the service to work, you grant us a
             free, non-exclusive and limited license to store, copy, process and display that content to the people you
-            chose to share it with, only for as long as it is on noxxie.
+            chose to share it with, only for as long as it is on Noxxie.
           </p>
           <p>
             You are responsible for what you post and you warrant that you have the right to share that content. People
@@ -86,14 +86,14 @@ const en: LegalDocument = {
       title: "Rules of use",
       body: (
         <>
-          <p>On noxxie, you may not:</p>
+          <p>On Noxxie, you may not:</p>
           <ul>
             <li>post illegal content, including any form of sexual abuse or exploitation of children and teenagers;</li>
             <li>harass, threaten or stalk people or groups, or incite hatred or violence against them;</li>
             <li>send spam, scams, phishing, viruses or any malicious software;</li>
             <li>infringe copyrights, trademarks or the privacy of other people;</li>
             <li>share your screen, record or disclose other people&apos;s conversations without their consent;</li>
-            <li>impersonate another person, noxxie or its team;</li>
+            <li>impersonate another person, Noxxie or its team;</li>
             <li>
               try to get around the service&apos;s limits, permissions or security, overload it, or access it through
               automation and scraping without authorization.
@@ -112,7 +112,7 @@ const en: LegalDocument = {
             members.
           </li>
           <li>
-            The noxxie team may remove content, limit features or suspend accounts and servers that violate these terms
+            The Noxxie team may remove content, limit features or suspend accounts and servers that violate these terms
             or the law, with or without prior notice, depending on the severity.
           </li>
           <li>To report content or an account, write to <ContactLink />.</li>
@@ -139,7 +139,7 @@ const en: LegalDocument = {
       title: "Third-party services",
       body: (
         <p>
-          noxxie uses third-party services, such as Google and Discord for sign-in, Klipy for GIFs and Cloudflare to
+          Noxxie uses third-party services, such as Google and Discord for sign-in, Klipy for GIFs and Cloudflare to
           connect calls. The use of these services is also governed by each one&apos;s terms, and we are not responsible
           for their content or availability.
         </p>
@@ -151,7 +151,7 @@ const en: LegalDocument = {
       body: (
         <p>
           To keep the service stable and fair, there are limits, such as 15 MB per file, 1 GB of files per account and a
-          maximum number of actions per minute. These limits may change as noxxie evolves.
+          maximum number of actions per minute. These limits may change as Noxxie evolves.
         </p>
       ),
     },
@@ -162,11 +162,11 @@ const en: LegalDocument = {
         <ul>
           <li>The desktop app downloads and installs updates automatically to fix bugs and bring new features.</li>
           <li>
-            noxxie&apos;s code is available on{" "}
+            Noxxie&apos;s code is available on{" "}
             <a href="https://github.com/gabrielmelogm/noxxie" target="_blank" rel="noopener noreferrer">GitHub</a>,
             subject to the license published there.
           </li>
-          <li>The noxxie name and brand may not be used in a way that misleads people about the origin of a product.</li>
+          <li>The Noxxie name and brand may not be used in a way that misleads people about the origin of a product.</li>
         </ul>
       ),
     },
@@ -176,8 +176,8 @@ const en: LegalDocument = {
       body: (
         <>
           <p>
-            To the extent permitted by law, noxxie is provided without warranties of uninterrupted or error-free operation
-            or of fitness for a particular purpose, and the noxxie team is not liable for indirect damages, loss of data
+            To the extent permitted by law, Noxxie is provided without warranties of uninterrupted or error-free operation
+            or of fitness for a particular purpose, and the Noxxie team is not liable for indirect damages, loss of data
             or profits, or for content posted by users.
           </p>
           <p>
@@ -192,7 +192,7 @@ const en: LegalDocument = {
       title: "Termination",
       body: (
         <p>
-          You can stop using noxxie at any time and delete your account in Settings → Overview (or ask by email at{" "}
+          You can stop using Noxxie at any time and delete your account in Settings → Overview (or ask by email at{" "}
           <ContactLink />), as explained in the{" "}
           <Link href={`${localePath("en", "/privacy")}#direitos`}>Privacy Policy</Link>. We may also terminate accounts
           that violate these terms or discontinue the service, giving advance notice whenever possible.
@@ -205,7 +205,7 @@ const en: LegalDocument = {
       body: (
         <p>
           We may update these terms. Significant changes will be announced on the app&apos;s What&apos;s new page or on
-          this website. Continuing to use noxxie after that means you accept the new version.
+          this website. Continuing to use Noxxie after that means you accept the new version.
         </p>
       ),
     },
@@ -229,19 +229,19 @@ const en: LegalDocument = {
 
 const ptBR: LegalDocument = {
   meta: {
-    title: "Termos de Serviço — noxxie",
-    description: "As regras para usar o noxxie: conta, conteúdo, conduta, importação do Discord e responsabilidades.",
+    title: "Termos de Serviço — Noxxie",
+    description: "As regras para usar o Noxxie: conta, conteúdo, conduta, importação do Discord e responsabilidades.",
   },
   title: "Termos de Serviço",
-  intro: <p>Estas são as regras para usar o noxxie. Escrevemos o texto de forma curta e direta para que você saiba exatamente o que esperar.</p>,
+  intro: <p>Estas são as regras para usar o Noxxie. Escrevemos o texto de forma curta e direta para que você saiba exatamente o que esperar.</p>,
   sections: [
     {
       id: "aceitacao",
       title: "Aceitação",
       body: (
         <p>
-          Estes termos valem para o aplicativo noxxie e para este site, mantidos pela equipe noxxie. Ao criar uma conta ou
-          usar o noxxie, você concorda com eles e com a <Link href={localePath("pt-BR", "/privacy")}>Política de Privacidade</Link>. Se não
+          Estes termos valem para o aplicativo Noxxie e para este site, mantidos pela equipe Noxxie. Ao criar uma conta ou
+          usar o Noxxie, você concorda com eles e com a <Link href={localePath("pt-BR", "/privacy")}>Política de Privacidade</Link>. Se não
           concordar, não use o serviço.
         </p>
       ),
@@ -252,7 +252,7 @@ const ptBR: LegalDocument = {
       body: (
         <>
           <p>
-            O noxxie permite criar servidores, conversar por texto e voz, compartilhar a tela e importar a estrutura de
+            O Noxxie permite criar servidores, conversar por texto e voz, compartilhar a tela e importar a estrutura de
             servidores do Discord. Ele está em <strong>beta</strong>:
           </p>
           <ul>
@@ -261,7 +261,7 @@ const ptBR: LegalDocument = {
             <li>pode ter bugs que afetem mensagens, arquivos ou chamadas, então guarde cópia do que for importante.</li>
           </ul>
           <p>
-            O noxxie é um projeto independente e <strong>não é afiliado, patrocinado nem aprovado pelo Discord Inc.</strong>{" "}
+            O Noxxie é um projeto independente e <strong>não é afiliado, patrocinado nem aprovado pelo Discord Inc.</strong>{" "}
             &quot;Discord&quot; é marca de seus respectivos donos.
           </p>
         </>
@@ -290,7 +290,7 @@ const ptBR: LegalDocument = {
           <p>
             Mensagens, arquivos, imagens e outros conteúdos que você envia continuam sendo seus. Para o serviço funcionar,
             você nos dá uma licença gratuita, não exclusiva e limitada para armazenar, copiar, processar e exibir esse
-            conteúdo às pessoas com quem você escolheu compartilhá-lo, apenas enquanto ele estiver no noxxie.
+            conteúdo às pessoas com quem você escolheu compartilhá-lo, apenas enquanto ele estiver no Noxxie.
           </p>
           <p>
             Você é responsável pelo que publica e garante que tem o direito de compartilhar esse conteúdo. Quem participa
@@ -304,14 +304,14 @@ const ptBR: LegalDocument = {
       title: "Regras de uso",
       body: (
         <>
-          <p>No noxxie, é proibido:</p>
+          <p>No Noxxie, é proibido:</p>
           <ul>
             <li>publicar conteúdo ilegal, incluindo qualquer forma de abuso ou exploração sexual de crianças e adolescentes;</li>
             <li>assediar, ameaçar, perseguir ou incitar ódio ou violência contra pessoas ou grupos;</li>
             <li>enviar spam, golpes, phishing, vírus ou qualquer software malicioso;</li>
             <li>violar direitos autorais, marcas ou a privacidade de outras pessoas;</li>
             <li>compartilhar a tela, gravar ou divulgar conversas de outras pessoas sem o consentimento delas;</li>
-            <li>se passar por outra pessoa, pelo noxxie ou por sua equipe;</li>
+            <li>se passar por outra pessoa, pelo Noxxie ou por sua equipe;</li>
             <li>
               tentar burlar limites, permissões ou a segurança do serviço, sobrecarregá-lo, ou acessá-lo por automação e
               scraping sem autorização.
@@ -330,7 +330,7 @@ const ptBR: LegalDocument = {
             silenciar e banir membros.
           </li>
           <li>
-            A equipe noxxie pode remover conteúdo, limitar recursos ou suspender contas e servidores que violem estes
+            A equipe Noxxie pode remover conteúdo, limitar recursos ou suspender contas e servidores que violem estes
             termos ou a lei, com ou sem aviso prévio, conforme a gravidade.
           </li>
           <li>Para denunciar um conteúdo ou uma conta, escreva para <ContactLink />.</li>
@@ -356,7 +356,7 @@ const ptBR: LegalDocument = {
       title: "Serviços de terceiros",
       body: (
         <p>
-          O noxxie usa serviços de terceiros, como Google e Discord para o login, Klipy para os GIFs e Cloudflare para
+          O Noxxie usa serviços de terceiros, como Google e Discord para o login, Klipy para os GIFs e Cloudflare para
           conectar as chamadas. O uso desses serviços também segue os termos de cada um, e não respondemos pelo
           conteúdo ou pela disponibilidade deles.
         </p>
@@ -368,7 +368,7 @@ const ptBR: LegalDocument = {
       body: (
         <p>
           Para manter o serviço estável e justo, há limites, como 15 MB por arquivo, 1 GB de arquivos por conta e um
-          número máximo de ações por minuto. Esses limites podem mudar conforme o noxxie evolui.
+          número máximo de ações por minuto. Esses limites podem mudar conforme o Noxxie evolui.
         </p>
       ),
     },
@@ -379,11 +379,11 @@ const ptBR: LegalDocument = {
         <ul>
           <li>O app para computador baixa e instala atualizações automaticamente para corrigir falhas e trazer novidades.</li>
           <li>
-            O código do noxxie está disponível no{" "}
+            O código do Noxxie está disponível no{" "}
             <a href="https://github.com/gabrielmelogm/noxxie" target="_blank" rel="noopener noreferrer">GitHub</a>, sujeito à
             licença publicada lá.
           </li>
-          <li>O nome e a marca noxxie não podem ser usados de forma que confunda as pessoas sobre a origem de um produto.</li>
+          <li>O nome e a marca Noxxie não podem ser usados de forma que confunda as pessoas sobre a origem de um produto.</li>
         </ul>
       ),
     },
@@ -393,8 +393,8 @@ const ptBR: LegalDocument = {
       body: (
         <>
           <p>
-            Na medida permitida pela lei, o noxxie é oferecido sem garantias de funcionamento ininterrupto, livre de erros
-            ou adequado a uma finalidade específica, e a equipe noxxie não responde por danos indiretos, perda de dados ou
+            Na medida permitida pela lei, o Noxxie é oferecido sem garantias de funcionamento ininterrupto, livre de erros
+            ou adequado a uma finalidade específica, e a equipe Noxxie não responde por danos indiretos, perda de dados ou
             lucros, nem por conteúdo publicado por usuários.
           </p>
           <p>Nada nestes termos limita os direitos que você tem pelo Código de Defesa do Consumidor e pela LGPD.</p>
@@ -406,7 +406,7 @@ const ptBR: LegalDocument = {
       title: "Encerramento",
       body: (
         <p>
-          Você pode parar de usar o noxxie a qualquer momento e excluir sua conta em Configurações → Visão geral (ou pedir
+          Você pode parar de usar o Noxxie a qualquer momento e excluir sua conta em Configurações → Visão geral (ou pedir
           pelo e-mail <ContactLink />), como explica a <Link href={`${localePath("pt-BR", "/privacy")}#direitos`}>Política de Privacidade</Link>. Também podemos encerrar contas
           que violem estes termos ou encerrar o serviço, avisando com antecedência sempre que possível.
         </p>
@@ -418,7 +418,7 @@ const ptBR: LegalDocument = {
       body: (
         <p>
           Podemos atualizar estes termos. Mudanças relevantes serão avisadas nas Novidades do app ou neste site. Continuar
-          usando o noxxie depois disso significa aceitar a nova versão.
+          usando o Noxxie depois disso significa aceitar a nova versão.
         </p>
       ),
     },
@@ -442,19 +442,19 @@ const ptBR: LegalDocument = {
 
 const es: LegalDocument = {
   meta: {
-    title: "Términos del Servicio — noxxie",
-    description: "Las normas para usar noxxie: cuenta, contenido, conducta, importación desde Discord y responsabilidades.",
+    title: "Términos del Servicio — Noxxie",
+    description: "Las normas para usar Noxxie: cuenta, contenido, conducta, importación desde Discord y responsabilidades.",
   },
   title: "Términos del Servicio",
-  intro: <p>Estas son las normas para usar noxxie. Escribimos el texto de forma breve y directa para que sepas exactamente qué esperar.</p>,
+  intro: <p>Estas son las normas para usar Noxxie. Escribimos el texto de forma breve y directa para que sepas exactamente qué esperar.</p>,
   sections: [
     {
       id: "aceitacao",
       title: "Aceptación",
       body: (
         <p>
-          Estos términos se aplican a la aplicación noxxie y a este sitio, mantenidos por el equipo de noxxie. Al crear
-          una cuenta o usar noxxie, aceptas estos términos y la{" "}
+          Estos términos se aplican a la aplicación Noxxie y a este sitio, mantenidos por el equipo de Noxxie. Al crear
+          una cuenta o usar Noxxie, aceptas estos términos y la{" "}
           <Link href={localePath("es", "/privacy")}>Política de Privacidad</Link>. Si no estás de acuerdo, no uses el
           servicio.
         </p>
@@ -466,7 +466,7 @@ const es: LegalDocument = {
       body: (
         <>
           <p>
-            noxxie permite crear servidores, conversar por texto y voz, compartir la pantalla e importar la estructura de
+            Noxxie permite crear servidores, conversar por texto y voz, compartir la pantalla e importar la estructura de
             servidores de Discord. Está en <strong>beta</strong>:
           </p>
           <ul>
@@ -475,7 +475,7 @@ const es: LegalDocument = {
             <li>puede tener errores que afecten a mensajes, archivos o llamadas, así que guarda una copia de lo que sea importante.</li>
           </ul>
           <p>
-            noxxie es un proyecto independiente y <strong>no está afiliado, patrocinado ni aprobado por Discord
+            Noxxie es un proyecto independiente y <strong>no está afiliado, patrocinado ni aprobado por Discord
             Inc.</strong> &quot;Discord&quot; es una marca de sus respectivos propietarios.
           </p>
         </>
@@ -504,7 +504,7 @@ const es: LegalDocument = {
           <p>
             Los mensajes, archivos, imágenes y demás contenidos que envías siguen siendo tuyos. Para que el servicio
             funcione, nos concedes una licencia gratuita, no exclusiva y limitada para almacenar, copiar, procesar y
-            mostrar ese contenido a las personas con las que elegiste compartirlo, solo mientras esté en noxxie.
+            mostrar ese contenido a las personas con las que elegiste compartirlo, solo mientras esté en Noxxie.
           </p>
           <p>
             Eres responsable de lo que publicas y garantizas que tienes derecho a compartir ese contenido. Quienes
@@ -518,14 +518,14 @@ const es: LegalDocument = {
       title: "Normas de uso",
       body: (
         <>
-          <p>En noxxie, está prohibido:</p>
+          <p>En Noxxie, está prohibido:</p>
           <ul>
             <li>publicar contenido ilegal, incluida cualquier forma de abuso o explotación sexual de niños y adolescentes;</li>
             <li>acosar, amenazar, perseguir o incitar al odio o a la violencia contra personas o grupos;</li>
             <li>enviar spam, estafas, phishing, virus o cualquier software malicioso;</li>
             <li>vulnerar derechos de autor, marcas o la privacidad de otras personas;</li>
             <li>compartir la pantalla, grabar o divulgar conversaciones de otras personas sin su consentimiento;</li>
-            <li>hacerse pasar por otra persona, por noxxie o por su equipo;</li>
+            <li>hacerse pasar por otra persona, por Noxxie o por su equipo;</li>
             <li>
               intentar eludir los límites, los permisos o la seguridad del servicio, sobrecargarlo o acceder a él mediante
               automatización y scraping sin autorización.
@@ -544,7 +544,7 @@ const es: LegalDocument = {
             mensajes, silenciar y banear a miembros.
           </li>
           <li>
-            El equipo de noxxie puede retirar contenido, limitar funciones o suspender cuentas y servidores que infrinjan
+            El equipo de Noxxie puede retirar contenido, limitar funciones o suspender cuentas y servidores que infrinjan
             estos términos o la ley, con o sin aviso previo, según la gravedad.
           </li>
           <li>Para denunciar un contenido o una cuenta, escribe a <ContactLink />.</li>
@@ -571,7 +571,7 @@ const es: LegalDocument = {
       title: "Servicios de terceros",
       body: (
         <p>
-          noxxie usa servicios de terceros, como Google y Discord para el inicio de sesión, Klipy para los GIF y
+          Noxxie usa servicios de terceros, como Google y Discord para el inicio de sesión, Klipy para los GIF y
           Cloudflare para conectar las llamadas. El uso de esos servicios también se rige por los términos de cada uno, y
           no respondemos por su contenido ni por su disponibilidad.
         </p>
@@ -583,7 +583,7 @@ const es: LegalDocument = {
       body: (
         <p>
           Para mantener el servicio estable y justo, hay límites, como 15 MB por archivo, 1 GB de archivos por cuenta y
-          un número máximo de acciones por minuto. Estos límites pueden cambiar a medida que noxxie evolucione.
+          un número máximo de acciones por minuto. Estos límites pueden cambiar a medida que Noxxie evolucione.
         </p>
       ),
     },
@@ -594,11 +594,11 @@ const es: LegalDocument = {
         <ul>
           <li>La aplicación para ordenador descarga e instala actualizaciones automáticamente para corregir fallos y traer novedades.</li>
           <li>
-            El código de noxxie está disponible en{" "}
+            El código de Noxxie está disponible en{" "}
             <a href="https://github.com/gabrielmelogm/noxxie" target="_blank" rel="noopener noreferrer">GitHub</a>,
             sujeto a la licencia publicada allí.
           </li>
-          <li>El nombre y la marca noxxie no pueden usarse de forma que confunda a las personas sobre el origen de un producto.</li>
+          <li>El nombre y la marca Noxxie no pueden usarse de forma que confunda a las personas sobre el origen de un producto.</li>
         </ul>
       ),
     },
@@ -608,8 +608,8 @@ const es: LegalDocument = {
       body: (
         <>
           <p>
-            En la medida permitida por la ley, noxxie se ofrece sin garantías de funcionamiento ininterrumpido, libre de
-            errores o adecuado para un fin específico, y el equipo de noxxie no responde por daños indirectos, pérdida de
+            En la medida permitida por la ley, Noxxie se ofrece sin garantías de funcionamiento ininterrumpido, libre de
+            errores o adecuado para un fin específico, y el equipo de Noxxie no responde por daños indirectos, pérdida de
             datos o de beneficios, ni por el contenido publicado por los usuarios.
           </p>
           <p>
@@ -624,7 +624,7 @@ const es: LegalDocument = {
       title: "Terminación",
       body: (
         <p>
-          Puedes dejar de usar noxxie en cualquier momento y eliminar tu cuenta en Configuración → General (o pedirlo por
+          Puedes dejar de usar Noxxie en cualquier momento y eliminar tu cuenta en Configuración → General (o pedirlo por
           correo a <ContactLink />), como explica la{" "}
           <Link href={`${localePath("es", "/privacy")}#direitos`}>Política de Privacidad</Link>. También podemos cerrar
           cuentas que infrinjan estos términos o dar por terminado el servicio, avisando con antelación siempre que sea
@@ -638,7 +638,7 @@ const es: LegalDocument = {
       body: (
         <p>
           Podemos actualizar estos términos. Los cambios relevantes se anunciarán en las Novedades de la aplicación o en
-          este sitio. Seguir usando noxxie después de eso significa aceptar la nueva versión.
+          este sitio. Seguir usando Noxxie después de eso significa aceptar la nueva versión.
         </p>
       ),
     },

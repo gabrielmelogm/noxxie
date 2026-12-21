@@ -6,7 +6,7 @@ import { api } from "./api";
 
 /**
  * Rich Presence: the desktop app tells the Discord client running on this
- * computer that the user is in a noxxie call ("noxxie · Em um canal de
+ * computer that the user is in a Noxxie call ("Noxxie · Em um canal de
  * voz"). Discord's web API can't set someone's presence, so it goes through
  * Discord's local socket (see `src-tauri/src/discord_rpc.rs`).
  */

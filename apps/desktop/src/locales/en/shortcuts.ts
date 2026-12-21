@@ -43,5 +43,5 @@ export default {
   conflict: "{keys} is already used by {command}. Move it to this command?",
   cancel: "Cancel",
   swap: "Move",
-  footer: "Shortcuts work while noxxie is focused, on any screen, and the call ones don't fire while you type. They're saved on this computer only.",
+  footer: "Shortcuts work while Noxxie is focused, on any screen, and the call ones don't fire while you type. They're saved on this computer only.",
 } satisfies Translation<typeof pt>;

@@ -253,7 +253,7 @@ mod imp {
                 .config()
                 .product_name
                 .clone()
-                .unwrap_or_else(|| "noxxie".into());
+                .unwrap_or_else(|| "Noxxie".into());
             key.set_value("DisplayName", &name)
                 .map_err(|error| error.to_string())?;
             key.set_value("IconUri", &icon.display().to_string())
@@ -364,32 +364,31 @@ mod imp {
     /// The app's icon: a theme icon name, or the path of a PNG.
     static ICON: OnceLock<String> = OnceLock::new();
 
-    /// The name of the app's desktop file and theme icon: the app ID in a Flatpak (its
-    /// manifest renames them, and test builds have IDs of their own), the product name
-    /// in the .deb and .rpm.
+    /// The desktop file uses the Flatpak app ID or the native bundle's product name.
     fn desktop_entry<R: Runtime>(app: &AppHandle<R>) -> String {
         std::env::var("FLATPAK_ID").unwrap_or_else(|_| {
             app.config()
                 .product_name
                 .clone()
-                .unwrap_or_else(|| "noxxie".into())
+                .unwrap_or_else(|| "Noxxie".into())
         })
     }
 
+    /// Native bundles name their theme icon after the binary; Flatpak uses its app ID.
     /// An AppImage puts no icon in the theme, so it gets the PNG's path.
     pub fn register<R: Runtime>(app: &AppHandle<R>) {
-        let icon = std::env::var_os("APPIMAGE")
-            .and_then(|_| icon_file(app).ok())
-            .map(|file| file.display().to_string())
-            .unwrap_or_else(|| desktop_entry(app));
-        let _ = ICON.set(icon);
+        if let Some(file) = std::env::var_os("APPIMAGE").and_then(|_| icon_file(app).ok()) {
+            let _ = ICON.set(file.display().to_string());
+        }
         if let Err(error) = listen(app) {
             eprintln!("Não foi possível ouvir os cliques nas notificações: {error}");
         }
     }
 
-    fn icon<R: Runtime>(app: &AppHandle<R>) -> String {
-        ICON.get().cloned().unwrap_or_else(|| desktop_entry(app))
+    fn icon() -> String {
+        ICON.get()
+            .cloned()
+            .unwrap_or_else(|| std::env::var("FLATPAK_ID").unwrap_or_else(|_| "noxxie".into()))
     }
 
     /// GNOME takes a notification away once the connection that sent it closes, so they
@@ -425,14 +424,14 @@ mod imp {
             .config()
             .product_name
             .clone()
-            .unwrap_or_else(|| "noxxie".into());
+            .unwrap_or_else(|| "Noxxie".into());
         // The "default" action is a click on the notification itself. Without a target the
         // shell opens the app through `desktop-entry`, as before.
         let actions: Vec<String> = match target {
             Some(_) => vec!["default".into(), String::new()],
             None => Vec::new(),
         };
-        let args = (name, 0u32, icon(app), title, body, actions, hints, -1i32).to_variant();
+        let args = (name, 0u32, icon(), title, body, actions, hints, -1i32).to_variant();
         let reply = bus()?
             .call_sync(
                 Some(BUS_NAME),
@@ -467,7 +466,7 @@ mod imp {
             .builder()
             .title(title)
             .body(body)
-            .icon(icon(app))
+            .icon(icon())
             .show()
             .map_err(|error| error.to_string())
     }

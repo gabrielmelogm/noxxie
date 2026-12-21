@@ -67,6 +67,6 @@ fn main() {
 
 #[cfg(not(desktop_app))]
 fn main() {
-    eprintln!("noxxie está disponível somente para Windows, Linux e macOS.");
+    eprintln!("Noxxie está disponível somente para Windows, Linux e macOS.");
     std::process::exit(1);
 }

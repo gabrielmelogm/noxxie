@@ -11,7 +11,7 @@ import { plans as planMessages } from "@/locales/plans";
 import { NoxxieMark, ProTag, SoonTag, Wordmark } from "@/shared/ui";
 import styles from "./ProSettings.module.css";
 
-/** The "noxxie Pro" page: what Pro gives, from the remote configuration, and its price. */
+/** The "Noxxie Pro" page: what Pro gives, from the remote configuration, and its price. */
 export function ProSettings({ user, onUserChange, realtime, onBadge }: {
   user: User;
   onUserChange: (user: User) => void;

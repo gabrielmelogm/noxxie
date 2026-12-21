@@ -168,14 +168,16 @@ jobs:
         if: env.BUILD_DMG == 'true'
         run: |
           bundle=target/universal-apple-darwin/release/bundle
-          app="$bundle/macos/noxxie.app"
+          config=apps/desktop/src-tauri/tauri.conf.json
+          product=$(jq -r .productName "$config")
+          app="$bundle/macos/$product.app"
           lipo "$app/Contents/MacOS/noxxie" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
-          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
-          dmg="$bundle/dmg/noxxie_${version}_universal.dmg"
+          version=$(jq -r .version "$config")
+          dmg="$bundle/dmg/${product}_${version}_universal.dmg"
           hdiutil verify "$dmg"
           mkdir -p dist
-          cp "$dmg" dist/
+          cp "$dmg" "dist/noxxie_${version}_universal.dmg"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.BUILD_DMG == 'true'
@@ -552,7 +554,7 @@ jobs:
             "| Ubuntu, Debian, Mint, Pop!_OS | ``$deb``: ``sudo apt install ./$deb`` |",
             "| Fedora, RHEL, openSUSE | ``$rpm``: ``sudo dnf install ./$rpm`` |",
             "| Linux com Flatpak (Bazzite, Silverblue, SteamOS...) | ``$flatpak``: ``flatpak install --user ./$flatpak`` |",
-            "| macOS 14 ou mais novo (beta; Apple Silicon e Intel) | ``$dmg``: abra e arraste o noxxie para Aplicativos |",
+            "| macOS 14 ou mais novo (beta; Apple Silicon e Intel) | ``$dmg``: abra e arraste o Noxxie para Aplicativos |",
             '',
             'O app para macOS ainda não é notarizado. Se o sistema bloquear a abertura, veja [como abrir nos Ajustes do Sistema](https://support.apple.com/pt-br/guide/mac-help/mh40616/mac).',
             '',

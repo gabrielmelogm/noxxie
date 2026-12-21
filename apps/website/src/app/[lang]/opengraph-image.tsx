@@ -26,8 +26,8 @@ export default async function OpengraphImage({ params }: { params: Promise<{ lan
         </svg>
         <div style={{ display: "flex", flexDirection: "column" }}>
           <div style={{ display: "flex", fontSize: 120 }}>
-            <span>nox</span>
-            {/* The fallback font leaves extra room after "nox"; pull the accent x back. */}
+            <span>Nox</span>
+            {/* The fallback font leaves extra room after "Nox"; pull the accent x back. */}
             <span style={{ color: "#d4f542", marginLeft: -16 }}>x</span>
             <span>ie</span>
           </div>

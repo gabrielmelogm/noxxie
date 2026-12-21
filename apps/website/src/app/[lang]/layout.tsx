@@ -32,7 +32,7 @@ export async function generateMetadata({ params }: LayoutProps<"/[lang]">): Prom
     description: meta.description,
     alternates: alternates(lang),
     openGraph: {
-      title: "noxxie",
+      title: "Noxxie",
       description: meta.ogDescription,
       type: "website",
       ...ogLocales(lang),

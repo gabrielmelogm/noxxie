@@ -65,7 +65,7 @@ export function RoomChatWindow({ serverId, channelId }: RoomChatTarget) {
   }), [realtime.client, serverId, channelId, user?.id]);
 
   useEffect(() => {
-    document.title = channel ? `${channel.name} · noxxie` : "noxxie";
+    document.title = channel ? `${channel.name} · Noxxie` : "Noxxie";
   }, [channel]);
 
   if (error) return <main className="session-status"><p role="alert">{error}</p></main>;

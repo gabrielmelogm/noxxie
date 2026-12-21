@@ -18,7 +18,7 @@ type Progress =
   | { stage: "done"; server: Server; warning?: string; channels: number | null };
 
 /**
- * The Discord servers the user manages. Importing one creates a noxxie
+ * The Discord servers the user manages. Importing one creates a Noxxie
  * server with its name and icon, then its text and voice channels (after
  * adding the bot to it when it isn't there yet).
  */

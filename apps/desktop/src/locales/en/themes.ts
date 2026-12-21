@@ -11,7 +11,7 @@ export default {
   unknownFields: "Unknown field in the theme: {fields}.",
   invalidBase: "The \"base\" field must be \"light\" or \"dark\".",
   invalidColors: "The \"colors\" field must be an object with the theme's colors.",
-  unknownColor: "Unknown color: \"{color}\". Use noxxie's color names.",
+  unknownColor: "Unknown color: \"{color}\". Use Noxxie's color names.",
   invalidColor: "The color \"{color}\" must be in #rrggbb or #rgb format.",
   tooManyThemes: "You can keep up to {max} themes. Remove one to import another.",
   invalidLink: "Paste a valid link, starting with https://.",
