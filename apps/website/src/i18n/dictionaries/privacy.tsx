@@ -7,7 +7,7 @@ import { localePath, type Locale } from "@/i18n/config";
 // anchors in the URL and stay the same in every language.
 
 /** Date of the current version (shown at the top of the page). */
-export const PRIVACY_UPDATED = "2026-12-01";
+export const PRIVACY_UPDATED = "2026-12-21";
 
 const en: LegalDocument = {
   meta: {
@@ -88,8 +88,8 @@ const en: LegalDocument = {
           <h3>Technical data</h3>
           <ul>
             <li>
-              <strong>IP address:</strong> used only in the server&apos;s memory, for up to 60 seconds, to limit the
-              number of requests and protect the service against abuse. We do not store your IP in a database.
+              <strong>IP address in the app:</strong> used only in the server&apos;s memory, for up to 60 seconds, to
+              limit the number of requests and protect the service against abuse. We do not store your IP in a database.
             </li>
             <li>
               <strong>Session:</strong> when you sign in, you receive a session token. We store only a cryptographic
@@ -132,7 +132,7 @@ const en: LegalDocument = {
           </li>
           <li>
             <strong>Legitimate interest</strong> (art. 7, IX): security, abuse prevention, request limiting and
-            aggregate measurement of visits to this website.
+            aggregate measurement of visits and performance on this website.
           </li>
           <li><strong>Compliance with a legal obligation</strong> (art. 7, II): complying with orders from competent authorities.</li>
         </ul>
@@ -147,6 +147,11 @@ const en: LegalDocument = {
           <ul>
             <li><strong>Amazon Web Services (AWS):</strong> servers, database and file storage, in São Paulo.</li>
             <li><strong>Vercel:</strong> hosts this website and measures visits in aggregate, without cookies.</li>
+            <li>
+              <strong>PostHog:</strong> measures visits and performance on this website without cookies, account
+              identifiers or session recordings. It uses the IP address and browser information to count visits
+              without retaining the IP address in the analytics events.
+            </li>
             <li><strong>Google and Discord:</strong> at sign-in and, in Discord&apos;s case, when importing servers.</li>
             <li><strong>Klipy:</strong> receives the text of GIF searches and an anonymous identifier, never your name or email.</li>
             <li>
@@ -177,9 +182,9 @@ const en: LegalDocument = {
       title: "International transfer",
       body: (
         <p>
-          The app&apos;s data is kept on servers in Brazil. Google, Discord, Klipy, Cloudflare and Vercel may process
-          data outside the country, in accordance with their own policies and with the safeguards set out in art. 33 of
-          the LGPD.
+          The app&apos;s data is kept on servers in Brazil. Google, Discord, Klipy, Cloudflare, Vercel and PostHog may
+          process data outside the country, in accordance with their own policies and with the safeguards set out in
+          art. 33 of the LGPD.
         </p>
       ),
     },
@@ -360,8 +365,8 @@ const ptBR: LegalDocument = {
           <h3>Dados técnicos</h3>
           <ul>
             <li>
-              <strong>Endereço IP:</strong> usado apenas na memória do servidor, por até 60 segundos, para limitar o número
-              de requisições e proteger o serviço contra abusos. Não guardamos o IP em banco de dados.
+              <strong>Endereço IP no app:</strong> usado apenas na memória do servidor, por até 60 segundos, para
+              limitar o número de requisições e proteger o serviço contra abusos. Não guardamos o IP em banco de dados.
             </li>
             <li>
               <strong>Sessão:</strong> ao entrar, você recebe um token de sessão. Guardamos apenas um resumo criptográfico
@@ -405,7 +410,7 @@ const ptBR: LegalDocument = {
           </li>
           <li>
             <strong>Legítimo interesse</strong> (art. 7º, IX): segurança, prevenção de abuso, limite de requisições e
-            medição agregada de visitas a este site.
+            medição agregada de visitas e do desempenho deste site.
           </li>
           <li><strong>Cumprimento de obrigação legal</strong> (art. 7º, II): atender ordens de autoridades competentes.</li>
         </ul>
@@ -420,6 +425,11 @@ const ptBR: LegalDocument = {
           <ul>
             <li><strong>Amazon Web Services (AWS):</strong> servidores, banco de dados e armazenamento de arquivos, em São Paulo.</li>
             <li><strong>Vercel:</strong> hospeda este site e mede as visitas de forma agregada, sem cookies.</li>
+            <li>
+              <strong>PostHog:</strong> mede as visitas e o desempenho deste site sem cookies, identificadores de
+              conta ou gravações de sessões. Usa o endereço IP e informações do navegador para contar visitas sem
+              guardar o IP nos eventos de análise.
+            </li>
             <li><strong>Google e Discord:</strong> no login e, no caso do Discord, na importação de servidores.</li>
             <li><strong>Klipy:</strong> recebe o texto das buscas de GIF e um identificador anônimo, nunca seu nome ou e-mail.</li>
             <li>
@@ -450,8 +460,8 @@ const ptBR: LegalDocument = {
       title: "Transferência internacional",
       body: (
         <p>
-          Os dados do app ficam em servidores no Brasil. Google, Discord, Klipy, Cloudflare e Vercel podem tratar dados
-          fora do país, de acordo com as próprias políticas e com as garantias previstas no art. 33 da LGPD.
+          Os dados do app ficam em servidores no Brasil. Google, Discord, Klipy, Cloudflare, Vercel e PostHog podem
+          tratar dados fora do país, de acordo com as próprias políticas e com as garantias previstas no art. 33 da LGPD.
         </p>
       ),
     },
@@ -632,9 +642,9 @@ const es: LegalDocument = {
           <h3>Datos técnicos</h3>
           <ul>
             <li>
-              <strong>Dirección IP:</strong> se usa solo en la memoria del servidor, durante un máximo de 60 segundos,
-              para limitar el número de solicitudes y proteger el servicio contra abusos. No guardamos la IP en una base
-              de datos.
+              <strong>Dirección IP en la aplicación:</strong> se usa solo en la memoria del servidor, durante un máximo de
+              60 segundos, para limitar el número de solicitudes y proteger el servicio contra abusos. No guardamos la IP
+              en una base de datos.
             </li>
             <li>
               <strong>Sesión:</strong> al entrar, recibes un token de sesión. Guardamos solo un resumen criptográfico
@@ -678,7 +688,7 @@ const es: LegalDocument = {
           </li>
           <li>
             <strong>Interés legítimo</strong> (art. 7, IX): seguridad, prevención de abusos, límite de solicitudes y
-            medición agregada de las visitas a este sitio.
+            medición agregada de las visitas y del rendimiento de este sitio.
           </li>
           <li><strong>Cumplimiento de una obligación legal</strong> (art. 7, II): atender órdenes de las autoridades competentes.</li>
         </ul>
@@ -693,6 +703,11 @@ const es: LegalDocument = {
           <ul>
             <li><strong>Amazon Web Services (AWS):</strong> servidores, base de datos y almacenamiento de archivos, en São Paulo.</li>
             <li><strong>Vercel:</strong> aloja este sitio y mide las visitas de forma agregada, sin cookies.</li>
+            <li>
+              <strong>PostHog:</strong> mide las visitas y el rendimiento de este sitio sin cookies, identificadores
+              de cuenta ni grabaciones de sesiones. Usa la dirección IP y datos del navegador para contar visitas sin
+              guardar la IP en los eventos de análisis.
+            </li>
             <li><strong>Google y Discord:</strong> en el inicio de sesión y, en el caso de Discord, en la importación de servidores.</li>
             <li><strong>Klipy:</strong> recibe el texto de las búsquedas de GIF y un identificador anónimo, nunca tu nombre ni tu correo.</li>
             <li>
@@ -724,9 +739,9 @@ const es: LegalDocument = {
       title: "Transferencia internacional",
       body: (
         <p>
-          Los datos de la aplicación están en servidores en Brasil. Google, Discord, Klipy, Cloudflare y Vercel pueden
-          tratar datos fuera del país, de acuerdo con sus propias políticas y con las garantías previstas en el art. 33
-          de la LGPD.
+          Los datos de la aplicación están en servidores en Brasil. Google, Discord, Klipy, Cloudflare, Vercel y PostHog
+          pueden tratar datos fuera del país, de acuerdo con sus propias políticas y con las garantías previstas en el
+          art. 33 de la LGPD.
         </p>
       ),
     },

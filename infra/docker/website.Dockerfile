@@ -11,8 +11,9 @@ COPY apps/website/package.json apps/website/package.json
 COPY packages/shared/package.json packages/shared/package.json
 RUN npm ci --workspace @noxxie/website --include-workspace-root=false
 COPY apps/website apps/website
-# Download links are inlined into the page at build time.
+# Public download links and analytics configuration are inlined at build time.
 ARG NEXT_PUBLIC_DOWNLOAD_WINDOWS="" NEXT_PUBLIC_DOWNLOAD_MAC="" NEXT_PUBLIC_DOWNLOAD_LINUX=""
+ARG NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN="" NEXT_PUBLIC_POSTHOG_HOST=""
 RUN npm run build --workspace @noxxie/website
 
 FROM node:24-bookworm-slim

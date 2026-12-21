@@ -4,19 +4,21 @@ import type { NextConfig } from "next";
 // npm workspaces: dependencies are hoisted to the repository root.
 const root = path.join(__dirname, "../..");
 
-// Everything the site loads is its own (the font is local). Next's hydration
-// and the platform detection script in layout.tsx are inline scripts, hence
+// Next's hydration and the platform detection script in layout.tsx are inline, hence
 // 'unsafe-inline'; `next dev` also needs eval for fast refresh. Vercel Analytics
 // uses same-origin /_vercel/insights/* in production, but its development
 // diagnostics load a script from va.vercel-scripts.com.
 const dev = process.env.NODE_ENV !== "production";
+const posthogHost = process.env.NEXT_PUBLIC_POSTHOG_HOST;
+const posthogRegion = /^https:\/\/(us|eu)\.i\.posthog\.com$/.exec(posthogHost ?? "")?.[1];
+const posthogAssets = posthogRegion ? ` https://${posthogRegion}-assets.i.posthog.com` : "";
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval' https://va.vercel-scripts.com" : ""}`,
+  `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval' https://va.vercel-scripts.com" : ""}${posthogAssets}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  `connect-src 'self'${dev ? " ws:" : ""}`,
+  `connect-src 'self'${dev ? " ws:" : ""}${posthogRegion ? ` ${posthogHost}${posthogAssets}` : ""}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
