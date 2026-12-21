@@ -33,7 +33,7 @@ pub mod native {
         meta::MetadataOptions, probe::Hint,
     };
 
-    const APP_NAME: &str = "noxxie";
+    const APP_NAME: &str = "Noxxie";
     /// Written in 20 ms steps, so a newer play of the same sound stops it quickly.
     const CHUNK_MS: usize = 20;
 

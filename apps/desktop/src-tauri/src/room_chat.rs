@@ -52,7 +52,7 @@ pub async fn room_chat_open<R: Runtime>(
     );
     let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title(if title.trim().is_empty() {
-            "noxxie".into()
+            "Noxxie".into()
         } else {
             title
         })

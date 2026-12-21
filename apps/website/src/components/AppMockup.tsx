@@ -29,7 +29,7 @@ function Equalizer({ bars = 5, className = "" }: { bars?: number; className?: st
   );
 }
 
-/** A stylized noxxie window floating in 3D, with UI pieces at different depths. */
+/** A stylized Noxxie window floating in 3D, with UI pieces at different depths. */
 export function AppMockup({ t }: { t: HomeDictionary["mockup"] }) {
   return (
     <div className="scene relative mx-auto w-full max-w-[640px] select-none" aria-hidden="true">

@@ -302,7 +302,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
   useEffect(() => () => syncTray({ call: null, muted: false, recent: [] }), []);
   // The tray menu's texts follow the app's language.
   useEffect(() => syncTrayLabels(), [t]);
-  // Discord shows "noxxie · Em um canal de voz" while the user is in a call.
+  // Discord shows "Noxxie · Em um canal de voz" while the user is in a call.
   const callChannel = inCall ? voiceState.channel : null;
   useDiscordCallPresence(callChannel ? {
     channelId: callChannel.id,

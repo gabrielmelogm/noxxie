@@ -9,7 +9,7 @@ import styles from "./Preloader.module.css";
 export type PreloaderState = "connecting" | "slow" | "offline";
 
 /**
- * The startup screen while the saved session is checked: the noxxie "x" whose
+ * The startup screen while the saved session is checked: the Noxxie "x" whose
  * two chevrons meet and send out a wave. Only CSS animations, so it costs
  * nothing with the window hidden (no requestAnimationFrame).
  */
@@ -30,7 +30,7 @@ export function Preloader({ state, detail, onRetry, onLeave }: {
 
   return (
     <main className={`${styles.preloader} ${offline ? styles.offline : ""}`} data-state={state}>
-      <div className={styles.logo} role="img" aria-label="noxxie">
+      <div className={styles.logo} role="img" aria-label="Noxxie">
         <svg viewBox="-32 -32 128 128" width="160" height="160" aria-hidden="true">
           {!offline && <>
             <circle className={styles.ring} cx="32" cy="32" r="4" />

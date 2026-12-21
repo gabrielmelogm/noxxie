@@ -7,7 +7,7 @@ import type { Locale } from "@/i18n/config";
 
 const en = {
   meta: {
-    title: "noxxie Pro — plans and pricing",
+    title: "Noxxie Pro — plans and pricing",
     description: "Share your screen in 1080p at 60 fps, keep more files in the cloud and fit more people in your servers' rooms.",
   },
   /** Billing period after the price: "R$5.00 every 30 days". */
@@ -20,13 +20,13 @@ const en = {
   offer: {
     beta: "Beta version",
     free: "Free",
-    betaText: "noxxie Pro is free for as long as the app is in beta.",
+    betaText: "Noxxie Pro is free for as long as the app is in beta.",
     betaCta: "Download and try it for free",
     betaHow: (price: string, period: string) =>
-      `In the app, open Settings → noxxie Pro and tap “Try it for free”. After the beta, ${price} ${period}.`,
-    cta: "Download noxxie",
+      `In the app, open Settings → Noxxie Pro and tap “Try it for free”. After the beta, ${price} ${period}.`,
+    cta: "Download Noxxie",
     checkout: (days: number) =>
-      `Subscribe in the app, under Settings → noxxie Pro. It renews ${days} days after you subscribe; cancel anytime.`,
+      `Subscribe in the app, under Settings → Noxxie Pro. It renews ${days} days after you subscribe; cancel anytime.`,
     soon: "Subscriptions are coming soon, right in the app.",
   },
   compare: {
@@ -59,7 +59,7 @@ const en = {
   faq: {
     title: "Frequently asked questions",
     whyFreeQ: "Why is Pro free?",
-    whyFreeA: "noxxie is in beta. While it lasts, anyone can turn on Pro without paying anything and with no end date.",
+    whyFreeA: "Noxxie is in beta. While it lasts, anyone can turn on Pro without paying anything and with no end date.",
     whoQ: "Who needs Pro for the room to be bigger?",
     whoA: "Whoever created the server. Rooms follow the server owner's plan, so everyone who joins benefits, even without Pro.",
     qualityQ: "What about screen quality?",
@@ -75,7 +75,7 @@ export type ProDictionary = typeof en;
 
 const ptBR: ProDictionary = {
   meta: {
-    title: "noxxie Pro — planos e preços",
+    title: "Noxxie Pro — planos e preços",
     description: "Compartilhe a tela em 1080p a 60 fps, guarde mais arquivos na nuvem e receba mais gente nas salas dos seus servidores.",
   },
   period: days => (days === 1 ? "por dia" : `a cada ${days} dias`),
@@ -87,13 +87,13 @@ const ptBR: ProDictionary = {
   offer: {
     beta: "Versão beta",
     free: "Grátis",
-    betaText: "O noxxie Pro fica grátis enquanto durar a versão beta do app.",
+    betaText: "O Noxxie Pro fica grátis enquanto durar a versão beta do app.",
     betaCta: "Baixar e experimentar grátis",
     betaHow: (price, period) =>
-      `No app, abra Configurações → noxxie Pro e toque em “Experimente grátis”. Depois do beta, ${price} ${period}.`,
-    cta: "Baixar o noxxie",
+      `No app, abra Configurações → Noxxie Pro e toque em “Experimente grátis”. Depois do beta, ${price} ${period}.`,
+    cta: "Baixar o Noxxie",
     checkout: days =>
-      `Assine no app, em Configurações → noxxie Pro. Renova ${days} dias após a contratação; cancele quando quiser.`,
+      `Assine no app, em Configurações → Noxxie Pro. Renova ${days} dias após a contratação; cancele quando quiser.`,
     soon: "A assinatura chega em breve, direto no app.",
   },
   compare: {
@@ -125,7 +125,7 @@ const ptBR: ProDictionary = {
   faq: {
     title: "Perguntas frequentes",
     whyFreeQ: "Por que o Pro está grátis?",
-    whyFreeA: "O noxxie está em versão beta. Enquanto ela durar, qualquer pessoa ativa o Pro sem pagar nada e sem data para acabar.",
+    whyFreeA: "O Noxxie está em versão beta. Enquanto ela durar, qualquer pessoa ativa o Pro sem pagar nada e sem data para acabar.",
     whoQ: "Quem precisa ter o Pro para a sala ficar maior?",
     whoA: "Quem criou o servidor. As salas seguem o plano do dono do servidor, então todo mundo que entra aproveita, mesmo sem o Pro.",
     qualityQ: "E a qualidade da tela?",
@@ -139,7 +139,7 @@ const ptBR: ProDictionary = {
 
 const es: ProDictionary = {
   meta: {
-    title: "noxxie Pro — planes y precios",
+    title: "Noxxie Pro — planes y precios",
     description: "Comparte tu pantalla en 1080p a 60 fps, guarda más archivos en la nube y recibe a más gente en las salas de tus servidores.",
   },
   period: days => (days === 1 ? "al día" : `cada ${days} días`),
@@ -151,13 +151,13 @@ const es: ProDictionary = {
   offer: {
     beta: "Versión beta",
     free: "Gratis",
-    betaText: "noxxie Pro es gratis mientras dure la versión beta de la aplicación.",
+    betaText: "Noxxie Pro es gratis mientras dure la versión beta de la aplicación.",
     betaCta: "Descargar y probar gratis",
     betaHow: (price, period) =>
-      `En la aplicación, abre Configuración → noxxie Pro y toca “Pruébalo gratis”. Después de la beta, ${price} ${period}.`,
-    cta: "Descargar noxxie",
+      `En la aplicación, abre Configuración → Noxxie Pro y toca “Pruébalo gratis”. Después de la beta, ${price} ${period}.`,
+    cta: "Descargar Noxxie",
     checkout: days =>
-      `Suscríbete en la aplicación, en Configuración → noxxie Pro. Se renueva ${days} días después de contratarlo; cancela cuando quieras.`,
+      `Suscríbete en la aplicación, en Configuración → Noxxie Pro. Se renueva ${days} días después de contratarlo; cancela cuando quieras.`,
     soon: "La suscripción llegará pronto, directamente en la aplicación.",
   },
   compare: {
@@ -189,7 +189,7 @@ const es: ProDictionary = {
   faq: {
     title: "Preguntas frecuentes",
     whyFreeQ: "¿Por qué Pro es gratis?",
-    whyFreeA: "noxxie está en versión beta. Mientras dure, cualquier persona activa Pro sin pagar nada y sin fecha de fin.",
+    whyFreeA: "Noxxie está en versión beta. Mientras dure, cualquier persona activa Pro sin pagar nada y sin fecha de fin.",
     whoQ: "¿Quién necesita tener Pro para que la sala sea más grande?",
     whoA: "Quien creó el servidor. Las salas siguen el plan del dueño del servidor, así que todos los que entran lo aprovechan, aunque no tengan Pro.",
     qualityQ: "¿Y la calidad de la pantalla?",

@@ -106,9 +106,9 @@ export function syncTray(status: TrayStatus) {
   call("set_tray_status", { status });
 }
 
-const APP_NAME = "noxxie";
+const APP_NAME = "Noxxie";
 
-/** The tray menu's texts in the current language; the tooltip in a call reads `noxxie — {inCall}: {room}`. */
+/** The tray menu's texts in the current language; the tooltip in a call reads `Noxxie — {inCall}: {room}`. */
 export function trayLabels() {
   return {
     open: notifications.t("trayOpen", { app: APP_NAME }),

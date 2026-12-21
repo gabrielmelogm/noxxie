@@ -11,7 +11,7 @@ export default {
   bannerRed: "Rojo",
   bannerGraphite: "Grafito",
   viewAvatar: "Ver la foto de perfil de {name}",
-  discordOnly: "Persona de los mensajes importados de Discord. Cuando vincule su cuenta de Discord a noxxie, los mensajes mostrarán su perfil.",
+  discordOnly: "Persona de los mensajes importados de Discord. Cuando vincule su cuenta de Discord a Noxxie, los mensajes mostrarán su perfil.",
   now: "Ahora",
   aboutMe: "Sobre mí",
   emptyBio: "Todavía no escribió nada por aquí.",

@@ -148,13 +148,13 @@ describe("language", () => {
 });
 
 describe("whats new", () => {
-  it("is the last page before noxxie Pro, found by search, and marks the installed version", async () => {
+  it("is the last page before Noxxie Pro, found by search, and marks the installed version", async () => {
     mockApi(() => undefined);
     const user = await openSettings("Visão geral");
     const nav = within(settings()).getByRole("navigation", { name: "Configurações" });
     const links = within(nav).getAllByRole("button").filter(button => button.classList.contains("settings-link") && !button.classList.contains("danger"));
     expect(links.at(-2)).toHaveTextContent("Novidades");
-    expect(links.at(-1)).toHaveTextContent("noxxie Pro");
+    expect(links.at(-1)).toHaveTextContent("Noxxie Pro");
     await user.type(within(settings()).getByRole("searchbox", { name: "Buscar nas configurações" }), "o que mudou");
     expect(within(nav).getAllByRole("button", { name: /Novidades|Sair/ })).toHaveLength(2);
     await user.keyboard("{Enter}");

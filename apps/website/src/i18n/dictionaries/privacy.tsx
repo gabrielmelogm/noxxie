@@ -11,13 +11,13 @@ export const PRIVACY_UPDATED = "2026-12-21";
 
 const en: LegalDocument = {
   meta: {
-    title: "Privacy Policy — noxxie",
-    description: "What data noxxie collects, what it is used for, who it is shared with and how you exercise your rights.",
+    title: "Privacy Policy — Noxxie",
+    description: "What data Noxxie collects, what it is used for, who it is shared with and how you exercise your rights.",
   },
   title: "Privacy Policy",
   intro: (
     <p>
-      This policy explains what data noxxie collects when you use the app and this website, what it is used for, who it
+      This policy explains what data Noxxie collects when you use the app and this website, what it is used for, who it
       is shared with and how you control all of it.
     </p>
   ),
@@ -28,13 +28,13 @@ const en: LegalDocument = {
       body: (
         <>
           <p>
-            noxxie is a communication app, in beta, for creating servers, chatting by text and voice and sharing your
-            screen with friends. It is maintained by the <strong>noxxie team</strong>, which is the controller of the
+            Noxxie is a communication app, in beta, for creating servers, chatting by text and voice and sharing your
+            screen with friends. It is maintained by the <strong>Noxxie team</strong>, which is the controller of the
             personal data processed in the app and on this website, under Brazil&apos;s General Data Protection Law
             (Law No. 13,709/2018, the &quot;LGPD&quot;).
           </p>
           <p>
-            noxxie is an independent project and <strong>has no affiliation whatsoever with Discord Inc.</strong> To
+            Noxxie is an independent project and <strong>has no affiliation whatsoever with Discord Inc.</strong> To
             talk to us about privacy, write to <ContactLink />.
           </p>
         </>
@@ -46,7 +46,7 @@ const en: LegalDocument = {
       body: (
         <>
           <h3>Account data</h3>
-          <p>You sign in to noxxie with a Google or Discord account. From these services, we receive:</p>
+          <p>You sign in to Noxxie with a Google or Discord account. From these services, we receive:</p>
           <ul>
             <li><strong>Google:</strong> account identifier, verified email, name and profile picture.</li>
             <li><strong>Discord:</strong> account identifier, username, display name, avatar and verified email.</li>
@@ -73,7 +73,7 @@ const en: LegalDocument = {
             <li>The structure of the imported server: name, icon and text and voice channels.</li>
             <li>
               A one-time copy of the history of the imported text channels, with the attachments and the name, avatar
-              and identifier of whoever wrote each message, including people who do not have a noxxie account.
+              and identifier of whoever wrote each message, including people who do not have a Noxxie account.
             </li>
             <li>Your Discord activity (such as &quot;Playing X&quot;), only if you turn on activity sharing.</li>
           </ul>
@@ -128,7 +128,7 @@ const en: LegalDocument = {
           </li>
           <li>
             <strong>Consent</strong> (art. 7, I): linking Discord, importing servers, sharing your activity and showing
-            on Discord that you are in a noxxie call (Rich Presence). You can turn each of these off whenever you want.
+            on Discord that you are in a Noxxie call (Rich Presence). You can turn each of these off whenever you want.
           </li>
           <li>
             <strong>Legitimate interest</strong> (art. 7, IX): security, abuse prevention, request limiting and
@@ -257,7 +257,7 @@ const en: LegalDocument = {
       title: "Children and teenagers",
       body: (
         <p>
-          noxxie is intended for people <strong>13 years of age or older</strong>. People between 13 and 17 may only use
+          Noxxie is intended for people <strong>13 years of age or older</strong>. People between 13 and 17 may only use
           the app with the authorization of their parents or guardians. If you learn of an account belonging to someone
           under 13, write to <ContactLink /> and we will remove it.
         </p>
@@ -268,7 +268,7 @@ const en: LegalDocument = {
       title: "Changes to this policy",
       body: (
         <p>
-          We may update this policy as noxxie evolves. Significant changes will be announced on the app&apos;s
+          We may update this policy as Noxxie evolves. Significant changes will be announced on the app&apos;s
           What&apos;s new page or on this website, and the date at the top of the page always shows the current version.
         </p>
       ),
@@ -288,13 +288,13 @@ const en: LegalDocument = {
 
 const ptBR: LegalDocument = {
   meta: {
-    title: "Política de Privacidade — noxxie",
-    description: "Quais dados o noxxie coleta, para que usa, com quem compartilha e como você exerce seus direitos.",
+    title: "Política de Privacidade — Noxxie",
+    description: "Quais dados o Noxxie coleta, para que usa, com quem compartilha e como você exerce seus direitos.",
   },
   title: "Política de Privacidade",
   intro: (
     <p>
-      Esta política explica quais dados o noxxie coleta quando você usa o app e este site, para que eles são usados,
+      Esta política explica quais dados o Noxxie coleta quando você usa o app e este site, para que eles são usados,
       com quem são compartilhados e como você controla tudo isso.
     </p>
   ),
@@ -305,13 +305,13 @@ const ptBR: LegalDocument = {
       body: (
         <>
           <p>
-            O noxxie é um aplicativo de comunicação, em versão beta, para criar servidores, conversar por texto e voz e
-            compartilhar a tela com amigos. Ele é mantido pela <strong>equipe noxxie</strong>, que é a controladora dos
+            O Noxxie é um aplicativo de comunicação, em versão beta, para criar servidores, conversar por texto e voz e
+            compartilhar a tela com amigos. Ele é mantido pela <strong>equipe Noxxie</strong>, que é a controladora dos
             dados pessoais tratados no app e neste site, nos termos da Lei Geral de Proteção de Dados (Lei nº 13.709/2018,
             a &quot;LGPD&quot;).
           </p>
           <p>
-            O noxxie é um projeto independente e <strong>não tem qualquer vínculo com o Discord Inc.</strong> Para falar
+            O Noxxie é um projeto independente e <strong>não tem qualquer vínculo com o Discord Inc.</strong> Para falar
             com a gente sobre privacidade, escreva para <ContactLink />.
           </p>
         </>
@@ -323,7 +323,7 @@ const ptBR: LegalDocument = {
       body: (
         <>
           <h3>Dados da conta</h3>
-          <p>Você entra no noxxie com uma conta Google ou Discord. Desses serviços, recebemos:</p>
+          <p>Você entra no Noxxie com uma conta Google ou Discord. Desses serviços, recebemos:</p>
           <ul>
             <li><strong>Google:</strong> identificador da conta, e-mail verificado, nome e foto de perfil.</li>
             <li><strong>Discord:</strong> identificador da conta, nome de usuário, nome de exibição, avatar e e-mail verificado.</li>
@@ -350,7 +350,7 @@ const ptBR: LegalDocument = {
             <li>A estrutura do servidor importado: nome, ícone e canais de texto e de voz.</li>
             <li>
               Uma cópia única do histórico dos canais de texto importados, com os anexos e o nome, avatar e identificador
-              de quem escreveu cada mensagem, inclusive de pessoas que não têm conta no noxxie.
+              de quem escreveu cada mensagem, inclusive de pessoas que não têm conta no Noxxie.
             </li>
             <li>Sua atividade no Discord (como &quot;Jogando X&quot;), somente se você ativar o compartilhamento de atividade.</li>
           </ul>
@@ -405,7 +405,7 @@ const ptBR: LegalDocument = {
           </li>
           <li>
             <strong>Consentimento</strong> (art. 7º, I): vincular o Discord, importar servidores, compartilhar sua
-            atividade e mostrar no Discord que você está numa chamada do noxxie (Rich Presence). Você pode desligar cada
+            atividade e mostrar no Discord que você está numa chamada do Noxxie (Rich Presence). Você pode desligar cada
             um deles quando quiser.
           </li>
           <li>
@@ -534,7 +534,7 @@ const ptBR: LegalDocument = {
       title: "Crianças e adolescentes",
       body: (
         <p>
-          O noxxie é destinado a pessoas com <strong>13 anos ou mais</strong>. Quem tem entre 13 e 17 anos só pode usar o
+          O Noxxie é destinado a pessoas com <strong>13 anos ou mais</strong>. Quem tem entre 13 e 17 anos só pode usar o
           app com autorização dos pais ou responsáveis. Se você souber de uma conta de alguém com menos de 13 anos,
           escreva para <ContactLink /> e vamos removê-la.
         </p>
@@ -545,7 +545,7 @@ const ptBR: LegalDocument = {
       title: "Alterações nesta política",
       body: (
         <p>
-          Podemos atualizar esta política conforme o noxxie evolui. Mudanças relevantes serão avisadas nas Novidades do
+          Podemos atualizar esta política conforme o Noxxie evolui. Mudanças relevantes serão avisadas nas Novidades do
           app ou neste site, e a data no topo da página sempre indica a versão atual.
         </p>
       ),
@@ -565,13 +565,13 @@ const ptBR: LegalDocument = {
 
 const es: LegalDocument = {
   meta: {
-    title: "Política de Privacidad — noxxie",
-    description: "Qué datos recopila noxxie, para qué los usa, con quién los comparte y cómo ejerces tus derechos.",
+    title: "Política de Privacidad — Noxxie",
+    description: "Qué datos recopila Noxxie, para qué los usa, con quién los comparte y cómo ejerces tus derechos.",
   },
   title: "Política de Privacidad",
   intro: (
     <p>
-      Esta política explica qué datos recopila noxxie cuando usas la aplicación y este sitio, para qué se usan, con quién
+      Esta política explica qué datos recopila Noxxie cuando usas la aplicación y este sitio, para qué se usan, con quién
       se comparten y cómo controlas todo esto.
     </p>
   ),
@@ -582,13 +582,13 @@ const es: LegalDocument = {
       body: (
         <>
           <p>
-            noxxie es una aplicación de comunicación, en versión beta, para crear servidores, conversar por texto y voz y
-            compartir la pantalla con amigos. La mantiene el <strong>equipo de noxxie</strong>, que es el responsable de
+            Noxxie es una aplicación de comunicación, en versión beta, para crear servidores, conversar por texto y voz y
+            compartir la pantalla con amigos. La mantiene el <strong>equipo de Noxxie</strong>, que es el responsable de
             los datos personales tratados en la aplicación y en este sitio, en los términos de la Ley General de
             Protección de Datos de Brasil (Ley n.º 13.709/2018, la &quot;LGPD&quot;).
           </p>
           <p>
-            noxxie es un proyecto independiente y <strong>no tiene ningún vínculo con Discord Inc.</strong> Para hablar
+            Noxxie es un proyecto independiente y <strong>no tiene ningún vínculo con Discord Inc.</strong> Para hablar
             con nosotros sobre privacidad, escribe a <ContactLink />.
           </p>
         </>
@@ -600,7 +600,7 @@ const es: LegalDocument = {
       body: (
         <>
           <h3>Datos de la cuenta</h3>
-          <p>Entras en noxxie con una cuenta de Google o de Discord. De esos servicios, recibimos:</p>
+          <p>Entras en Noxxie con una cuenta de Google o de Discord. De esos servicios, recibimos:</p>
           <ul>
             <li><strong>Google:</strong> identificador de la cuenta, correo electrónico verificado, nombre y foto de perfil.</li>
             <li><strong>Discord:</strong> identificador de la cuenta, nombre de usuario, nombre visible, avatar y correo electrónico verificado.</li>
@@ -627,7 +627,7 @@ const es: LegalDocument = {
             <li>La estructura del servidor importado: nombre, icono y canales de texto y de voz.</li>
             <li>
               Una copia única del historial de los canales de texto importados, con los archivos adjuntos y el nombre,
-              avatar e identificador de quien escribió cada mensaje, incluso de personas que no tienen cuenta en noxxie.
+              avatar e identificador de quien escribió cada mensaje, incluso de personas que no tienen cuenta en Noxxie.
             </li>
             <li>Tu actividad en Discord (como &quot;Jugando a X&quot;), solo si activas compartir la actividad.</li>
           </ul>
@@ -683,7 +683,7 @@ const es: LegalDocument = {
           </li>
           <li>
             <strong>Consentimiento</strong> (art. 7, I): vincular Discord, importar servidores, compartir tu actividad y
-            mostrar en Discord que estás en una llamada de noxxie (Rich Presence). Puedes desactivar cada uno de ellos
+            mostrar en Discord que estás en una llamada de Noxxie (Rich Presence). Puedes desactivar cada uno de ellos
             cuando quieras.
           </li>
           <li>
@@ -815,7 +815,7 @@ const es: LegalDocument = {
       title: "Niños y adolescentes",
       body: (
         <p>
-          noxxie está dirigido a personas de <strong>13 años o más</strong>. Quienes tienen entre 13 y 17 años solo
+          Noxxie está dirigido a personas de <strong>13 años o más</strong>. Quienes tienen entre 13 y 17 años solo
           pueden usar la aplicación con la autorización de sus padres o tutores. Si sabes de una cuenta de alguien menor
           de 13 años, escribe a <ContactLink /> y la eliminaremos.
         </p>
@@ -826,7 +826,7 @@ const es: LegalDocument = {
       title: "Cambios en esta política",
       body: (
         <p>
-          Podemos actualizar esta política a medida que noxxie evolucione. Los cambios relevantes se anunciarán en las
+          Podemos actualizar esta política a medida que Noxxie evolucione. Los cambios relevantes se anunciarán en las
           Novedades de la aplicación o en este sitio, y la fecha en la parte superior de la página siempre indica la
           versión vigente.
         </p>

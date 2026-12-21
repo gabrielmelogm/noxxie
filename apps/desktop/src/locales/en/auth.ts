@@ -4,7 +4,7 @@ import type pt from "../pt-BR/auth";
 export default {
   signingInWithDiscord: "Signing in with Discord…",
   signingInWithGoogle: "Signing in with Google…",
-  connecting: "Connecting to noxxie",
+  connecting: "Connecting to Noxxie",
   stillConnecting: "Still connecting",
   stillConnectingHint: "This is taking longer than usual. If your internet is unstable, it may take a little while.",
   cannotConnect: "Couldn't connect",
@@ -14,7 +14,7 @@ export default {
   backToLogin: "Back to sign-in",
 
   continueInBrowser: "Continue in your browser…",
-  welcome: "Welcome to noxxie",
+  welcome: "Welcome to Noxxie",
   introDiscord: "Sign in with Discord to bring your photo, your activity and your servers, or use your Google account.",
   introGoogle: "Sign in with your Google account to get back to your communities, calls and chats.",
   hasInvite: "You have an invite. Sign in to continue.",
@@ -36,7 +36,7 @@ export default {
   inviteInvalidTitle: "This invite is no longer valid",
   inviteInvalid: "The link has expired or is invalid.",
   askForNewInvite: "Ask whoever invited you for a new one.",
-  goToApp: "Go to noxxie",
+  goToApp: "Go to Noxxie",
 
   googleNotConfigured: "Google sign-in isn't set up on this server.",
   googleCanceled: "Google sign-in was canceled.",

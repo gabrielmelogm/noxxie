@@ -43,5 +43,5 @@ export default {
   conflict: "{keys} ya se usa en {command}. ¿Pasarlo a este comando?",
   cancel: "Cancelar",
   swap: "Cambiar",
-  footer: "Los atajos funcionan con noxxie en primer plano, en cualquier pantalla, y los de llamada no se activan mientras escribes. Se guardan solo en este equipo.",
+  footer: "Los atajos funcionan con Noxxie en primer plano, en cualquier pantalla, y los de llamada no se activan mientras escribes. Se guardan solo en este equipo.",
 } satisfies Translation<typeof pt>;

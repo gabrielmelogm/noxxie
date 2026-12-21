@@ -474,7 +474,7 @@ pub fn run() {
             tray::set_tray_asleep,
         ])
         .build(context())
-        .expect("Não foi possível iniciar o noxxie")
+        .expect("Não foi possível iniciar o Noxxie")
         .run(on_run_event);
 }
 

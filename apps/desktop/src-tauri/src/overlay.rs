@@ -113,7 +113,7 @@ pub mod native {
         }
         let window =
             WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html#overlay".into()))
-                .title("noxxie")
+                .title("Noxxie")
                 .transparent(true)
                 .decorations(false)
                 .shadow(false)
@@ -236,7 +236,7 @@ pub mod native {
         };
         let window =
             WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html#overlay".into()))
-                .title("noxxie")
+                .title("Noxxie")
                 .transparent(true)
                 .decorations(false)
                 .shadow(false)
@@ -454,7 +454,7 @@ pub mod native {
         };
         let window =
             WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html#overlay".into()))
-                .title("noxxie")
+                .title("Noxxie")
                 .transparent(true)
                 .decorations(false)
                 .shadow(false)

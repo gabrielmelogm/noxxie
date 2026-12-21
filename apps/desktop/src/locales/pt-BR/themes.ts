@@ -9,7 +9,7 @@ export default {
   unknownFields: "Campo desconhecido no tema: {fields}.",
   invalidBase: "O campo \"base\" deve ser \"light\" ou \"dark\".",
   invalidColors: "O campo \"colors\" deve ser um objeto com as cores do tema.",
-  unknownColor: "Cor desconhecida: \"{color}\". Use os nomes de cor do noxxie.",
+  unknownColor: "Cor desconhecida: \"{color}\". Use os nomes de cor do Noxxie.",
   invalidColor: "A cor \"{color}\" deve estar no formato #rrggbb ou #rgb.",
   tooManyThemes: "Você pode guardar até {max} temas. Remova algum para importar outro.",
   invalidLink: "Cole um link válido, começando com https://.",

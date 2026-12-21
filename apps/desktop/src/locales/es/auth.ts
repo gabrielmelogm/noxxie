@@ -4,7 +4,7 @@ import type pt from "../pt-BR/auth";
 export default {
   signingInWithDiscord: "Iniciando sesión con Discord…",
   signingInWithGoogle: "Iniciando sesión con Google…",
-  connecting: "Conectando con noxxie",
+  connecting: "Conectando con Noxxie",
   stillConnecting: "Todavía conectando",
   stillConnectingHint: "Está tardando más de lo normal. Si tu internet está inestable, puede demorar un poco.",
   cannotConnect: "No se pudo conectar",
@@ -14,7 +14,7 @@ export default {
   backToLogin: "Volver al inicio de sesión",
 
   continueInBrowser: "Continúa en el navegador…",
-  welcome: "Te damos la bienvenida a noxxie",
+  welcome: "Te damos la bienvenida a Noxxie",
   introDiscord: "Inicia sesión con Discord para traer tu foto, tu actividad y tus servidores, o usa tu cuenta de Google.",
   introGoogle: "Inicia sesión con tu cuenta de Google para volver a tus comunidades, llamadas y conversaciones.",
   hasInvite: "Tienes una invitación. Inicia sesión para continuar.",
@@ -36,7 +36,7 @@ export default {
   inviteInvalidTitle: "Esta invitación ya no es válida",
   inviteInvalid: "El enlace expiró o no es válido.",
   askForNewInvite: "Pídele uno nuevo a quien te invitó.",
-  goToApp: "Ir a noxxie",
+  goToApp: "Ir a Noxxie",
 
   googleNotConfigured: "El inicio de sesión con Google no está configurado en este servidor.",
   googleCanceled: "Se canceló el inicio de sesión con Google.",

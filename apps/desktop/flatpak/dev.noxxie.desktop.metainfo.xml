@@ -3,10 +3,10 @@
   <id>dev.noxxie.desktop</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-proprietary</project_license>
-  <name>noxxie</name>
+  <name>Noxxie</name>
   <summary>Seu espaço para amigos e comunidades</summary>
   <developer id="dev.noxxie">
-    <name>noxxie</name>
+    <name>Noxxie</name>
   </developer>
   <description>
     <p>Crie servidores, converse por texto e voz com seus amigos, ligue a webcam e compartilhe a tela, com áudio do sistema.</p>

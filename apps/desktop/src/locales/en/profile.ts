@@ -11,7 +11,7 @@ export default {
   bannerRed: "Red",
   bannerGraphite: "Graphite",
   viewAvatar: "View {name}'s profile picture",
-  discordOnly: "Someone from the messages imported from Discord. Once they link their Discord account to noxxie, the messages will show their profile.",
+  discordOnly: "Someone from the messages imported from Discord. Once they link their Discord account to Noxxie, the messages will show their profile.",
   now: "Right now",
   aboutMe: "About me",
   emptyBio: "Nothing written here yet.",

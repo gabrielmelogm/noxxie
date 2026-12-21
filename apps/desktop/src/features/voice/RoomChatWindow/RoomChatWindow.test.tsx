@@ -26,13 +26,13 @@ describe("RoomChatWindow", () => {
     expect(await screen.findByRole("heading", { name: "conversa" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Mensagem para o chat da sala" })).toBeVisible();
     expect(api.channels).toHaveBeenCalledWith(serverId, expect.anything());
-    await waitFor(() => expect(document.title).toBe("conversa · noxxie"));
+    await waitFor(() => expect(document.title).toBe("conversa · Noxxie"));
   });
 
   it("asks to sign in when there is no session", () => {
     const me = vi.spyOn(api, "me");
     render(<RoomChatWindow serverId={serverId} channelId={channelId} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Entre no noxxie pela janela principal");
+    expect(screen.getByRole("alert")).toHaveTextContent("Entre no Noxxie pela janela principal");
     expect(me).not.toHaveBeenCalled();
   });
 

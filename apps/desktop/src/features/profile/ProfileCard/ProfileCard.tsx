@@ -88,7 +88,7 @@ export function ProfileSummary({ user, subtitle, onAvatarClick }: { user: User; 
       ? <button type="button" className={styles.avatarView} aria-label={t("viewAvatar", { name: user.name })} onClick={onAvatarClick}>{image}</button>
       : image;
   };
-  // Authors known only from imported Discord messages have no noxxie profile.
+  // Authors known only from imported Discord messages have no Noxxie profile.
   if (user.discord) {
     return <>
       <div className="profile-banner" style={{ background: bannerColor("graphite") }} />
