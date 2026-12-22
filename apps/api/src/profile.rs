@@ -64,6 +64,7 @@ fn pronouns(value: &str) -> ApiResult<String> {
     if value.chars().count() > 40 || value.chars().any(char::is_control) {
         return Err(ApiError::bad("Os pronomes devem ter até 40 caracteres."));
     }
+    content_filter::check(&value)?;
     Ok(value)
 }
 
@@ -73,6 +74,7 @@ fn bio(value: &str) -> ApiResult<String> {
     if value.chars().count() > 190 || value.chars().any(|c| c.is_control() && c != '\n') {
         return Err(ApiError::bad("O “Sobre mim” deve ter até 190 caracteres."));
     }
+    content_filter::check(&value)?;
     Ok(value)
 }
 

@@ -2,6 +2,7 @@ mod account;
 mod activity;
 mod admin;
 pub mod app_links;
+mod content_filter;
 pub mod discord;
 mod dms;
 mod entities;
@@ -696,6 +697,7 @@ fn user_name(name: &str) -> ApiResult<String> {
     if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
         return Err(ApiError::bad("O nome deve ter entre 1 e 32 caracteres."));
     }
+    content_filter::check(&name)?;
     Ok(name)
 }
 
@@ -1023,6 +1025,7 @@ fn server_name(name: &str) -> ApiResult<String> {
             "O nome do servidor deve ter entre 1 e 100 caracteres.",
         ));
     }
+    content_filter::check(name)?;
     Ok(name.into())
 }
 
@@ -1038,6 +1041,7 @@ fn channel_name(name: &str) -> ApiResult<String> {
             "Use de 1 a 64 letras, números, hífens ou sublinhados no canal.",
         ));
     }
+    content_filter::check(&name)?;
     Ok(name)
 }
 

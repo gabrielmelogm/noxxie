@@ -310,6 +310,7 @@ fn role_name(name: &str) -> ApiResult<String> {
             "O nome do cargo deve ter entre 1 e 100 caracteres.",
         ));
     }
+    content_filter::check(&name)?;
     Ok(name)
 }
 

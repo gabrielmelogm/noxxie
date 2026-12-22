@@ -267,6 +267,12 @@ DISCORD_BOT_TOKEN=...
 
 Sem essas três variáveis a integração fica desativada e a interface avisa. A API mantém uma única conexão de gateway; rode só uma instância da API com o bot configurado.
 
+### Filtro de conteúdo impróprio
+
+A API recusa (400) textos com insultos de ódio ou termos usados para trocar material de abuso infantil, em pt-BR, inglês e espanhol: mensagens (envio e edição), nome, pronomes e "Sobre mim", nome e descrição de servidor, nomes de canal e de cargo. A lista fica em `apps/api/src/content_filter.rs` e só tem palavras inteiras e expressões sem uso inocente; o que depende do contexto fica para as denúncias e a moderação. Acentos, maiúsculas, trocas como `4` por `a`, letras repetidas e letras separadas não escapam do filtro. Tudo roda na própria API, sem serviço externo.
+
+O histórico importado do Discord não passa pelo filtro. Imagens também não: não há classificador, e o caminho é a denúncia. Os GIFs vêm do Klipy com `content_filter=medium`.
+
 ### GIFs do Klipy
 
 O botão **GIF** do campo de mensagem (canais de texto, mensagens diretas e chat das salas de voz) abre a busca do [Klipy](https://klipy.com), com os GIFs em alta e uma prévia antes de enviar. Em **Configurações → Perfil**, o mesmo seletor escolhe um GIF para o avatar e outro para o banner, que aparecem animados no cartão de perfil.
