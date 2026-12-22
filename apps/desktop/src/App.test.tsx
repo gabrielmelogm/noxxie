@@ -117,6 +117,25 @@ describe("accounts and communities", () => {
     }));
   });
 
+  it("asks to accept the terms before anything else", async () => {
+    const user = userEvent.setup();
+    sessionToken.set("session-token");
+    const pending = { ...account, termsPending: true, termsVersion: "2026-12-22" };
+    const fetch = mockApi((path, init) => {
+      if (path.endsWith("/me/terms")) return { body: { ...pending, termsPending: false } };
+      if (path.endsWith("/me")) return { body: pending };
+      if (path.endsWith("/servers") && !init?.method?.startsWith("P")) return { body: [] };
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Antes de continuar" })).toBeVisible();
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/servers"))).toBe(false);
+    await user.click(screen.getByLabelText("Li e aceito."));
+    await user.click(screen.getByLabelText(/13 anos ou mais/));
+    await user.click(screen.getByRole("button", { name: "Aceitar e continuar" }));
+    expect(await screen.findByRole("button", { name: "Criar meu servidor" })).toBeVisible();
+  });
+
   it("keeps an invitation through login and joins only after confirmation", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", `/?invite=${code}`);

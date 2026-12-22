@@ -41,7 +41,9 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
     let path = path.strip_prefix("/api").unwrap_or(path);
     match (method.as_str(), path) {
         // Each sign-in calls Google or Discord; `start` also holds a pending flow.
-        ("POST", "/auth/google" | "/auth/discord/start" | "/auth/discord") => per(10, 60),
+        ("POST", "/auth/google" | "/auth/apple" | "/auth/discord/start" | "/auth/discord") => {
+            per(10, 60)
+        }
         ("POST", "/channels/{id}/messages") => per(10, 10),
         ("PATCH", "/channels/{id}/messages/{message}") => per(20, 60),
         ("PUT" | "DELETE", "/channels/{id}/messages/{message}/reactions/{emoji}") => per(30, 10),
@@ -59,9 +61,11 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("GET", "/files/{id}/{name}/raw") => per(30, 60),
         // Public: the plans and the price, read by the site's /pro page.
         ("GET", "/plans") => per(60, 60),
+        ("PUT" | "DELETE", "/blocks/{id}") => per(30, 60),
         // Each search spends the paid Klipy quota.
         ("GET", "/gifs") => per(30, 60),
         ("GET", "/search") => per(30, 60),
+        ("POST", "/me/terms") => per(10, 60),
         // Chat cards fetch previews automatically; also prevents invite enumeration.
         ("GET", "/invites/{code}") => per(60, 60),
         (
@@ -117,6 +121,11 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("PUT", "/admin/config/plans" | "/admin/config/pricing") => per(10, 60),
         ("GET", "/admin/users") => per(30, 60),
         ("PUT" | "DELETE", "/admin/users/{id}/pro") => per(20, 60),
+        // A report waits for a person to read it.
+        ("POST", "/users/{id}/report" | "/channels/{id}/messages/{message}/report") => per(10, 60),
+        // Answering one may delete a message for everyone or end sessions.
+        ("POST", "/admin/reports/{id}/resolve")
+        | ("PUT" | "DELETE", "/admin/users/{id}/suspension") => per(30, 60),
         // A guessed bearer token would publish a fake update notice.
         ("POST", "/releases/notify") => per(5, 60),
         // Each connection subscribes to every event; reconnecting backs off.
@@ -348,7 +357,10 @@ mod tests {
         assert!(rule(&Method::GET, "/api/gifs").is_some());
         assert!(rule(&Method::GET, "/api/channels/{id}/messages").is_none());
         for (method, path) in [
+            (Method::PUT, "/api/blocks/{id}"),
+            (Method::DELETE, "/api/blocks/{id}"),
             (Method::GET, "/api/discord/guilds"),
+            (Method::POST, "/api/auth/apple"),
             (Method::POST, "/api/discord/guilds/{guild}/import"),
             (Method::POST, "/api/servers/{id}/discord/imports"),
             (Method::POST, "/api/discord/imports/{channel}/retry"),
@@ -386,6 +398,11 @@ mod tests {
             (Method::GET, "/api/admin/users"),
             (Method::PUT, "/api/admin/users/{id}/pro"),
             (Method::DELETE, "/api/admin/users/{id}/pro"),
+            (Method::POST, "/api/me/terms"),
+            (Method::POST, "/api/users/{id}/report"),
+            (Method::POST, "/api/channels/{id}/messages/{message}/report"),
+            (Method::POST, "/api/admin/reports/{id}/resolve"),
+            (Method::PUT, "/api/admin/users/{id}/suspension"),
         ] {
             assert!(rule(&method, path).is_some(), "{method} {path}");
         }

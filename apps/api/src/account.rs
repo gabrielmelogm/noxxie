@@ -12,7 +12,7 @@
 //! it with a new owner) or deleted, so nobody loses a server by surprise.
 
 use super::*;
-use crate::entities::{discord_account, dm_channel, file};
+use crate::entities::{apple_account, discord_account, dm_channel, file};
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, QuerySelect, Statement};
 use std::collections::HashSet;
 
@@ -125,8 +125,12 @@ pub(crate) async fn remove(
     // Sessions, memberships, roles, friendships, the Discord account and its
     // tokens, reactions, read marks, invites and file rows go with the row
     // (ON DELETE CASCADE); messages in servers lose their author.
+    let apple = apple_account::Entity::find_by_id(user.id).one(&tx).await?;
     user::Entity::delete_by_id(user.id).exec(&tx).await?;
     tx.commit().await?;
+    if let Some(account) = apple {
+        apple::revoke_later(&state, account);
+    }
 
     for server in joined {
         state.realtime.publish_server(
@@ -192,10 +196,22 @@ struct Export {
     profile: ExportProfile,
     servers: Vec<ExportServer>,
     friendships: Vec<ExportFriendship>,
+    blocks: Vec<ExportBlock>,
     messages: Vec<ExportMessage>,
     reactions: Vec<ExportReaction>,
     files: Vec<files::FileView>,
     discord_account: Option<ExportDiscord>,
+    reports: Vec<ExportReport>,
+}
+
+/// A report the person sent.
+#[derive(Serialize, FromQueryResult)]
+#[serde(rename_all = "camelCase")]
+struct ExportReport {
+    reason: String,
+    details: String,
+    created_at: chrono::DateTime<Utc>,
+    resolved_at: Option<chrono::DateTime<Utc>>,
 }
 
 #[derive(Serialize)]
@@ -213,7 +229,10 @@ struct ExportProfile {
     language: Option<String>,
     /// Signs in with Google (the account's id there is not included).
     google_linked: bool,
+    apple_linked: bool,
     created_at: chrono::DateTime<Utc>,
+    terms_version: Option<String>,
+    terms_accepted_at: Option<chrono::DateTime<Utc>>,
 }
 
 #[derive(Serialize, FromQueryResult)]
@@ -247,6 +266,15 @@ struct ExportFriendship {
     direction: &'static str,
     created_at: chrono::DateTime<Utc>,
     accepted_at: Option<chrono::DateTime<Utc>>,
+}
+
+/// Someone the person blocked.
+#[derive(Serialize, FromQueryResult)]
+#[serde(rename_all = "camelCase")]
+struct ExportBlock {
+    user_id: Uuid,
+    name: String,
+    created_at: chrono::DateTime<Utc>,
 }
 
 #[derive(FromQueryResult)]
@@ -334,7 +362,13 @@ pub(crate) async fn export(
         avatar_source: row.avatar_source,
         language: row.language,
         google_linked: row.google_sub.is_some(),
+        apple_linked: apple_account::Entity::find_by_id(row.id)
+            .one(db)
+            .await?
+            .is_some(),
         created_at: row.created_at,
+        terms_version: row.terms_version,
+        terms_accepted_at: row.terms_accepted_at,
     };
     let servers = ExportServer::find_by_statement(statement(
         r#"SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at,
@@ -374,6 +408,14 @@ pub(crate) async fn export(
         accepted_at: f.accepted_at,
     })
     .collect();
+    let blocks = ExportBlock::find_by_statement(statement(
+        r#"SELECT u.id AS user_id, u.name, b.created_at FROM blocks b
+           JOIN users u ON u.id = b.blocked_id
+           WHERE b.blocker_id = $1 ORDER BY b.created_at"#,
+        user.id,
+    ))
+    .all(db)
+    .await?;
     let messages = MessageRow::find_by_statement(statement(
         r#"SELECT m.id, m.channel_id, c.name AS channel_name, c.type AS channel_type,
                   c.server_id, s.name AS server_name,
@@ -431,15 +473,24 @@ pub(crate) async fn export(
             linked_at: a.linked_at,
             consent_at: a.consent_at,
         });
+    let reports = ExportReport::find_by_statement(statement(
+        "SELECT reason, details, created_at, resolved_at FROM reports \
+         WHERE reporter_id = $1 ORDER BY created_at",
+        user.id,
+    ))
+    .all(db)
+    .await?;
     let export = Export {
         exported_at: Utc::now(),
         profile,
         servers,
         friendships,
+        blocks,
         messages,
         reactions,
         files,
         discord_account,
+        reports,
     };
     let mut response = Json(export).into_response();
     let headers = response.headers_mut();

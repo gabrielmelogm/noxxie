@@ -8,6 +8,7 @@ import { common } from "@/locales/common";
 import { signInWithDiscord } from "@/lib/discordLogin";
 import { signInWithGoogle } from "@/lib/google";
 import { Avatar, BrandMark, DiscordMark, GoogleMark } from "@/shared/ui";
+import { LegalLinks } from "../TermsScreen";
 import styles from "./AuthScreen.module.css";
 
 type Provider = "discord" | "google";
@@ -77,6 +78,7 @@ export function AuthScreen({ onAuthenticated, hasInvite, notice }: {
         {busy && <button type="button" className="link-button" onClick={cancel}>{tc("cancel")}</button>}
         {error && <p className="inline-error" role="alert">{error}</p>}
         <p className={styles.authSwitch}>{t("firstTime")}</p>
+        <p className={styles.authSwitch}><LegalLinks text="notice" /></p>
       </div>
     </section>
 

@@ -3,6 +3,8 @@ import { useStableCallback } from "@/hooks/useStableCallback";
 import { Clock, MessageCircle, Plus, RefreshCw, Search, UserCheck, UserPlus, Users, X } from "lucide-react";
 import type { DirectConversation, Friendship, PresenceStatus, ReadState, Server, User, UserProfile } from "@noxxie/shared";
 import { formatDate, lower, useT } from "@/i18n";
+import { BlockButton, BlockedNotice } from "@/features/blocks";
+import { useIsBlocked } from "@/lib/blocks";
 import { api, message } from "@/lib/api";
 import { mentionText } from "@/lib/mentions";
 import type { Realtime } from "@/lib/realtime";
@@ -115,6 +117,7 @@ export function DirectMessages({ conversation, realtime, revision, self, readSta
       {onProfile && <button className={`icon-button ${profileOpen ? "active" : ""}`} aria-pressed={profileOpen}
         aria-label={profileOpen ? t("hideProfile") : t("showProfile")} title={profileOpen ? t("hideProfile") : t("showProfile")} onClick={onProfile}><Users size={20} /></button>}
     </header>
+    <BlockedNotice user={user} />
     <TextChannel key={`${channel.id}:${focusId ? focusKey ?? "" : ""}`} channel={channel} peer={user} autoFocus realtime={realtime} revision={revision} self={self} focusId={focusId}
       servers={servers} onJoined={onJoined} onInviteOpen={onInviteOpen} covered={covered}
       readState={readState} onRead={readHere} />
@@ -158,6 +161,7 @@ export function DirectProfilePanel({ user, friendship, status, onAddFriend }: {
     finally { setBusy(false); }
   }
 
+  const blocked = useIsBlocked(user.id);
   const person = profile?.user.id === user.id ? { ...profile.user, ...user } : user;
   return <aside className={styles.dmProfile} aria-label={t("profileOf", { name: user.name })}>
     <div className="profile-preview">
@@ -178,9 +182,10 @@ export function DirectProfilePanel({ user, friendship, status, onAddFriend }: {
           : <p className="muted">{t("noMutualServers")}</p>}
       </div>}
       {error && <p className="inline-error" role="alert">{error}</p>}
-      {friendship === "friends" || friendship === "outgoing"
+      {blocked ? null : friendship === "friends" || friendship === "outgoing"
         ? <p className={styles.friendState}>{friendship === "friends" ? <><UserCheck size={16} />{t("youAreFriends")}</> : <><Clock size={16} />{t("friendRequestSent")}</>}</p>
         : <button className="button primary small full" disabled={busy} onClick={() => void add()}><UserPlus size={16} />{t(ACTIONS[friendship])}</button>}
+      <BlockButton user={user} />
     </div>
   </aside>;
 }

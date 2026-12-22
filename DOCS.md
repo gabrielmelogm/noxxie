@@ -103,6 +103,10 @@ Para parar os serviços mantendo os dados:
 npm run services:down
 ```
 
+### Bloqueio de pessoas
+
+`GET /api/blocks` lista quem a pessoa bloqueou (`[{ user, createdAt }]`); `PUT` e `DELETE /api/blocks/:id` bloqueiam e desbloqueiam. Bloquear desfaz a amizade ou o pedido. Enquanto houver bloqueio, em qualquer direção, a API recusa (403) abrir a conversa direta, enviar, editar, reagir e fixar nela, pedir amizade e chamar para uma sala de voz; o histórico continua legível. Quem bloqueou não recebe push do que a outra pessoa envia ou de quando ela entra numa sala. Os outros aparelhos de quem bloqueou recebem `blocks.changed`; a pessoa bloqueada não é avisada (`profile.blocked` só vale do lado de quem bloqueou). As duas pessoas podem estar na mesma sala de voz: a sala é do servidor. Os clientes ocultam nos canais as mensagens de quem foi bloqueado.
+
 ### Temas personalizados
 
 Em **Configurações → Temas** é possível importar um tema por arquivo `.json` (arrastando ou escolhendo o arquivo, até 200 KB) ou por um link público `https://` (o servidor precisa permitir CORS, como o GitHub raw ou um Gist). Formato:
@@ -112,6 +116,12 @@ Em **Configurações → Temas** é possível importar um tema por arquivo `.jso
 ```
 
 `base` é `light` ou `dark`; as cores usam os nomes dos tokens do design system (lista em `apps/desktop/src/lib/theme.ts`, que deve acompanhar `styles.css`) no formato `#rrggbb` ou `#rgb`. O que faltar vem da base. Campos, nomes de cor ou valores desconhecidos rejeitam o arquivo sem mudar o tema atual. Cores de texto abaixo de 4,5:1 de contraste com seus fundos são ajustadas na importação, e a tela informa quais foram. Os temas e a escolha ficam no `localStorage` e valem após reiniciar o app.
+
+### Denúncias e suspensão
+
+Qualquer pessoa denuncia uma mensagem que pode ler (`POST /api/channels/:id/messages/:message/report`) ou alguém com quem tem servidor, amizade ou conversa em comum (`POST /api/users/:id/report`), com `{ "reason": "spam" | "harassment" | "hate" | "sexual" | "minors" | "violence" | "impersonation" | "other", "details"?: "até 1000 caracteres" }`. A resposta é 204, também quando a mesma pessoa repete uma denúncia ainda aberta. A API guarda uma cópia do conteúdo em `reports`; quem foi denunciado não é avisado.
+
+Os administradores (`ADMIN_EMAILS`) respondem na aba **Administração**: `GET /api/admin/reports` (abertas; `?resolved=true` para as respondidas), `POST /api/admin/reports/:id/resolve` `{ "removeMessage"?: bool, "suspend"?: bool }` (sem nenhum dos dois, descarta) e `PUT`/`DELETE /api/admin/users/:id/suspension`. Suspender encerra as sessões na hora e impede novo login. As denúncias respondidas são apagadas 180 dias depois, quando a lista é aberta.
 
 ### Desenvolvimento da API
 
@@ -222,6 +232,12 @@ VITE_API_URL=https://comunidade.exemplo.com/api
 
 Os links são convites web; no desktop, use **Entrar em servidor** para colar o link. Links `localhost` servem somente para uso no mesmo computador.
 
+### Aceite dos termos
+
+`GET /api/me` e o login trazem `termsPending` e `termsVersion`. Com `termsPending: true`, o app mostra a tela de aceite e envia `POST /api/me/terms` `{ "version": "<termsVersion>" }`, que devolve a conta; outra versão dá 409. O aceite (versão e data) fica na conta e vale em todos os aparelhos. Para pedir de novo, mude `VERSION` em `apps/api/src/terms.rs` junto com `TERMS_UPDATED` do site.
+
+Com `REQUIRE_TERMS=true`, criar conteúdo antes do aceite dá 403 `{ "error": "…", "code": "terms_required" }`. Fica desligado por padrão: ligue só quando todos os apps publicados tiverem a tela.
+
 ### Login com Google
 
 O login é feito somente com Google (OAuth 2.0 com PKCE). O app obtém um código de autorização e a API o troca pelo token no Google, com o segredo do cliente, que fica apenas na API. Contas antigas, criadas com e-mail e senha, são vinculadas automaticamente pelo e-mail verificado no primeiro login.
@@ -242,6 +258,14 @@ GOOGLE_WEB_CLIENT_SECRET=...
 ```
 
 Se o cliente da plataforma (desktop ou web) não estiver configurado, **Continuar com Google** mostra um aviso em vez de abrir o login.
+
+### Login com a Apple
+
+Só no app do iPhone (a App Store exige uma opção equivalente ao Google e ao Discord). `GET /api/auth/apple/config` diz se está ativo. O app gera um nonce, manda à Apple o SHA-256 dele em hexadecimal e envia `POST /api/auth/apple` `{ identityToken, authorizationCode, nonce, name? }` com o nonce original. A API confere assinatura, emissor, audiência, validade e nonce do token e troca o código por um token de renovação, guardado criptografado e usado só para revogar o acesso na Apple quando a conta é excluída.
+
+A conta é reconhecida pelo identificador da Apple. No primeiro acesso, se já existir uma conta com o mesmo e-mail verificado, as duas são vinculadas, como no Google. Com o e-mail oculto, a conta é nova.
+
+Configure `APPLE_TEAM_ID`, `APPLE_KEY_ID` e `APPLE_KEY` (veja `.env.example`). Trocar a chave impede revogar o acesso de quem entrou antes da troca e não voltou a entrar.
 
 ### Integração com o Discord
 
@@ -266,6 +290,12 @@ DISCORD_BOT_TOKEN=...
 ```
 
 Sem essas três variáveis a integração fica desativada e a interface avisa. A API mantém uma única conexão de gateway; rode só uma instância da API com o bot configurado.
+
+### Filtro de conteúdo impróprio
+
+A API recusa (400) textos com insultos de ódio ou termos usados para trocar material de abuso infantil, em pt-BR, inglês e espanhol: mensagens (envio e edição), nome, pronomes e "Sobre mim", nome e descrição de servidor, nomes de canal e de cargo. A lista fica em `apps/api/src/content_filter.rs` e só tem palavras inteiras e expressões sem uso inocente; o que depende do contexto fica para as denúncias e a moderação. Acentos, maiúsculas, trocas como `4` por `a`, letras repetidas e letras separadas não escapam do filtro. Tudo roda na própria API, sem serviço externo.
+
+O histórico importado do Discord não passa pelo filtro. Imagens também não: não há classificador, e o caminho é a denúncia. Os GIFs vêm do Klipy com `content_filter=medium`.
 
 ### GIFs do Klipy
 

@@ -1,0 +1,17 @@
+export default {
+  termsName: "Termos de Serviço",
+  privacyName: "Política de Privacidade",
+  notice: "Ao entrar, você concorda com os {terms} e a {privacy}.",
+  seeAlso: "Leia os {terms} e a {privacy}.",
+  agree: "{terms} e {privacy}",
+  agreeLabel: "Li e aceito.",
+  title: "Antes de continuar",
+  lede: "Para usar o Noxxie, aceite as regras que valem para todo mundo.",
+  ruleRespect: "Assédio, ameaças e discurso de ódio não são tolerados.",
+  ruleContent: "Conteúdo ilegal ou que explore menores leva à exclusão da conta.",
+  ruleReport: "A equipe do Noxxie pode remover conteúdo e suspender contas que quebrem as regras.",
+  age: "Tenho 13 anos ou mais e, se for menor de 18, tenho autorização dos meus pais ou responsáveis.",
+  accept: "Aceitar e continuar",
+  logout: "Sair da conta",
+  legal: "Termos e privacidade",
+};

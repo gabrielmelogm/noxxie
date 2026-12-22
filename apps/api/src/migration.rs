@@ -1,5 +1,13 @@
 use sea_orm_migration::prelude::*;
 
+mod apple_accounts;
+
+mod terms;
+
+mod blocks;
+
+mod reports;
+
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -33,8 +41,12 @@ impl MigratorTrait for Migrator {
             Box::new(ServerSecrets),
             Box::new(PrivateChannelsAndMutes),
             Box::new(PushDevices),
+            Box::new(apple_accounts::AppleAccounts),
             Box::new(ProPlan),
+            Box::new(terms::TermsAcceptance),
+            Box::new(blocks::Blocks),
             Box::new(BetaProBonus),
+            Box::new(reports::Reports),
         ]
     }
 }

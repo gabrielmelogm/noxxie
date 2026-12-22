@@ -39,6 +39,11 @@ pub mod user {
         pub pro_badge_in: Vec<String>,
         /// `beta` or `admin`: how the Pro plan was granted; null without it.
         pub pro_source: Option<String>,
+        /// The version of the terms the person accepted (see `terms.rs`).
+        pub terms_version: Option<String>,
+        pub terms_accepted_at: Option<DateTimeUtc>,
+        /// Suspended by an admin (see `reports.rs`): no session is valid.
+        pub suspended_at: Option<DateTimeUtc>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
@@ -381,6 +386,27 @@ pub mod file {
         pub storage: String,
         pub width: Option<i32>,
         pub height: Option<i32>,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// An account that signs in with Apple (see `apple.rs`).
+pub mod apple_account {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "apple_accounts")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub user_id: Uuid,
+        /// The person's id at Apple, for our developer team.
+        #[sea_orm(unique)]
+        pub sub: String,
+        /// Encrypted; revokes the access when the account is deleted.
+        pub refresh_token: String,
+        pub linked_at: DateTimeUtc,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}

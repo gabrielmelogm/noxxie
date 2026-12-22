@@ -155,7 +155,7 @@ pub(crate) const TEXT: &str = "text";
 /// Notice posted in the server's first text channel when someone leaves.
 pub(crate) const MEMBER_LEFT: &str = "member_left";
 
-fn reject_system(message: &message::Model) -> ApiResult<()> {
+pub(crate) fn reject_system(message: &message::Model) -> ApiResult<()> {
     if message.kind != TEXT {
         return Err(ApiError::bad(
             "Mensagens do sistema não podem ser alteradas.",
@@ -503,6 +503,7 @@ pub(crate) async fn send(
     Json(input): Json<SendMessage>,
 ) -> ApiResult<Json<MessageView>> {
     let channel = require_channel(&state.db, id, user.id, MESSAGES).await?;
+    blocks::refuse_in(&state.db, &channel, user.id).await?;
     // New messages would land among the history still being imported.
     let importing = match channel.server_id {
         Some(server) if channel.source == "discord" => crate::discord::importing(&state.db, server)
@@ -638,7 +639,7 @@ fn check_content(content: &str, attachments: bool) -> ApiResult<()> {
             "A mensagem deve ter entre 1 e 4000 caracteres.",
         ));
     }
-    Ok(())
+    content_filter::check(content)
 }
 
 /// Only people who can read the channel can be mentioned in it, and only the
@@ -699,7 +700,7 @@ async fn check_mentions(
 }
 
 /// A message of this channel, which the user can read.
-async fn find_message(
+pub(crate) async fn find_message(
     state: &AppState,
     user: &UserView,
     channel: Uuid,
@@ -754,6 +755,7 @@ pub(crate) async fn edit(
     if content == message.content {
         return Ok(Json(view_one(&state.db, message).await?));
     }
+    blocks::refuse_in(&state.db, &channel, user.id).await?;
     check_mentions(&state.db, &channel, user.id, content).await?;
     let mut active: message::ActiveModel = message.into();
     active.content = Set(content.into());
@@ -793,18 +795,21 @@ pub(crate) async fn remove(
             ));
         }
     }
-    message::Entity::delete_by_id(message.id)
-        .exec(&state.db)
-        .await?;
+    delete(&state, &channel, message.id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes a message, already checked, and tells who sees the channel.
+pub(crate) async fn delete(state: &AppState, channel: &channel::Model, id: i64) -> ApiResult<()> {
+    message::Entity::delete_by_id(id).exec(&state.db).await?;
     dms::publish(
-        &state,
-        &channel,
+        state,
+        channel,
         serde_json::json!({
-            "type": "message.deleted", "channelId": channel.id, "messageId": message.id.to_string()
+            "type": "message.deleted", "channelId": channel.id, "messageId": id.to_string()
         }),
     )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
+    .await
 }
 
 /// A single emoji, possibly made of several code points (skin tones, flags,
@@ -834,6 +839,7 @@ pub(crate) async fn react(
     let (channel, message) = find_message(&state, &user, channel, id).await?;
     if method == axum::http::Method::PUT {
         reject_system(&message)?;
+        blocks::refuse_in(&state.db, &channel, user.id).await?;
         let current = reactions_of(&state.db, vec![message.id])
             .await?
             .remove(&message.id)
@@ -908,6 +914,7 @@ pub(crate) async fn pin(
     let pinning = method == axum::http::Method::PUT;
     if pinning {
         reject_system(&message)?;
+        blocks::refuse_in(&state.db, &channel, user.id).await?;
     }
     if pinning == message.pinned_at.is_some() {
         return Ok(Json(view_one(&state.db, message).await?));

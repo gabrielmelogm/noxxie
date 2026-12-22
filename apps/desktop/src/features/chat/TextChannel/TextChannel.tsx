@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type { Channel, ChatMessage, CloudFile, GifChoice, MessagePage, Reaction, ReadState, Server, User } from "@noxxie/shared";
-import { FileText, History, ImagePlay, LogOut, MessageSquareText, Pencil, Pin, PinOff, Plus, Reply, SendHorizontal, Smile, SmilePlus, Trash2, Upload, X } from "lucide-react";
+import { EyeOff, FileText, Flag, History, ImagePlay, LogOut, MessageSquareText, Pencil, Pin, PinOff, Plus, Reply, SendHorizontal, Smile, SmilePlus, Trash2, Upload, X } from "lucide-react";
 import { TYPING_INTERVAL, typingLabel, useTyping } from "@/hooks/useTyping";
 import { formatDateTime, useT } from "@/i18n";
 import { api, message } from "@/lib/api";
@@ -13,7 +13,11 @@ import { showsProBadge } from "@/lib/plans";
 import { nameColor, type MemberBadge } from "@/lib/roles";
 import { EmojiPicker } from "@/features/chat/EmojiPicker";
 import { GifImage, GifPicker } from "@/features/chat/GifPicker";
+import { useIsBlocked } from "@/lib/blocks";
+import { blocks } from "@/locales/blocks";
 import { SEPARATOR, useContextMenu } from "@/shared/ContextMenu";
+import { ReportDialog } from "@/features/reports";
+import { reports } from "@/locales/reports";
 import { applyReaction, DeleteMessageDialog, MentionSuggestions, MessageToolbar, previewOf, Reactions, ReplyQuote } from "@/features/chat/MessageActions";
 import { Attachments, fileSize, ImageThumb, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, type Media } from "@/features/chat/MessageContent";
 import { ProfileButton } from "@/features/profile/ProfileCard";
@@ -137,6 +141,7 @@ interface RowActions {
   saveEdit: (item: ChatMessage) => void;
   react: (item: ChatMessage, emoji: string, add: boolean) => void;
   openReactions: (id: string) => void;
+  report: (item: ChatMessage) => void;
   closeReactions: () => void;
   remove: (item: ChatMessage, immediately: boolean) => void;
   jumpTo: (id: string) => void;
@@ -164,12 +169,25 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
   actions: RowActions;
 }) {
   const t = useT(chat);
+  const tb = useT(blocks);
+  const blocked = useIsBlocked(item.author.id);
+  const [revealed, setRevealed] = useState(false);
   const images = useMemo(() => item.content ? imageLinks(item.content) : [], [item.content]);
   const invites = useMemo(() => item.content && onJoined ? inviteLinks(item.content) : [], [item.content, onJoined]);
   const dividers = <>
     {newDay && <div className={styles.dayDivider} role="separator"><span>{dayLabel(item.createdAt)}</span></div>}
     {isDivider && <div className={styles.newDivider} role="separator" aria-label={t("newMessages")} data-new-divider=""><span>{t("newMessages")}</span></div>}
   </>;
+  // Someone the user blocked: one quiet line until they ask to see it.
+  if (blocked && !revealed && !item.kind) {
+    return <>
+      {dividers}
+      <p data-message-id={item.id} className={`${styles.systemMessage} ${focused ? styles.isFocused : ""}`}>
+        <EyeOff size={16} aria-hidden="true" />
+        <span>{tb("hiddenMessage")} <button type="button" className="link-button" onClick={() => setRevealed(true)}>{tb("show")}</button></span>
+      </p>
+    </>;
+  }
   // A system notice is one quiet line, with no actions.
   if (item.kind === "member_left") {
     return <>
@@ -223,7 +241,7 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
       {self && !isEditing && <MessageToolbar own={own} canDelete={own || canDeleteAny}
         onReact={emoji => actions.react(item, emoji, !item.reactions?.some(r => r.emoji === emoji && r.users.includes(self.id)))}
         onPicker={() => actions.openReactions(item.id)} onEdit={() => actions.edit(item)}
-        onDelete={immediately => actions.remove(item, immediately)} />}
+        onDelete={immediately => actions.remove(item, immediately)} onReport={() => actions.report(item)} />}
       {reacting && <EmojiPicker className={`reaction-picker ${reacting.up ? "up" : ""}`} label={t("reactToMessage")} onClose={actions.closeReactions}
         onPick={emoji => { actions.closeReactions(); if (!item.reactions?.some(r => r.emoji === emoji && r.users.includes(self?.id || ""))) actions.react(item, emoji, true); }} />}
     </article>
@@ -385,6 +403,8 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const [deleting, setDeleting] = useState<{ message: ChatMessage; busy: boolean; error: string } | null>(null);
   /** The message the next one answers ("Responder"). */
   const [replying, setReplying] = useState<ChatMessage | null>(null);
+  const [reporting, setReporting] = useState<ChatMessage | null>(null);
+  const tr = useT(reports);
   const messageMenu = useContextMenu();
   /** The answered message flashes after jumping to it. */
   const [flash, setFlash] = useState<string | null>(null);
@@ -981,6 +1001,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       SEPARATOR,
       own && { label: t("editMessage"), icon: Pencil, onSelect: () => startEditing(item) },
       (own || canDeleteAny) && { label: t("deleteMessage"), icon: Trash2, danger: true, onSelect: () => setDeleting({ message: item, busy: false, error: "" }) },
+      !!self && !own && { label: tr("reportMessage"), icon: Flag, danger: true, onSelect: () => setReporting(item) },
     ]);
   };
   // The rows call the latest handlers through a stable object (see `MessageRow`).
@@ -992,6 +1013,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     saveEdit: (item: ChatMessage) => void saveEdit(item),
     react: (item: ChatMessage, emoji: string, add: boolean) => void toggleReaction(item, emoji, add),
     openReactions,
+    report: setReporting,
     closeReactions: closeReacting,
     remove: (item: ChatMessage, immediately: boolean) => immediately ? void deleteMessage(item) : setDeleting({ message: item, busy: false, error: "" }),
     jumpTo,
@@ -1018,6 +1040,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     saveEdit: item => latest.current.saveEdit(item),
     react: (item, emoji, add) => latest.current.react(item, emoji, add),
     openReactions: id => latest.current.openReactions(id),
+    report: item => latest.current.report(item),
     closeReactions: () => latest.current.closeReactions(),
     remove: (item, immediately) => latest.current.remove(item, immediately),
     jumpTo: id => latest.current.jumpTo(id),
@@ -1100,6 +1123,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       </article>)}
     </div>
     {messageMenu.element}
+    {reporting && <ReportDialog message={reporting} user={reporting.author} onClose={() => setReporting(null)} />}
     {viewing && <MediaViewer media={viewing} onClose={() => setViewing(null)} />}
     {deleting && <DeleteMessageDialog message={deleting.message} busy={deleting.busy} error={deleting.error} selfId={self?.id}
       onConfirm={() => void deleteMessage(deleting.message)} onClose={() => setDeleting(null)} />}

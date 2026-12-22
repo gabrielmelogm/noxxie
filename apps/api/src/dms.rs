@@ -96,7 +96,7 @@ pub(crate) async fn publish(
     Ok(())
 }
 
-async fn users(
+pub(crate) async fn users(
     db: &DatabaseConnection,
     ids: impl IntoIterator<Item = Uuid>,
 ) -> ApiResult<HashMap<Uuid, UserView>> {
@@ -192,6 +192,7 @@ pub(crate) async fn open(
     if input.user_id == user.id {
         return Err(ApiError::bad("Você não pode conversar consigo mesmo."));
     }
+    blocks::refuse(&state.db, user.id, input.user_id).await?;
     let shared = state
         .db
         .query_one(Statement::from_sql_and_values(

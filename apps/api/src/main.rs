@@ -1,5 +1,6 @@
 use disc_api::{
     app_links,
+    apple::{Apple, AppleConfig},
     discord::DiscordConfig,
     fcm::{Fcm, FcmConfig},
     google::GoogleConfig,
@@ -130,6 +131,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Notificações push do iPhone desativadas: defina APNS_KEY_ID, APNS_TEAM_ID e APNS_KEY (ou APNS_KEY_PATH) com a chave .p8 do APNs."
         ),
     }
+    match AppleConfig::from_env().map(Apple::new) {
+        Some(Ok(apple)) => {
+            tracing::info!("Login com a Apple ativo");
+            state = state.with_apple(apple);
+        }
+        // A bad key must not take the API down: only this login stops.
+        Some(Err(error)) => tracing::error!(error, "Login com a Apple desativado"),
+        None => tracing::warn!(
+            "Login com a Apple desativado: defina APPLE_TEAM_ID, APPLE_KEY_ID e APPLE_KEY."
+        ),
+    }
     match FcmConfig::from_env().map(Fcm::new) {
         Some(Ok(fcm)) => {
             tracing::info!("Notificações push do Android ativas (Firebase)");
@@ -166,6 +178,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => tracing::warn!(
             "Aba de administração desativada: defina ADMIN_EMAILS com os e-mails dos administradores, separados por vírgula."
         ),
+    }
+    // Off until every published app has the acceptance screen.
+    if env::var("REQUIRE_TERMS").is_ok_and(|value| value.trim().eq_ignore_ascii_case("true")) {
+        state = state.with_required_terms();
+        tracing::info!("Criar conteúdo exige o aceite dos termos (REQUIRE_TERMS)");
     }
     // Kept to close the realtime connections on shutdown.
     let shutdown_state = state.clone();
