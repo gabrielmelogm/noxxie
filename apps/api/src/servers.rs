@@ -44,6 +44,7 @@ fn description(value: &str) -> ApiResult<String> {
     if value.chars().count() > 300 || value.chars().any(|c| c.is_control() && c != '\n') {
         return Err(ApiError::bad("A descrição deve ter até 300 caracteres."));
     }
+    content_filter::check(&value)?;
     Ok(value)
 }
 

@@ -639,7 +639,7 @@ fn check_content(content: &str, attachments: bool) -> ApiResult<()> {
             "A mensagem deve ter entre 1 e 4000 caracteres.",
         ));
     }
-    Ok(())
+    content_filter::check(content)
 }
 
 /// Only people who can read the channel can be mentioned in it, and only the

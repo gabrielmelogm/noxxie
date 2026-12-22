@@ -23,6 +23,9 @@ use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, Web
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "api/content_filter.rs"]
+mod content_filter;
+
 #[path = "api/blocks.rs"]
 mod blocks;
 
