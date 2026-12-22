@@ -562,6 +562,7 @@ async fn push_message(
         }
     };
     recipients.remove(&message.author.id);
+    crate::blocks::spare(db, &mut recipients, message.author.id).await?;
     let quiet = state.realtime.do_not_disturb(&recipients);
     recipients.retain(|id| !quiet.contains(id));
     let named: Vec<Uuid> = message.mentions.iter().map(|person| person.id).collect();
@@ -628,7 +629,7 @@ pub(crate) fn voice_arrival(
         return;
     }
     let busy = state.realtime.busy(audience);
-    let recipients: HashSet<Uuid> = audience
+    let mut recipients: HashSet<Uuid> = audience
         .iter()
         .filter(|id| **id != user.id && !busy.contains(id))
         .copied()
@@ -644,6 +645,10 @@ pub(crate) fn voice_arrival(
     );
     // Abandoned on shutdown: at worst a notification is lost.
     tokio::spawn(async move {
+        if let Err(error) = crate::blocks::spare(&db, &mut recipients, user.id).await {
+            tracing::error!(error = %error.1, "Não foi possível conferir os bloqueios");
+            return;
+        }
         let devices = match devices(&db, &recipients, channel.id, &[]).await {
             Ok(devices) => devices,
             Err(error) => {

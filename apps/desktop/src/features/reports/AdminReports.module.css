@@ -1,0 +1,8 @@
+.filter { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; }
+.list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.report { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.report:last-child { border-bottom: 0; }
+.report small { color: var(--ink-muted); font-size: 12px; }
+.report p { margin: 0; overflow-wrap: anywhere; }
+.content { display: flex; flex-direction: column; gap: 4px; max-height: 160px; margin: 0; padding: 8px 12px; overflow: auto; border-left: 3px solid var(--line); background: var(--fill); overflow-wrap: anywhere; white-space: pre-wrap; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

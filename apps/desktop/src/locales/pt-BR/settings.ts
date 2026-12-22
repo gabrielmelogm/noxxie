@@ -23,6 +23,8 @@ export default {
   pageThemesKeywords: "cores claro escuro sistema importar aparência",
   pageShortcuts: "Atalhos",
   pageShortcutsKeywords: "atalho atalhos teclado tecla teclas shortcut combinação",
+  pageBlocked: "Pessoas bloqueadas",
+  pageBlockedKeywords: "bloquear bloqueados desbloquear privacidade",
   pageWhatsNew: "Novidades",
   pageWhatsNewKeywords: "novidades changelog atualização versão o que mudou",
   pageNoxxiePro: "Noxxie Pro",

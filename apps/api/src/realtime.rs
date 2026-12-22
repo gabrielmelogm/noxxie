@@ -1147,6 +1147,15 @@ impl Hub {
         clients.get(&id)?.typing.get(&channel).copied()
     }
 
+    /// Checks again, on the next message typed, where these people may write.
+    pub(crate) fn recheck_typing(&self, users: &[Uuid]) {
+        for client in self.clients.lock().unwrap().values_mut() {
+            if users.contains(&client.user.id) {
+                client.typing.clear();
+            }
+        }
+    }
+
     fn allow_typing(&self, id: Uuid, channel: Uuid, scope: Scope) {
         if let Some(client) = self.clients.lock().unwrap().get_mut(&id) {
             client.typing.insert(channel, scope);
@@ -1315,6 +1324,7 @@ async fn ring(state: &AppState, id: Uuid, caller: &UserView, target: Uuid) -> Ap
         .one(&state.db)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Canal não encontrado.".into()))?;
+    crate::blocks::refuse(&state.db, caller.id, target).await?;
     // A member of the server who sees the room (a private one only lets in
     // whoever was given access).
     if member::Entity::find_by_id((server_id, target))
@@ -1492,6 +1502,7 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
                     let channel =
                         require_channel(&state.db, channel_id, user.id, crate::MESSAGES).await?;
                     restrict(state, &channel).await?;
+                    crate::blocks::refuse_in(&state.db, &channel, user.id).await?;
                     let scope = match channel.server_id {
                         Some(server) => Scope::Server(server),
                         None => Scope::Direct(
@@ -1567,6 +1578,7 @@ async fn session_user(state: &AppState, hash: &str) -> ApiResult<UserView> {
     let user = user::Entity::find_by_id(session.user_id)
         .one(&state.db)
         .await?
+        .filter(|user| user.suspended_at.is_none())
         .ok_or_else(ApiError::unauthorized)?;
     Ok(user.into())
 }

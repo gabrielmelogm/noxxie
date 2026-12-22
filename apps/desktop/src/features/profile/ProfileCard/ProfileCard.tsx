@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Ban, Gamepad2, MessageCircle, MonitorUp, PhoneCall, UserCheck, UserPlus, UserRound, UserX, Volume2 } from "lucide-react";
+import { Ban, Flag, Gamepad2, MessageCircle, MonitorUp, PhoneCall, UserCheck, UserPlus, UserRound, UserX, Volume2 } from "lucide-react";
 import type { Activity, BannerColor, Channel, User } from "@noxxie/shared";
 import type { FriendsState } from "@/hooks/useFriends";
 import { activityDetail, activityLabel } from "@/lib/activity";
@@ -12,7 +12,12 @@ import { friendshipWith } from "@/features/dms/Friends";
 import { BanDialog, canBanUser, RoleBadges, useCanBan, useServerRoles } from "@/features/servers/ServerRoles";
 import { useT } from "@/i18n";
 import { showsProBadge } from "@/lib/plans";
+import { BlockButton, BlockDialog } from "@/features/blocks";
+import { isBlocked, unblock } from "@/lib/blocks";
+import { blocks } from "@/locales/blocks";
+import { ReportDialog } from "@/features/reports";
 import { profile } from "@/locales/profile";
+import { reports } from "@/locales/reports";
 import { Avatar, ProTag } from "@/shared/ui";
 import styles from "./ProfileCard.module.css";
 
@@ -167,14 +172,15 @@ export function ProfileCardProvider({ profiles, activities = {}, rooms = {}, sel
   const actions = useMemo(() => ({ selfId, friends, onMessage, call }), [selfId, friends, onMessage, call]);
   return <ActivityContext.Provider value={activities}><RoomContext.Provider value={rooms}><ProfileContext.Provider value={show}><UserActionsContext.Provider value={actions}>
     {children}
-    {open && user && <ProfilePopover user={user} anchor={open.anchor} onClose={close}
+    {open && user && <ProfilePopover user={user} anchor={open.anchor} onClose={close} canBlock={!!selfId && user.id !== selfId && !user.discord}
       onAvatarClick={() => {
         if (!user.avatar) return;
         setViewing({ url: mediaUrl(motionSrc(user.avatar, user.avatarStill, reduced)), name: t("avatarOf", { name: user.name }), kind: "image" });
         close();
       }}
       onMessage={canMessage ? () => { close(); onMessage(user); } : undefined}
-      call={canCall ? { label: t("callTo", { room: call.roomName }), onCall: () => { close(); call.onCall(user); } } : undefined} />}
+      call={canCall ? { label: t("callTo", { room: call.roomName }), onCall: () => { close(); call.onCall(user); } } : undefined}
+      canReport={!!selfId && user.id !== selfId && !user.discord} />}
     {viewing && <MediaViewer media={viewing} onClose={() => setViewing(null)} />}
   </UserActionsContext.Provider></ProfileContext.Provider></RoomContext.Provider></ActivityContext.Provider>;
 }
@@ -191,7 +197,11 @@ export function useUserMenu() {
   const { selfId, friends, onMessage, call } = useContext(UserActionsContext);
   const roles = useServerRoles();
   const menu = useContextMenu();
+  const tr = useT(reports);
   const [banning, setBanning] = useState<User | null>(null);
+  const tb = useT(blocks);
+  const [blocking, setBlocking] = useState<User | null>(null);
+  const [reporting, setReporting] = useState<User | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     if (!error) return;
@@ -219,29 +229,39 @@ export function useUserMenu() {
       SEPARATOR,
       ...actions,
       SEPARATOR,
+      person && !!selfId && (isBlocked(user.id)
+        ? { label: tb("unblock"), icon: UserCheck, onSelect: () => run(() => unblock(user.id)) }
+        : { label: tb("block"), icon: UserX, danger: true, onSelect: () => setBlocking(user) }),
       canBanUser(roles, user.id) && { label: t("banUser"), icon: Ban, danger: true, onSelect: () => setBanning(user) },
+      person && !!selfId && { label: tr("reportUser"), icon: Flag, danger: true, onSelect: () => setReporting(user) },
     ], where === undefined ? undefined : <>
       <Avatar name={user.name} src={user.avatar} still={user.avatarStill} size="md" />
       <span><strong>{user.name}</strong>{where && <small>{where}</small>}</span>
     </>);
-  }, [selfId, friends, onMessage, call, roles, openProfile, menu.open, t]);
+  }, [selfId, friends, onMessage, call, roles, openProfile, menu.open, t, tr, tb]);
 
   const element = <>
     {menu.element}
+    {blocking && <BlockDialog user={blocking} onClose={() => setBlocking(null)} />}
     {banning && roles.serverId && <BanDialog serverId={roles.serverId} serverName={roles.serverName} user={banning} onClose={() => setBanning(null)} />}
+    {reporting && <ReportDialog user={reporting} onClose={() => setReporting(null)} />}
     {error && <div className="floating-notice" role="alert">{error}</div>}
   </>;
   return { open, element };
 }
 
-function ProfilePopover({ user, anchor, onClose, onMessage, call, onAvatarClick }: {
+function ProfilePopover({ user, canBlock, anchor, onClose, onMessage, call, canReport, onAvatarClick }: {
   user: User;
+  canBlock: boolean;
   anchor: HTMLElement;
   onClose: () => void;
   onMessage?: () => void;
   call?: { label: string; onCall: () => void };
+  canReport: boolean;
   onAvatarClick: () => void;
 }) {
+  const tr = useT(reports);
+  const [reporting, setReporting] = useState(false);
   const t = useT(profile);
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
@@ -249,6 +269,7 @@ function ProfilePopover({ user, anchor, onClose, onMessage, call, onAvatarClick 
   const badge = badges[user.id];
   const canBan = useCanBan(user.id);
   const [banning, setBanning] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
 
   useLayoutEffect(() => {
     const card = ref.current!.getBoundingClientRect();
@@ -265,8 +286,8 @@ function ProfilePopover({ user, anchor, onClose, onMessage, call, onAvatarClick 
   useEffect(() => {
     ref.current?.focus();
     const close = (event: PointerEvent | KeyboardEvent) => {
-      // The ban dialog opened from the card handles its own keys and clicks.
-      if (banning) return;
+      // A dialog opened from the card handles its own keys and clicks.
+      if (banning || reporting || blockOpen) return;
       if (event instanceof KeyboardEvent ? event.key === "Escape" : !ref.current?.contains(event.target as Node) && !anchor.contains(event.target as Node)) {
         // Escape closes only the card, not the dialog it was opened from.
         if (event instanceof KeyboardEvent) event.preventDefault();
@@ -279,7 +300,7 @@ function ProfilePopover({ user, anchor, onClose, onMessage, call, onAvatarClick 
       document.removeEventListener("pointerdown", close);
       document.removeEventListener("keydown", close);
     };
-  }, [anchor, onClose, banning]);
+  }, [anchor, onClose, banning, reporting, blockOpen]);
 
   useEffect(() => () => { if (anchor.isConnected) anchor.focus(); }, [anchor]);
 
@@ -291,7 +312,10 @@ function ProfilePopover({ user, anchor, onClose, onMessage, call, onAvatarClick 
     {badge && (badge.owner || badge.roles.length > 0) && <div className="detail-card"><h3 className="eyebrow">{t("rolesIn", { server: serverName })}</h3><RoleBadges badge={badge} /></div>}
     {onMessage && <button type="button" className="button primary small full" onClick={onMessage}><MessageCircle size={16} />{t("sendMessage")}</button>}
     {call && <button type="button" className="button soft small full" onClick={call.onCall}><PhoneCall size={16} />{call.label}</button>}
+    {canBlock && <BlockButton user={user} onDialog={setBlockOpen} />}
     {canBan && serverId && <button type="button" className="button danger-soft small full" onClick={() => setBanning(true)}><Ban size={16} />{t("banFrom", { server: serverName })}</button>}
+    {canReport && <button type="button" className="button danger-soft small full" onClick={() => setReporting(true)}><Flag size={16} />{tr("report")}</button>}
+    {reporting && <ReportDialog user={user} onClose={() => setReporting(false)} />}
     {banning && serverId && <BanDialog serverId={serverId} serverName={serverName} user={user} onClose={() => setBanning(false)} onBanned={onClose} />}
   </div>, anchor.closest("dialog[open]") ?? document.body);
 }

@@ -421,6 +421,38 @@ export interface GoogleLogin {
   platform: "desktop" | "web";
 }
 
+export type ReportReason = "spam" | "harassment" | "hate" | "sexual" | "minors" | "violence" | "impersonation" | "other";
+
+/** A report as administrators see it. */
+export interface Report {
+  id: string;
+  reason: ReportReason;
+  details: string;
+  /** A copy of the message or profile when it was reported. */
+  snapshot: {
+    name: string;
+    avatar?: string | null;
+    content?: string;
+    attachments?: Partial<Attachment>[] | null;
+    sentAt?: string;
+    bio?: string;
+    pronouns?: string;
+  };
+  /** Null for a report of a person. */
+  messageId: string | null;
+  messageExists: boolean;
+  serverName: string | null;
+  /** Null when the account no longer exists. */
+  reportedId: string | null;
+  reportedName: string | null;
+  reportedSuspended: boolean;
+  reporterName: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+  removed: boolean;
+  suspended: boolean;
+}
+
 export interface AuthSession {
   user: User;
   token: string;
@@ -681,6 +713,14 @@ export interface UserProfile {
   friendship: Friendship;
   /** Shared between friends and people in a mutual server. */
   status: PresenceStatus | null;
+  /** The user blocked this person. Absent from older servers. */
+  blocked?: boolean;
+}
+
+/** Someone the user blocked. */
+export interface BlockedUser {
+  user: User;
+  createdAt: string;
 }
 
 /** How far the user has read a text channel or conversation. */
@@ -847,6 +887,8 @@ export type RealtimeEvent =
   | { type: "dm.created"; conversation: DirectConversation }
   /** A friend request was sent, answered or removed: reload the friends list. */
   | { type: "friends.changed" }
+  /** The user blocked or unblocked someone, perhaps on another device: reload the list. */
+  | { type: "blocks.changed" }
   /** A friend or someone in a shared server opened or closed the app, or changed status. */
   | { type: "presence.updated"; userId: string; status: PresenceStatus }
   /** Someone joined a server the user has open. */
