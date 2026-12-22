@@ -63,6 +63,7 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         // Each search spends the paid Klipy quota.
         ("GET", "/gifs") => per(30, 60),
         ("GET", "/search") => per(30, 60),
+        ("POST", "/me/terms") => per(10, 60),
         // Chat cards fetch previews automatically; also prevents invite enumeration.
         ("GET", "/invites/{code}") => per(60, 60),
         (
@@ -394,6 +395,7 @@ mod tests {
             (Method::GET, "/api/admin/users"),
             (Method::PUT, "/api/admin/users/{id}/pro"),
             (Method::DELETE, "/api/admin/users/{id}/pro"),
+            (Method::POST, "/api/me/terms"),
             (Method::POST, "/api/users/{id}/report"),
             (Method::POST, "/api/channels/{id}/messages/{message}/report"),
             (Method::POST, "/api/admin/reports/{id}/resolve"),

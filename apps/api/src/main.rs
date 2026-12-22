@@ -167,6 +167,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Aba de administração desativada: defina ADMIN_EMAILS com os e-mails dos administradores, separados por vírgula."
         ),
     }
+    // Off until every published app has the acceptance screen.
+    if env::var("REQUIRE_TERMS").is_ok_and(|value| value.trim().eq_ignore_ascii_case("true")) {
+        state = state.with_required_terms();
+        tracing::info!("Criar conteúdo exige o aceite dos termos (REQUIRE_TERMS)");
+    }
     // Kept to close the realtime connections on shutdown.
     let shutdown_state = state.clone();
     let app = router(state, origins).fallback_service(

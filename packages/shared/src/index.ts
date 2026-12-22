@@ -128,6 +128,10 @@ export interface User {
    * account, always. Absent from older servers: the badge shows on the profile only.
    */
   proBadgeIn?: ProBadgePlace[];
+  /** Only on your own account: the terms in force still wait to be accepted. Absent from older servers. */
+  termsPending?: boolean;
+  /** Only on your own account: the version of the terms in force. */
+  termsVersion?: string;
 }
 
 /** How an account got Pro: free during the beta, or granted by an administrator. */

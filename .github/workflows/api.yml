@@ -142,6 +142,8 @@ jobs:
           RELEASE_NOTIFY_TOKEN: ${{ secrets.RELEASE_NOTIFY_TOKEN }}
           # Accounts that see the app's Administração tab (plan limits, Pro).
           ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
+          # "true" refuses new content until the person accepts the terms.
+          REQUIRE_TERMS: ${{ vars.REQUIRE_TERMS }}
           # Push notifications to the iPhone app; APNS_KEY is the .p8 (PEM).
           APNS_KEY_ID: ${{ vars.APNS_KEY_ID }}
           APNS_TEAM_ID: ${{ vars.APNS_TEAM_ID }}
@@ -178,6 +180,8 @@ jobs:
             exit 1
           fi
           sync ADMIN_EMAILS "$ADMIN_EMAILS" allow-empty
+          # Removing the variable turns the requirement off.
+          sync REQUIRE_TERMS "$REQUIRE_TERMS" allow-empty
           # Without the key the iPhone gets no push notifications. The .env
           # holds one line per value, so the PEM goes with \n escaped (the
           # API turns them back into line breaks).

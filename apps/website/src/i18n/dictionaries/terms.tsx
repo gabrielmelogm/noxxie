@@ -24,7 +24,7 @@ const en: LegalDocument = {
         <p>
           These terms apply to the Noxxie app and to this website, maintained by the Noxxie team. By creating an account
           or using Noxxie, you agree to them and to the <Link href={localePath("en", "/privacy")}>Privacy Policy</Link>.
-          If you do not agree, do not use the service.
+          If you do not agree, do not use the service. The app asks you to accept them and records the version and the date.
         </p>
       ),
     },
@@ -245,7 +245,7 @@ const ptBR: LegalDocument = {
         <p>
           Estes termos valem para o aplicativo Noxxie e para este site, mantidos pela equipe Noxxie. Ao criar uma conta ou
           usar o Noxxie, você concorda com eles e com a <Link href={localePath("pt-BR", "/privacy")}>Política de Privacidade</Link>. Se não
-          concordar, não use o serviço.
+          concordar, não use o serviço. O app pede o seu aceite e registra a versão e a data.
         </p>
       ),
     },
@@ -463,7 +463,7 @@ const es: LegalDocument = {
           Estos términos se aplican a la aplicación Noxxie y a este sitio, mantenidos por el equipo de Noxxie. Al crear
           una cuenta o usar Noxxie, aceptas estos términos y la{" "}
           <Link href={localePath("es", "/privacy")}>Política de Privacidad</Link>. Si no estás de acuerdo, no uses el
-          servicio.
+          servicio. La aplicación te pide que los aceptes y registra la versión y la fecha.
         </p>
       ),
     },

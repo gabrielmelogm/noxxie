@@ -232,6 +232,12 @@ VITE_API_URL=https://comunidade.exemplo.com/api
 
 Os links são convites web; no desktop, use **Entrar em servidor** para colar o link. Links `localhost` servem somente para uso no mesmo computador.
 
+### Aceite dos termos
+
+`GET /api/me` e o login trazem `termsPending` e `termsVersion`. Com `termsPending: true`, o app mostra a tela de aceite e envia `POST /api/me/terms` `{ "version": "<termsVersion>" }`, que devolve a conta; outra versão dá 409. O aceite (versão e data) fica na conta e vale em todos os aparelhos. Para pedir de novo, mude `VERSION` em `apps/api/src/terms.rs` junto com `TERMS_UPDATED` do site.
+
+Com `REQUIRE_TERMS=true`, criar conteúdo antes do aceite dá 403 `{ "error": "…", "code": "terms_required" }`. Fica desligado por padrão: ligue só quando todos os apps publicados tiverem a tela.
+
 ### Login com Google
 
 O login é feito somente com Google (OAuth 2.0 com PKCE). O app obtém um código de autorização e a API o troca pelo token no Google, com o segredo do cliente, que fica apenas na API. Contas antigas, criadas com e-mail e senha, são vinculadas automaticamente pelo e-mail verificado no primeiro login.

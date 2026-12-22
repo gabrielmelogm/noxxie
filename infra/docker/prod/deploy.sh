@@ -20,7 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # Compose must use the synced .env even in a manual deploy or rollback.
-unset ADMIN_EMAILS
+unset ADMIN_EMAILS REQUIRE_TERMS
 
 PROJECT=${COMPOSE_PROJECT_NAME:-disc-voice}
 # Quanto esperar a cor nova responder: as migrações rodam antes.

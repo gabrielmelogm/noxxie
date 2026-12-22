@@ -129,7 +129,9 @@ async function request<T>(path: string, options: {
     throw new Error(errors.t("connectionFailed"));
   }
   if (!response.ok) {
-    const data = await response.json().catch(() => null) as { error?: string } | null;
+    const data = await response.json().catch(() => null) as { error?: string; code?: string } | null;
+    // New terms were published while the app was open: ask for them.
+    if (data?.code === "terms_required") window.dispatchEvent(new Event("noxxie:terms-required"));
     if (response.status === 401 && token && token === sessionToken.get()) {
       sessionToken.clear();
       window.dispatchEvent(new Event("noxxie:session-expired"));
@@ -165,6 +167,8 @@ export const api = {
   grantPro: (userId: string, until: string | null) =>
     request<ProUser>(`/admin/users/${encodeURIComponent(userId)}/pro`, { method: "PUT", body: { until } }),
   revokePro: (userId: string) => request<ProUser>(`/admin/users/${encodeURIComponent(userId)}/pro`, { method: "DELETE" }),
+  /** Records that the person accepted this version of the terms; answers with the account. */
+  acceptTerms: (version: string) => request<User>("/me/terms", { method: "POST", body: { version } }),
   /** Reports waiting for an answer, oldest first, or the answered ones. */
   adminReports: (resolved: boolean, signal?: AbortSignal) =>
     request<Report[]>(`/admin/reports${resolved ? "?resolved=true" : ""}`, { signal }),

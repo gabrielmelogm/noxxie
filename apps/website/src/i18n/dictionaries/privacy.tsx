@@ -52,6 +52,7 @@ const en: LegalDocument = {
             <li><strong>Discord:</strong> account identifier, username, display name, avatar and verified email.</li>
           </ul>
           <p>We never receive or store your Google or Discord password.</p>
+          <p>We also keep the version of the terms you accepted and when.</p>
 
           <h3>Profile</h3>
           <p>Name, pronouns, bio, banner color or GIF, profile picture and app language. Your email and language are only visible to you.</p>
@@ -331,6 +332,7 @@ const ptBR: LegalDocument = {
             <li><strong>Discord:</strong> identificador da conta, nome de usuário, nome de exibição, avatar e e-mail verificado.</li>
           </ul>
           <p>Nunca recebemos nem guardamos a sua senha do Google ou do Discord.</p>
+          <p>Também guardamos a versão dos termos que você aceitou e quando.</p>
 
           <h3>Perfil</h3>
           <p>Nome, pronomes, bio, cor ou GIF do banner, foto de perfil e idioma do app. O e-mail e o idioma só aparecem para você.</p>
@@ -610,6 +612,7 @@ const es: LegalDocument = {
             <li><strong>Discord:</strong> identificador de la cuenta, nombre de usuario, nombre visible, avatar y correo electrónico verificado.</li>
           </ul>
           <p>Nunca recibimos ni guardamos tu contraseña de Google o de Discord.</p>
+          <p>También guardamos la versión de los términos que aceptaste y cuándo.</p>
 
           <h3>Perfil</h3>
           <p>Nombre, pronombres, biografía, color o GIF del banner, foto de perfil e idioma de la aplicación. El correo y el idioma solo los ves tú.</p>

@@ -1,0 +1,9 @@
+.page { display: flex; flex-direction: column; min-height: 100%; padding: 32px 40px; background: var(--surface-sunken); }
+.card { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 480px; margin: auto; padding: 36px 32px 28px; border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-md); }
+.card h1 { font-size: 28px; }
+.rules { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 20px; color: var(--ink-muted); font-size: 14px; }
+.account { display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: var(--ink-muted); font-size: 13px; }
+.leave { display: flex; justify-content: center; gap: 20px; }
+@media (max-width: 720px) {
+  .page { padding: 24px 16px; }
+}

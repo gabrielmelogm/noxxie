@@ -1,5 +1,7 @@
 use sea_orm_migration::prelude::*;
 
+mod terms;
+
 mod blocks;
 
 mod reports;
@@ -38,6 +40,7 @@ impl MigratorTrait for Migrator {
             Box::new(PrivateChannelsAndMutes),
             Box::new(PushDevices),
             Box::new(ProPlan),
+            Box::new(terms::TermsAcceptance),
             Box::new(blocks::Blocks),
             Box::new(BetaProBonus),
             Box::new(reports::Reports),
