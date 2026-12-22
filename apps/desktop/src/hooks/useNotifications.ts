@@ -5,6 +5,7 @@ import { mentionsUser } from "@/lib/mutes";
 import type { Realtime } from "@/lib/realtime";
 import type { VoiceState } from "@/lib/voice";
 import { notifications } from "@/locales/notifications";
+import { isBlocked } from "@/lib/blocks";
 import { notificationPrefs, playNotificationSound, playVoiceConnectSound, showDesktopNotification, type NotificationTarget } from "@/lib/notifications";
 
 const PREVIEW_LENGTH = 100;
@@ -69,7 +70,7 @@ export function useNotifications({ realtime, user, status, voiceState, viewingCh
     if (event.type === "message.created") {
       const { message } = event;
       // System notices (someone left the server) show in the chat only.
-      if (quiet || message.author.id === user.id || message.kind) return;
+      if (quiet || message.author.id === user.id || message.kind || isBlocked(message.author.id)) return;
       // A voice room's chat only concerns who is in that call.
       if (event.channelType === "voice" && voiceState.channel?.id !== message.channelId) return;
       // Silenced: only a message naming the user gets through (@everyone does not).
@@ -84,7 +85,7 @@ export function useNotifications({ realtime, user, status, voiceState, viewingCh
     }
 
     if (event.type === "voice.member.joined") {
-      if (event.user.id === user.id || !prefs.voiceJoin) return;
+      if (event.user.id === user.id || !prefs.voiceJoin || isBlocked(event.user.id)) return;
       const call = voiceState.channel;
       if (call) {
         // In a call: only a cue for who connects to ours, no OS notification; other rooms would only interrupt.

@@ -24,6 +24,8 @@ const CACHE_TTL: Duration = Duration::from_secs(300);
 const CACHE_ENTRIES: usize = 256;
 /// Locale and safety level of the results (Brazilian Portuguese app).
 const LOCALE: &str = "br";
+/// Klipy's ratings: `medium` leaves out sexual and violent GIFs, which fits an
+/// app for people from 13 years on.
 const CONTENT_FILTER: &str = "medium";
 
 pub struct KlipyConfig {

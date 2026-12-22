@@ -126,7 +126,7 @@ describe("user menu", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "Ana Souza" }));
     expect(screen.getByRole("menu", { name: "Ações de Ana Souza" })).toBeInTheDocument();
     expect(screen.getAllByRole("menuitem").map(item => item.textContent))
-      .toEqual(["Exibir perfil", "Enviar pedido de amizade", "Enviar mensagem direta", "Banir usuário"]);
+      .toEqual(["Exibir perfil", "Enviar pedido de amizade", "Enviar mensagem direta", "Bloquear", "Banir usuário", "Denunciar pessoa"]);
     await user.click(screen.getByRole("menuitem", { name: "Enviar pedido de amizade" }));
     expect(state.add).toHaveBeenCalledWith(ana.id);
 
@@ -150,7 +150,7 @@ describe("user menu", () => {
       <ProfileButton user={ana} />
     </ProfileCardProvider></ServerRolesProvider>);
     fireEvent.contextMenu(screen.getByRole("button", { name: "Ana Souza" }));
-    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Exibir perfil", "Desfazer pedido", "Enviar mensagem direta"]);
+    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Exibir perfil", "Desfazer pedido", "Enviar mensagem direta", "Bloquear", "Denunciar pessoa"]);
     await user.click(screen.getByRole("menuitem", { name: "Desfazer pedido" }));
     expect(pending.remove).toHaveBeenCalledWith(ana.id);
   });
@@ -265,7 +265,7 @@ describe("message menu and replies", () => {
     render(<TextChannel channel={channel} realtime={live.client} revision={1} self={me} members={[me, ana]} />);
     const original = (await screen.findByText("Bora jogar?")).closest("article")!;
     fireEvent.contextMenu(original);
-    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Responder", "Reagir com emoji", "Responder com GIF"]);
+    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Responder", "Reagir com emoji", "Responder com GIF", "Denunciar mensagem"]);
     await user.click(screen.getByRole("menuitem", { name: "Responder" }));
     expect(screen.getByText(/Respondendo a/)).toHaveTextContent("Respondendo a Ana Souza");
     const field = screen.getByRole("textbox");

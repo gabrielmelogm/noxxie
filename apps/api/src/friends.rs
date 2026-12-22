@@ -98,7 +98,7 @@ pub(crate) async fn friend_ids(db: &impl ConnectionTrait, user: Uuid) -> ApiResu
 }
 
 /// Both people reload their friends list.
-fn changed(state: &AppState, a: Uuid, b: Uuid) {
+pub(crate) fn changed(state: &AppState, a: Uuid, b: Uuid) {
     state.realtime.publish_users(
         &HashSet::from([a, b]),
         serde_json::json!({ "type": "friends.changed" }),
@@ -216,6 +216,7 @@ pub(crate) async fn request(
             "Pessoa não encontrada.".into(),
         ));
     }
+    blocks::refuse(&state.db, user.id, other).await?;
     let status = match relation(&state.db, user.id, other).await? {
         Relation::Friends => {
             return Err(ApiError(
@@ -343,6 +344,8 @@ pub(crate) struct ProfileView {
     friendship: &'static str,
     /// Presence, shared with friends and people in a mutual server; null otherwise.
     status: Option<Status>,
+    /// The viewer blocked this person. Being blocked by them is never told.
+    blocked: bool,
 }
 
 #[derive(Serialize)]
@@ -428,6 +431,7 @@ pub(crate) async fn profile(
         user: person.into(),
         mutual_servers,
         friendship: friendship.as_str(),
+        blocked: blocks::blocked(&state.db, user.id, other).await?,
         status,
     }))
 }

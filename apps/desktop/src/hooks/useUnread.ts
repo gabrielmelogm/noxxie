@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReadState } from "@noxxie/shared";
 import { api } from "@/lib/api";
+import { isBlocked } from "@/lib/blocks";
 import { mentionsUser } from "@/lib/mutes";
 import type { Realtime } from "@/lib/realtime";
 
@@ -57,7 +58,7 @@ export function useUnread(realtime: Realtime, revision: number, { userId, muted 
       // A channel we do not know yet (a new conversation): ask the API.
       if (!read) { setReload(n => n + 1); return; }
       if (!newer(message.id, read.lastReadId)) return;
-      if (mentionsUser(message.content, userId)) setMentions(all => ({ ...all, [message.channelId]: (all[message.channelId] || 0) + 1 }));
+      if (mentionsUser(message.content, userId) && !isBlocked(message.author.id)) setMentions(all => ({ ...all, [message.channelId]: (all[message.channelId] || 0) + 1 }));
       setReads(all => ({ ...all, [message.channelId]: { ...all[message.channelId], unread: Math.min(all[message.channelId].unread + 1, 100) } }));
     }
     if (event.type === "read.updated") {

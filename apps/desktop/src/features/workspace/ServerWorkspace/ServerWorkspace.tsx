@@ -14,6 +14,7 @@ import { useDiscordCallPresence } from "@/lib/discordPresence";
 import { useUpdateChecks } from "@/lib/updater";
 import { useActivities } from "@/hooks/useActivities";
 import { useDirectMessages } from "@/hooks/useDirectMessages";
+import { useBlocks } from "@/hooks/useBlocks";
 import { useFriends } from "@/hooks/useFriends";
 import { useMembers } from "@/hooks/useMembers";
 import { usePins } from "@/hooks/usePins";
@@ -132,6 +133,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
   const [profiles, setProfiles] = useState<Record<string, User>>({});
   const dms = useDirectMessages(realtime.client, realtime.connection);
   const friends = useFriends(realtime.client, realtime.connection);
+  useBlocks(realtime.client, realtime.connection);
   const members = useMembers(realtime.client, liveSync, selected);
   const serverRoles = useRoles(realtime.client, liveSync, selected);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);

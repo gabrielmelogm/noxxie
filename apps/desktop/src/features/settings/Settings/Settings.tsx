@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { BadgeCheck, Download, ExternalLink, Gamepad2, Gem, IdCard, Keyboard, KeyRound, Link2, LogOut, Mic, Palette, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Upload, UserRound, X, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Download, ExternalLink, Gamepad2, Gem, IdCard, Keyboard, KeyRound, Link2, LogOut, Mic, Palette, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Upload, UserRound, UserX, X, type LucideIcon } from "lucide-react";
 import type { BannerColor, DiscordStatus, GifChoice, ProfileUpdate, User } from "@noxxie/shared";
 import { DeviceSettings } from "@/features/settings/DeviceSettings";
 import { RestoreAllShortcuts, Shortcuts } from "@/features/settings/Shortcuts";
 import { GameOverlaySettings } from "@/features/settings/GameOverlaySettings";
+import { BlockedPeople } from "@/features/blocks";
 import { AdminSettings } from "@/features/settings/AdminSettings";
 import { ProSettings } from "@/features/settings/ProSettings";
 import { ProBadgeSettings } from "@/features/settings/ProBadgeSettings";
@@ -40,7 +41,7 @@ import { updates } from "@/locales/updates";
 import { Avatar, ProTag, RadioCards, Switch } from "@/shared/ui";
 import styles from "./Settings.module.css";
 
-export type SettingsPage = "overview" | "voice" | "profile" | "connections" | "overlay" | "shortcuts" | "themes" | "whatsnew" | "admin" | "pro" | "proBadge";
+export type SettingsPage = "overview" | "voice" | "profile" | "connections" | "overlay" | "shortcuts" | "themes" | "blocked" | "whatsnew" | "admin" | "pro" | "proBadge";
 
 type SettingsMessage = MessageKey<typeof settings.messages["pt-BR"]>;
 
@@ -53,6 +54,7 @@ const pages: { id: SettingsPage; label: SettingsMessage; icon: LucideIcon; keywo
   { id: "overlay", label: "pageOverlay", icon: Gamepad2, keywords: "pageOverlayKeywords" },
   { id: "shortcuts", label: "pageShortcuts", icon: Keyboard, keywords: "pageShortcutsKeywords" },
   { id: "themes", label: "pageThemes", icon: Palette, keywords: "pageThemesKeywords" },
+  { id: "blocked", label: "pageBlocked", icon: UserX, keywords: "pageBlockedKeywords" },
   { id: "whatsnew", label: "pageWhatsNew", icon: Sparkles, keywords: "pageWhatsNewKeywords" },
   // Only for administrators (ADMIN_EMAILS on the API).
   { id: "admin", label: "pageAdmin", icon: ShieldCheck, keywords: "pageAdminKeywords" },
@@ -171,6 +173,7 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
           {page === "overlay" && <GameOverlaySettings userName={user.name} onShortcuts={() => onPage("shortcuts")} />}
           {page === "shortcuts" && <Shortcuts />}
           {page === "themes" && <Themes />}
+          {page === "blocked" && <BlockedPeople />}
           {page === "whatsnew" && <WhatsNew />}
           {page === "admin" && user.admin && <AdminSettings realtime={realtime} />}
           {page === "pro" && <ProSettings user={user} onUserChange={onUserChange} realtime={realtime} onBadge={() => onPage("proBadge")} />}

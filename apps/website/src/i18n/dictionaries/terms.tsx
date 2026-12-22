@@ -115,7 +115,10 @@ const en: LegalDocument = {
             The Noxxie team may remove content, limit features or suspend accounts and servers that violate these terms
             or the law, with or without prior notice, depending on the severity.
           </li>
-          <li>To report content or an account, write to <ContactLink />.</li>
+          <li>
+            To report a message or a person, use &quot;Report&quot; in the message or profile menu in the app, or write
+            to <ContactLink />. The Noxxie team reviews reports and never tells the reported person who sent them.
+          </li>
         </ul>
       ),
     },
@@ -333,7 +336,11 @@ const ptBR: LegalDocument = {
             A equipe Noxxie pode remover conteúdo, limitar recursos ou suspender contas e servidores que violem estes
             termos ou a lei, com ou sem aviso prévio, conforme a gravidade.
           </li>
-          <li>Para denunciar um conteúdo ou uma conta, escreva para <ContactLink />.</li>
+          <li>
+            Para denunciar uma mensagem ou uma pessoa, use &quot;Denunciar&quot; no menu da mensagem ou do perfil no app,
+            ou escreva para <ContactLink />. A equipe Noxxie analisa as denúncias e nunca conta à pessoa denunciada quem
+            as enviou.
+          </li>
         </ul>
       ),
     },
@@ -547,7 +554,11 @@ const es: LegalDocument = {
             El equipo de Noxxie puede retirar contenido, limitar funciones o suspender cuentas y servidores que infrinjan
             estos términos o la ley, con o sin aviso previo, según la gravedad.
           </li>
-          <li>Para denunciar un contenido o una cuenta, escribe a <ContactLink />.</li>
+          <li>
+            Para denunciar un mensaje o a una persona, usa &quot;Denunciar&quot; en el menú del mensaje o del perfil en la
+            aplicación, o escribe a <ContactLink />. El equipo de Noxxie revisa las denuncias y nunca le dice a la persona
+            denunciada quién las envió.
+          </li>
         </ul>
       ),
     },

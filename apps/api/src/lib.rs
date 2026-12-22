@@ -2,6 +2,8 @@ mod account;
 mod activity;
 mod admin;
 pub mod app_links;
+mod blocks;
+mod content_filter;
 pub mod discord;
 mod dms;
 mod entities;
@@ -24,6 +26,7 @@ pub mod rate_limit;
 mod reads;
 mod realtime;
 mod releases;
+mod reports;
 mod roles;
 mod search;
 mod servers;
@@ -265,6 +268,17 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             "/admin/users/{id}/pro",
             axum::routing::put(admin::grant_pro).delete(admin::revoke_pro),
         )
+        .route(
+            "/admin/users/{id}/suspension",
+            axum::routing::put(reports::suspension).delete(reports::suspension),
+        )
+        .route("/admin/reports", get(reports::list))
+        .route("/admin/reports/{id}/resolve", post(reports::resolve))
+        .route("/users/{id}/report", post(reports::report_user))
+        .route(
+            "/channels/{id}/messages/{message}/report",
+            post(reports::report_message),
+        )
         .route("/search", get(search::search))
         .route("/auth/logout", post(logout))
         .route("/servers", get(list_servers).post(create_server))
@@ -359,6 +373,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route("/friends/requests/{id}/accept", post(friends::accept))
         .route("/friends/{id}", axum::routing::delete(friends::remove))
         .route("/users/{id}/profile", get(friends::profile))
+        .route("/blocks", get(blocks::list))
+        .route(
+            "/blocks/{id}",
+            axum::routing::put(blocks::add).delete(blocks::remove),
+        )
         .route(
             "/files",
             get(files::list)
@@ -725,6 +744,7 @@ fn user_name(name: &str) -> ApiResult<String> {
     if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
         return Err(ApiError::bad("O nome deve ter entre 1 e 32 caracteres."));
     }
+    content_filter::check(&name)?;
     Ok(name)
 }
 
@@ -757,6 +777,13 @@ struct AuthView {
 
 async fn new_session(state: &AppState, user: UserView) -> ApiResult<Json<AuthView>> {
     let db = &state.db;
+    let suspended = user::Entity::find_by_id(user.id)
+        .filter(user::Column::SuspendedAt.is_not_null())
+        .one(db)
+        .await?;
+    if suspended.is_some() {
+        return Err(reports::suspended());
+    }
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     session::ActiveModel {
         token_hash: Set(token_hash(&token)),
@@ -924,6 +951,7 @@ async fn authenticate(
     let user = user::Entity::find_by_id(session.user_id)
         .one(&state.db)
         .await?
+        .filter(|user| user.suspended_at.is_none())
         .ok_or_else(ApiError::unauthorized)?;
     request.extensions_mut().insert(UserView::from(user));
     request.extensions_mut().insert(SessionHash(hash));
@@ -1052,6 +1080,7 @@ fn server_name(name: &str) -> ApiResult<String> {
             "O nome do servidor deve ter entre 1 e 100 caracteres.",
         ));
     }
+    content_filter::check(name)?;
     Ok(name.into())
 }
 
@@ -1067,6 +1096,7 @@ fn channel_name(name: &str) -> ApiResult<String> {
             "Use de 1 a 64 letras, números, hífens ou sublinhados no canal.",
         ));
     }
+    content_filter::check(&name)?;
     Ok(name)
 }
 
@@ -1489,6 +1519,7 @@ mod tests {
             pro_source: None,
             terms_version: None,
             terms_accepted_at: None,
+            suspended_at: None,
         };
         let badge = |model| {
             serde_json::to_value(UserView::from(model))

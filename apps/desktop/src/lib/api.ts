@@ -1,8 +1,8 @@
 import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
-  Activity, AdminConfig, AuthSession, Ban, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
+  Activity, AdminConfig, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
-  Friends, MessagePage, Plans, Pricing, ProfileUpdate, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
+  Friends, MessagePage, Plans, Pricing, ProfileUpdate, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Report, ReportReason, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
 import { errors } from "@/locales/errors";
 
@@ -169,6 +169,14 @@ export const api = {
   revokePro: (userId: string) => request<ProUser>(`/admin/users/${encodeURIComponent(userId)}/pro`, { method: "DELETE" }),
   /** Records that the person accepted this version of the terms; answers with the account. */
   acceptTerms: (version: string) => request<User>("/me/terms", { method: "POST", body: { version } }),
+  /** Reports waiting for an answer, oldest first, or the answered ones. */
+  adminReports: (resolved: boolean, signal?: AbortSignal) =>
+    request<Report[]>(`/admin/reports${resolved ? "?resolved=true" : ""}`, { signal }),
+  /** With neither action, dismisses the report. */
+  resolveReport: (id: string, actions: { removeMessage?: boolean; suspend?: boolean }) =>
+    request<void>(`/admin/reports/${id}/resolve`, { method: "POST", body: actions }),
+  /** Lets a suspended account sign in again. */
+  unsuspend: (userId: string) => request<void>(`/admin/users/${encodeURIComponent(userId)}/suspension`, { method: "DELETE" }),
   /** Everything kept about the account, to save as a JSON file. */
   exportData: () => request<Record<string, unknown>>("/me/export"),
   /** Deletes the account for good; refused while it owns a server with other people. */
@@ -251,6 +259,10 @@ export const api = {
   /** The author, or someone with Gerenciar mensagens, deletes the message for everyone. */
   deleteMessage: (channelId: string, messageId: string) =>
     request<void>(`/channels/${channelId}/messages/${messageId}`, { method: "DELETE" }),
+  reportMessage: (channelId: string, messageId: string, reason: ReportReason, details: string) =>
+    request<void>(`/channels/${channelId}/messages/${messageId}/report`, { method: "POST", body: { reason, details } }),
+  reportUser: (userId: string, reason: ReportReason, details: string) =>
+    request<void>(`/users/${encodeURIComponent(userId)}/report`, { method: "POST", body: { reason, details } }),
   /** Adds or removes the user's reaction; returns the message's reactions. */
   react: (channelId: string, messageId: string, emoji: string, add: boolean) =>
     request<Reaction[]>(`/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}`, { method: add ? "PUT" : "DELETE" }),
@@ -277,6 +289,11 @@ export const api = {
   acceptFriend: (userId: string) => request<{ status: "friends" }>(`/friends/requests/${userId}/accept`, { method: "POST" }),
   /** Declines or cancels a request, or ends a friendship. */
   removeFriend: (userId: string) => request<void>(`/friends/${userId}`, { method: "DELETE" }),
+  /** Who the user blocked, most recent first. */
+  blocks: (signal?: AbortSignal) => request<BlockedUser[]>("/blocks", { signal }),
+  /** Also ends the friendship or request between them. */
+  block: (userId: string) => request<void>(`/blocks/${encodeURIComponent(userId)}`, { method: "PUT" }),
+  unblock: (userId: string) => request<void>(`/blocks/${encodeURIComponent(userId)}`, { method: "DELETE" }),
   profile: (userId: string, signal?: AbortSignal) => request<UserProfile>(`/users/${userId}/profile`, { signal }),
   voiceConfig: () => request<{ iceServers: RTCIceServer[] }>("/voice/config"),
   /** Silences someone in the server's voice rooms (needs "Silenciar membros"), or lifts it. */

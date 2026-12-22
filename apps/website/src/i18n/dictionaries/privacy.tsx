@@ -61,8 +61,9 @@ const en: LegalDocument = {
           <ul>
             <li>Messages in channels and direct messages, including edits, replies and pinned messages.</li>
             <li>Uploaded files (up to 15 MB each and 1 GB per account), with their name, type and size.</li>
-            <li>Reactions, servers, channels, roles, invites and friendships.</li>
+            <li>Reactions, servers, channels, roles, invites, friendships and people you blocked.</li>
             <li>Bans applied in your servers, with the reason given.</li>
+            <li>Reports you send, with the reason, your description and a copy of the reported message or profile.</li>
             <li>The last message you have read in each channel, to show what is new.</li>
           </ul>
 
@@ -208,6 +209,7 @@ const en: LegalDocument = {
         <ul>
           <li>Account and profile data: for as long as the account exists; when you delete it, they are erased immediately.</li>
           <li>Messages and files: until you or a server moderator deletes them, or until the server is deleted.</li>
+          <li>Reports: until they are reviewed and for 180 days after, even if the reported message or account is deleted.</li>
           <li>Discord tokens: until you unlink your Discord account.</li>
           <li>Temporary data and per-IP counts: only while you are connected or during the rate-limit window.</li>
         </ul>
@@ -339,8 +341,9 @@ const ptBR: LegalDocument = {
           <ul>
             <li>Mensagens em canais e conversas diretas, incluindo edições, respostas e mensagens fixadas.</li>
             <li>Arquivos enviados (até 15 MB cada e 1 GB por conta), com nome, tipo e tamanho.</li>
-            <li>Reações, servidores, canais, cargos, convites e amizades.</li>
+            <li>Reações, servidores, canais, cargos, convites, amizades e pessoas que você bloqueou.</li>
             <li>Banimentos aplicados nos seus servidores, com o motivo informado.</li>
+            <li>Denúncias que você envia, com o motivo, a sua descrição e uma cópia da mensagem ou do perfil denunciado.</li>
             <li>Até qual mensagem você já leu em cada canal, para mostrar o que é novo.</li>
           </ul>
 
@@ -486,6 +489,7 @@ const ptBR: LegalDocument = {
         <ul>
           <li>Dados da conta e do perfil: enquanto a conta existir; ao excluí-la, são apagados na hora.</li>
           <li>Mensagens e arquivos: até você ou um moderador do servidor apagá-los, ou até o servidor ser excluído.</li>
+          <li>Denúncias: até serem analisadas e por mais 180 dias, mesmo que a mensagem ou a conta denunciada seja apagada.</li>
           <li>Tokens do Discord: até você desvincular a conta do Discord.</li>
           <li>Dados temporários e contagens por IP: apenas enquanto você está conectado ou durante a janela de limite.</li>
         </ul>
@@ -617,8 +621,9 @@ const es: LegalDocument = {
           <ul>
             <li>Mensajes en canales y mensajes directos, incluidas las ediciones, respuestas y mensajes fijados.</li>
             <li>Archivos enviados (hasta 15 MB cada uno y 1 GB por cuenta), con nombre, tipo y tamaño.</li>
-            <li>Reacciones, servidores, canales, roles, invitaciones y amistades.</li>
+            <li>Reacciones, servidores, canales, roles, invitaciones, amistades y personas que bloqueaste.</li>
             <li>Baneos aplicados en tus servidores, con el motivo indicado.</li>
+            <li>Denuncias que envías, con el motivo, tu descripción y una copia del mensaje o perfil denunciado.</li>
             <li>Hasta qué mensaje has leído en cada canal, para mostrar lo que es nuevo.</li>
           </ul>
 
@@ -767,6 +772,7 @@ const es: LegalDocument = {
         <ul>
           <li>Datos de la cuenta y del perfil: mientras exista la cuenta; al eliminarla, se borran en el momento.</li>
           <li>Mensajes y archivos: hasta que tú o un moderador del servidor los borre, o hasta que se elimine el servidor.</li>
+          <li>Denuncias: hasta que se revisen y durante 180 días más, aunque se borre el mensaje o la cuenta denunciada.</li>
           <li>Tokens de Discord: hasta que desvincules tu cuenta de Discord.</li>
           <li>Datos temporales y recuentos por IP: solo mientras estás conectado o durante la ventana del límite.</li>
         </ul>

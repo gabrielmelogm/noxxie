@@ -42,6 +42,8 @@ pub mod user {
         /// The version of the terms the person accepted (see `terms.rs`).
         pub terms_version: Option<String>,
         pub terms_accepted_at: Option<DateTimeUtc>,
+        /// Suspended by an admin (see `reports.rs`): no session is valid.
+        pub suspended_at: Option<DateTimeUtc>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
