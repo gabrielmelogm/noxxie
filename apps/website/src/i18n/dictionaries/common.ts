@@ -22,6 +22,7 @@ const en = {
     links: "Footer links",
     privacy: "Privacy",
     terms: "Terms",
+    deleteAccount: "Delete account",
   },
 };
 
@@ -45,6 +46,7 @@ const ptBR: CommonDictionary = {
     links: "Links do rodapé",
     privacy: "Privacidade",
     terms: "Termos",
+    deleteAccount: "Excluir conta",
   },
 };
 
@@ -66,6 +68,7 @@ const es: CommonDictionary = {
     links: "Enlaces del pie de página",
     privacy: "Privacidad",
     terms: "Términos",
+    deleteAccount: "Eliminar cuenta",
   },
 };
 

@@ -8,6 +8,7 @@ export function SiteFooter({ locale }: { locale: Locale }) {
   const links = [
     { href: localePath(locale, "/privacy"), label: t.privacy },
     { href: localePath(locale, "/terms"), label: t.terms },
+    { href: localePath(locale, "/delete-account"), label: t.deleteAccount },
   ];
   return (
     <footer className="border-t border-line/60">
