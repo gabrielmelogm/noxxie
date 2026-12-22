@@ -434,7 +434,7 @@ pub(crate) async fn suspension(
 pub(crate) fn suspended() -> ApiError {
     ApiError(
         StatusCode::FORBIDDEN,
-        "Esta conta foi suspensa por violar os Termos de Uso. Para contestar, use o contato que está nos termos."
+        "Esta conta foi suspensa por violar os Termos de Serviço. Para contestar, use o contato que está nos termos."
             .into(),
     )
 }
