@@ -24,6 +24,7 @@ pub mod rate_limit;
 mod reads;
 mod realtime;
 mod releases;
+mod reports;
 mod roles;
 mod search;
 mod servers;
@@ -253,6 +254,17 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route(
             "/admin/users/{id}/pro",
             axum::routing::put(admin::grant_pro).delete(admin::revoke_pro),
+        )
+        .route(
+            "/admin/users/{id}/suspension",
+            axum::routing::put(reports::suspension).delete(reports::suspension),
+        )
+        .route("/admin/reports", get(reports::list))
+        .route("/admin/reports/{id}/resolve", post(reports::resolve))
+        .route("/users/{id}/report", post(reports::report_user))
+        .route(
+            "/channels/{id}/messages/{message}/report",
+            post(reports::report_message),
         )
         .route("/search", get(search::search))
         .route("/auth/logout", post(logout))
@@ -728,6 +740,13 @@ struct AuthView {
 
 async fn new_session(state: &AppState, user: UserView) -> ApiResult<Json<AuthView>> {
     let db = &state.db;
+    let suspended = user::Entity::find_by_id(user.id)
+        .filter(user::Column::SuspendedAt.is_not_null())
+        .one(db)
+        .await?;
+    if suspended.is_some() {
+        return Err(reports::suspended());
+    }
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     session::ActiveModel {
         token_hash: Set(token_hash(&token)),
@@ -895,6 +914,7 @@ async fn authenticate(
     let user = user::Entity::find_by_id(session.user_id)
         .one(&state.db)
         .await?
+        .filter(|user| user.suspended_at.is_none())
         .ok_or_else(ApiError::unauthorized)?;
     request.extensions_mut().insert(UserView::from(user));
     request.extensions_mut().insert(SessionHash(hash));
@@ -1458,6 +1478,7 @@ mod tests {
             pro_since: None,
             pro_badge_in: vec!["profile".into(), "messages".into()],
             pro_source: None,
+            suspended_at: None,
         };
         let badge = |model| {
             serde_json::to_value(UserView::from(model))

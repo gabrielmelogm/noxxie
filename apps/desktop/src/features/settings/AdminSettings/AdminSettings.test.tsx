@@ -21,7 +21,7 @@ function mockApi(handler: Handler = () => undefined) {
     const path = String(input);
     const result = handler(path, init) ?? (
       path.endsWith("/admin/config") ? { body: { plans, pricing, updatedAt: null } }
-      : path.endsWith("/admin/users") ? { body: [] }
+      : path.endsWith("/admin/users") || path.endsWith("/admin/reports") ? { body: [] }
       : undefined);
     if (!result) throw new Error(`Unexpected request: ${init?.method || "GET"} ${path}`);
     return new Response(JSON.stringify(result.body), { status: result.status || 200, headers: { "Content-Type": "application/json" } });

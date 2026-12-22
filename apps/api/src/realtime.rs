@@ -1567,6 +1567,7 @@ async fn session_user(state: &AppState, hash: &str) -> ApiResult<UserView> {
     let user = user::Entity::find_by_id(session.user_id)
         .one(&state.db)
         .await?
+        .filter(|user| user.suspended_at.is_none())
         .ok_or_else(ApiError::unauthorized)?;
     Ok(user.into())
 }
