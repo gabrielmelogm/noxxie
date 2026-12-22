@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
-import { AtSign, CornerUpLeft, Pencil, SmilePlus, Trash2 } from "lucide-react";
+import { AtSign, CornerUpLeft, Pencil, SmilePlus, Flag, Trash2 } from "lucide-react";
 import type { ChatMessage, Reaction, ReplyPreview, User } from "@noxxie/shared";
 import { useT } from "@/i18n";
 import { QUICK_REACTIONS } from "@/lib/emoji";
@@ -9,6 +9,7 @@ import { sparkFrom } from "@/shared/ClickSpark";
 import { useIsBlocked } from "@/lib/blocks";
 import { blocks } from "@/locales/blocks";
 import { chat } from "@/locales/chat";
+import { reports } from "@/locales/reports";
 import { common } from "@/locales/common";
 import styles from "./MessageActions.module.css";
 
@@ -107,20 +108,23 @@ export function Reactions({ reactions, names, selfId, onToggle, onAdd }: {
  * Shown over a message on hover or focus: quick reactions, editing one's own,
  * and deleting it (or someone else's, for who manages messages).
  */
-export function MessageToolbar({ own, canDelete = own, onReact, onPicker, onEdit, onDelete }: {
+export function MessageToolbar({ own, canDelete = own, onReact, onPicker, onEdit, onDelete, onReport }: {
   own: boolean;
   canDelete?: boolean;
   onReact: (emoji: string) => void;
   onPicker: () => void;
   onEdit: () => void;
   onDelete: (immediately: boolean) => void;
+  onReport: () => void;
 }) {
   const t = useT(chat);
+  const tr = useT(reports);
   return <div className="message-toolbar" role="toolbar" aria-label={t("messageActions")}>
     {QUICK_REACTIONS.map(emoji => <button key={emoji} type="button" className="icon-button" aria-label={t("reactWith", { emoji })} title={t("reactWith", { emoji })}
       onClick={() => onReact(emoji)}>{emoji}</button>)}
     <button type="button" className="icon-button" aria-label={t("addReaction")} title={t("addReaction")} onClick={onPicker}><SmilePlus size={17} /></button>
     {own && <button type="button" className="icon-button" aria-label={t("editMessage")} title={common.t("edit")} onClick={onEdit}><Pencil size={16} /></button>}
+    {!own && <button type="button" className="icon-button" aria-label={tr("reportMessage")} title={tr("report")} onClick={onReport}><Flag size={16} /></button>}
     {canDelete && <button type="button" className="icon-button danger" aria-label={t("deleteMessage")} title={t("deleteTitle")}
       onClick={event => onDelete(event.shiftKey)}><Trash2 size={16} /></button>}
   </div>;

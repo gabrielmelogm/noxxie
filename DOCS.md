@@ -117,6 +117,12 @@ Em **Configurações → Temas** é possível importar um tema por arquivo `.jso
 
 `base` é `light` ou `dark`; as cores usam os nomes dos tokens do design system (lista em `apps/desktop/src/lib/theme.ts`, que deve acompanhar `styles.css`) no formato `#rrggbb` ou `#rgb`. O que faltar vem da base. Campos, nomes de cor ou valores desconhecidos rejeitam o arquivo sem mudar o tema atual. Cores de texto abaixo de 4,5:1 de contraste com seus fundos são ajustadas na importação, e a tela informa quais foram. Os temas e a escolha ficam no `localStorage` e valem após reiniciar o app.
 
+### Denúncias e suspensão
+
+Qualquer pessoa denuncia uma mensagem que pode ler (`POST /api/channels/:id/messages/:message/report`) ou alguém com quem tem servidor, amizade ou conversa em comum (`POST /api/users/:id/report`), com `{ "reason": "spam" | "harassment" | "hate" | "sexual" | "minors" | "violence" | "impersonation" | "other", "details"?: "até 1000 caracteres" }`. A resposta é 204, também quando a mesma pessoa repete uma denúncia ainda aberta. A API guarda uma cópia do conteúdo em `reports`; quem foi denunciado não é avisado.
+
+Os administradores (`ADMIN_EMAILS`) respondem na aba **Administração**: `GET /api/admin/reports` (abertas; `?resolved=true` para as respondidas), `POST /api/admin/reports/:id/resolve` `{ "removeMessage"?: bool, "suspend"?: bool }` (sem nenhum dos dois, descarta) e `PUT`/`DELETE /api/admin/users/:id/suspension`. Suspender encerra as sessões na hora e impede novo login. As denúncias respondidas são apagadas 180 dias depois, quando a lista é aberta.
+
 ### Desenvolvimento da API
 
 `npm run dev:api` sobe apenas o PostgreSQL no Docker (aguardando o healthcheck) e executa a API localmente:

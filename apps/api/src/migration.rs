@@ -2,6 +2,8 @@ use sea_orm_migration::prelude::*;
 
 mod blocks;
 
+mod reports;
+
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -38,6 +40,7 @@ impl MigratorTrait for Migrator {
             Box::new(ProPlan),
             Box::new(blocks::Blocks),
             Box::new(BetaProBonus),
+            Box::new(reports::Reports),
         ]
     }
 }

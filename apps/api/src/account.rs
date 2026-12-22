@@ -197,6 +197,17 @@ struct Export {
     reactions: Vec<ExportReaction>,
     files: Vec<files::FileView>,
     discord_account: Option<ExportDiscord>,
+    reports: Vec<ExportReport>,
+}
+
+/// A report the person sent.
+#[derive(Serialize, FromQueryResult)]
+#[serde(rename_all = "camelCase")]
+struct ExportReport {
+    reason: String,
+    details: String,
+    created_at: chrono::DateTime<Utc>,
+    resolved_at: Option<chrono::DateTime<Utc>>,
 }
 
 #[derive(Serialize)]
@@ -449,6 +460,13 @@ pub(crate) async fn export(
             linked_at: a.linked_at,
             consent_at: a.consent_at,
         });
+    let reports = ExportReport::find_by_statement(statement(
+        "SELECT reason, details, created_at, resolved_at FROM reports \
+         WHERE reporter_id = $1 ORDER BY created_at",
+        user.id,
+    ))
+    .all(db)
+    .await?;
     let export = Export {
         exported_at: Utc::now(),
         profile,
@@ -459,6 +477,7 @@ pub(crate) async fn export(
         reactions,
         files,
         discord_account,
+        reports,
     };
     let mut response = Json(export).into_response();
     let headers = response.headers_mut();
