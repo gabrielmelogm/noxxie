@@ -7,7 +7,7 @@ import { localePath, type Locale } from "@/i18n/config";
 // anchors in the URL and stay the same in every language.
 
 /** Date of the current version (shown at the top of the page). */
-export const PRIVACY_UPDATED = "2026-12-21";
+export const PRIVACY_UPDATED = "2026-12-22";
 
 const en: LegalDocument = {
   meta: {
@@ -46,10 +46,11 @@ const en: LegalDocument = {
       body: (
         <>
           <h3>Account data</h3>
-          <p>You sign in to Noxxie with a Google or Discord account. From these services, we receive:</p>
+          <p>You sign in to Noxxie with a Google, Discord or (on iPhone) Apple account. From these services, we receive:</p>
           <ul>
             <li><strong>Google:</strong> account identifier, verified email, name and profile picture.</li>
             <li><strong>Discord:</strong> account identifier, username, display name, avatar and verified email.</li>
+            <li><strong>Apple:</strong> account identifier, name and verified email (which may be Apple&apos;s hidden address), and a token, stored encrypted, used only to revoke access when you delete your account.</li>
           </ul>
           <p>We never receive or store your Google or Discord password.</p>
 
@@ -153,6 +154,7 @@ const en: LegalDocument = {
               without retaining the IP address in the analytics events.
             </li>
             <li><strong>Google and Discord:</strong> at sign-in and, in Discord&apos;s case, when importing servers.</li>
+            <li><strong>Apple:</strong> at sign-in on iPhone and, when you delete the account, to revoke access.</li>
             <li><strong>Klipy:</strong> receives the text of GIF searches and an anonymous identifier, never your name or email.</li>
             <li>
               <strong>Cloudflare and Google:</strong> servers that help connect calls (TURN and STUN). When a direct
@@ -323,10 +325,11 @@ const ptBR: LegalDocument = {
       body: (
         <>
           <h3>Dados da conta</h3>
-          <p>Você entra no Noxxie com uma conta Google ou Discord. Desses serviços, recebemos:</p>
+          <p>Você entra no Noxxie com uma conta Google, Discord ou, no iPhone, Apple. Desses serviços, recebemos:</p>
           <ul>
             <li><strong>Google:</strong> identificador da conta, e-mail verificado, nome e foto de perfil.</li>
             <li><strong>Discord:</strong> identificador da conta, nome de usuário, nome de exibição, avatar e e-mail verificado.</li>
+            <li><strong>Apple:</strong> identificador da conta, nome e e-mail verificado (que pode ser o endereço oculto da Apple), e um token, guardado criptografado, usado só para revogar o acesso quando você exclui a conta.</li>
           </ul>
           <p>Nunca recebemos nem guardamos a sua senha do Google ou do Discord.</p>
 
@@ -431,6 +434,7 @@ const ptBR: LegalDocument = {
               guardar o IP nos eventos de análise.
             </li>
             <li><strong>Google e Discord:</strong> no login e, no caso do Discord, na importação de servidores.</li>
+            <li><strong>Apple:</strong> no login pelo iPhone e, ao excluir a conta, para revogar o acesso.</li>
             <li><strong>Klipy:</strong> recebe o texto das buscas de GIF e um identificador anônimo, nunca seu nome ou e-mail.</li>
             <li>
               <strong>Cloudflare e Google:</strong> servidores que ajudam a conectar as chamadas (TURN e STUN). Quando uma
@@ -600,10 +604,11 @@ const es: LegalDocument = {
       body: (
         <>
           <h3>Datos de la cuenta</h3>
-          <p>Entras en Noxxie con una cuenta de Google o de Discord. De esos servicios, recibimos:</p>
+          <p>Entras en Noxxie con una cuenta de Google, de Discord o, en el iPhone, de Apple. De esos servicios, recibimos:</p>
           <ul>
             <li><strong>Google:</strong> identificador de la cuenta, correo electrónico verificado, nombre y foto de perfil.</li>
             <li><strong>Discord:</strong> identificador de la cuenta, nombre de usuario, nombre visible, avatar y correo electrónico verificado.</li>
+            <li><strong>Apple:</strong> identificador de la cuenta, nombre y correo electrónico verificado (que puede ser la dirección oculta de Apple), y un token, guardado cifrado, usado solo para revocar el acceso cuando eliminas la cuenta.</li>
           </ul>
           <p>Nunca recibimos ni guardamos tu contraseña de Google o de Discord.</p>
 
@@ -709,6 +714,7 @@ const es: LegalDocument = {
               guardar la IP en los eventos de análisis.
             </li>
             <li><strong>Google y Discord:</strong> en el inicio de sesión y, en el caso de Discord, en la importación de servidores.</li>
+            <li><strong>Apple:</strong> en el inicio de sesión desde el iPhone y, al eliminar la cuenta, para revocar el acceso.</li>
             <li><strong>Klipy:</strong> recibe el texto de las búsquedas de GIF y un identificador anónimo, nunca tu nombre ni tu correo.</li>
             <li>
               <strong>Cloudflare y Google:</strong> servidores que ayudan a conectar las llamadas (TURN y STUN). Cuando no

@@ -23,6 +23,9 @@ use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, Web
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "api/apple.rs"]
+mod apple;
+
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn event(socket: &mut Socket, kind: &str) -> Value {

@@ -243,6 +243,14 @@ GOOGLE_WEB_CLIENT_SECRET=...
 
 Se o cliente da plataforma (desktop ou web) não estiver configurado, **Continuar com Google** mostra um aviso em vez de abrir o login.
 
+### Login com a Apple
+
+Só no app do iPhone (a App Store exige uma opção equivalente ao Google e ao Discord). `GET /api/auth/apple/config` diz se está ativo. O app gera um nonce, manda à Apple o SHA-256 dele em hexadecimal e envia `POST /api/auth/apple` `{ identityToken, authorizationCode, nonce, name? }` com o nonce original. A API confere assinatura, emissor, audiência, validade e nonce do token e troca o código por um token de renovação, guardado criptografado e usado só para revogar o acesso na Apple quando a conta é excluída.
+
+A conta é reconhecida pelo identificador da Apple. No primeiro acesso, se já existir uma conta com o mesmo e-mail verificado, as duas são vinculadas, como no Google. Com o e-mail oculto, a conta é nova.
+
+Configure `APPLE_TEAM_ID`, `APPLE_KEY_ID` e `APPLE_KEY` (veja `.env.example`). Trocar a chave impede revogar o acesso de quem entrou antes da troca e não voltou a entrar.
+
 ### Integração com o Discord
 
 Duas funções usam o mesmo aplicativo do Discord (somente leitura):

@@ -39,6 +39,11 @@ services:
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      # Sign in with Apple in the iPhone app; off without them.
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+      APPLE_KEY_ID: ${APPLE_KEY_ID:-}
+      APPLE_KEY: ${APPLE_KEY:-}
+      APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:-}
       KLIPY_TOKEN: ${KLIPY_TOKEN:-}
       RELEASE_NOTIFY_TOKEN: ${RELEASE_NOTIFY_TOKEN:-}
       # Push notifications to the iPhone app (APNs); off without them.

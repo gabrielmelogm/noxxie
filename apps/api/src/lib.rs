@@ -2,6 +2,7 @@ mod account;
 mod activity;
 mod admin;
 pub mod app_links;
+pub mod apple;
 pub mod discord;
 mod dms;
 mod entities;
@@ -63,6 +64,8 @@ pub struct AppState {
     discord: Option<Arc<discord::Discord>>,
     /// Present when Cloudflare's managed TURN is configured.
     turn: Option<Arc<turn::CloudflareTurn>>,
+    /// Present when Sign in with Apple is configured (see [`apple`]).
+    apple: Option<Arc<apple::Apple>>,
     /// Present when GIFs from Klipy are configured.
     klipy: Option<Arc<klipy::Klipy>>,
     /// Where stored files live (see [`files`]) without a bucket, and files
@@ -105,6 +108,7 @@ impl AppState {
             realtime: Arc::new(realtime::Hub::new()),
             discord: None,
             turn: None,
+            apple: None,
             klipy: None,
             uploads: std::env::temp_dir().join("noxxie-files"),
             bucket: None,
@@ -169,6 +173,12 @@ impl AppState {
     /// Whether this e-mail address belongs to an admin.
     fn is_admin(&self, email: &str) -> bool {
         self.admins.contains(&email.trim().to_lowercase())
+    }
+
+    /// Offers Sign in with Apple to the iPhone app.
+    pub fn with_apple(mut self, apple: apple::Apple) -> Self {
+        self.apple = Some(Arc::new(apple));
+        self
     }
 
     /// Keeps new files in this S3 bucket instead of the uploads directory.
@@ -397,6 +407,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
     let sign_in = limited(
         Router::new()
             .route("/auth/google", post(google_login))
+            .route("/auth/apple", post(apple::login))
             .route("/auth/discord/start", post(discord::routes::login_start))
             .route("/auth/discord", post(discord::routes::login_finish)),
     );
@@ -430,6 +441,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
                     get(|| async { Json(serde_json::json!({ "status": "ok" })) }),
                 )
                 .route("/auth/google/config", get(google_config))
+                .route("/auth/apple/config", get(apple::config))
                 .route("/auth/discord/config", get(discord::routes::login_config))
                 .merge(sign_in)
                 .merge(public)

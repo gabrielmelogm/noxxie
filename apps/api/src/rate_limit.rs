@@ -41,7 +41,9 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
     let path = path.strip_prefix("/api").unwrap_or(path);
     match (method.as_str(), path) {
         // Each sign-in calls Google or Discord; `start` also holds a pending flow.
-        ("POST", "/auth/google" | "/auth/discord/start" | "/auth/discord") => per(10, 60),
+        ("POST", "/auth/google" | "/auth/apple" | "/auth/discord/start" | "/auth/discord") => {
+            per(10, 60)
+        }
         ("POST", "/channels/{id}/messages") => per(10, 10),
         ("PATCH", "/channels/{id}/messages/{message}") => per(20, 60),
         ("PUT" | "DELETE", "/channels/{id}/messages/{message}/reactions/{emoji}") => per(30, 10),
@@ -349,6 +351,7 @@ mod tests {
         assert!(rule(&Method::GET, "/api/channels/{id}/messages").is_none());
         for (method, path) in [
             (Method::GET, "/api/discord/guilds"),
+            (Method::POST, "/api/auth/apple"),
             (Method::POST, "/api/discord/guilds/{guild}/import"),
             (Method::POST, "/api/servers/{id}/discord/imports"),
             (Method::POST, "/api/discord/imports/{channel}/retry"),
