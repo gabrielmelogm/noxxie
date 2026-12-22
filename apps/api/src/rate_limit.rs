@@ -59,6 +59,7 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("GET", "/files/{id}/{name}/raw") => per(30, 60),
         // Public: the plans and the price, read by the site's /pro page.
         ("GET", "/plans") => per(60, 60),
+        ("PUT" | "DELETE", "/blocks/{id}") => per(30, 60),
         // Each search spends the paid Klipy quota.
         ("GET", "/gifs") => per(30, 60),
         ("GET", "/search") => per(30, 60),
@@ -353,6 +354,8 @@ mod tests {
         assert!(rule(&Method::GET, "/api/gifs").is_some());
         assert!(rule(&Method::GET, "/api/channels/{id}/messages").is_none());
         for (method, path) in [
+            (Method::PUT, "/api/blocks/{id}"),
+            (Method::DELETE, "/api/blocks/{id}"),
             (Method::GET, "/api/discord/guilds"),
             (Method::POST, "/api/discord/guilds/{guild}/import"),
             (Method::POST, "/api/servers/{id}/discord/imports"),

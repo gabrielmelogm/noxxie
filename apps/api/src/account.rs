@@ -192,6 +192,7 @@ struct Export {
     profile: ExportProfile,
     servers: Vec<ExportServer>,
     friendships: Vec<ExportFriendship>,
+    blocks: Vec<ExportBlock>,
     messages: Vec<ExportMessage>,
     reactions: Vec<ExportReaction>,
     files: Vec<files::FileView>,
@@ -258,6 +259,15 @@ struct ExportFriendship {
     direction: &'static str,
     created_at: chrono::DateTime<Utc>,
     accepted_at: Option<chrono::DateTime<Utc>>,
+}
+
+/// Someone the person blocked.
+#[derive(Serialize, FromQueryResult)]
+#[serde(rename_all = "camelCase")]
+struct ExportBlock {
+    user_id: Uuid,
+    name: String,
+    created_at: chrono::DateTime<Utc>,
 }
 
 #[derive(FromQueryResult)]
@@ -385,6 +395,14 @@ pub(crate) async fn export(
         accepted_at: f.accepted_at,
     })
     .collect();
+    let blocks = ExportBlock::find_by_statement(statement(
+        r#"SELECT u.id AS user_id, u.name, b.created_at FROM blocks b
+           JOIN users u ON u.id = b.blocked_id
+           WHERE b.blocker_id = $1 ORDER BY b.created_at"#,
+        user.id,
+    ))
+    .all(db)
+    .await?;
     let messages = MessageRow::find_by_statement(statement(
         r#"SELECT m.id, m.channel_id, c.name AS channel_name, c.type AS channel_type,
                   c.server_id, s.name AS server_name,
@@ -454,6 +472,7 @@ pub(crate) async fn export(
         profile,
         servers,
         friendships,
+        blocks,
         messages,
         reactions,
         files,

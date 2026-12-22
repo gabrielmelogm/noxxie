@@ -60,7 +60,7 @@ const en: LegalDocument = {
           <ul>
             <li>Messages in channels and direct messages, including edits, replies and pinned messages.</li>
             <li>Uploaded files (up to 15 MB each and 1 GB per account), with their name, type and size.</li>
-            <li>Reactions, servers, channels, roles, invites and friendships.</li>
+            <li>Reactions, servers, channels, roles, invites, friendships and people you blocked.</li>
             <li>Bans applied in your servers, with the reason given.</li>
             <li>Reports you send, with the reason, your description and a copy of the reported message or profile.</li>
             <li>The last message you have read in each channel, to show what is new.</li>
@@ -339,7 +339,7 @@ const ptBR: LegalDocument = {
           <ul>
             <li>Mensagens em canais e conversas diretas, incluindo edições, respostas e mensagens fixadas.</li>
             <li>Arquivos enviados (até 15 MB cada e 1 GB por conta), com nome, tipo e tamanho.</li>
-            <li>Reações, servidores, canais, cargos, convites e amizades.</li>
+            <li>Reações, servidores, canais, cargos, convites, amizades e pessoas que você bloqueou.</li>
             <li>Banimentos aplicados nos seus servidores, com o motivo informado.</li>
             <li>Denúncias que você envia, com o motivo, a sua descrição e uma cópia da mensagem ou do perfil denunciado.</li>
             <li>Até qual mensagem você já leu em cada canal, para mostrar o que é novo.</li>
@@ -618,7 +618,7 @@ const es: LegalDocument = {
           <ul>
             <li>Mensajes en canales y mensajes directos, incluidas las ediciones, respuestas y mensajes fijados.</li>
             <li>Archivos enviados (hasta 15 MB cada uno y 1 GB por cuenta), con nombre, tipo y tamaño.</li>
-            <li>Reacciones, servidores, canales, roles, invitaciones y amistades.</li>
+            <li>Reacciones, servidores, canales, roles, invitaciones, amistades y personas que bloqueaste.</li>
             <li>Baneos aplicados en tus servidores, con el motivo indicado.</li>
             <li>Denuncias que envías, con el motivo, tu descripción y una copia del mensaje o perfil denunciado.</li>
             <li>Hasta qué mensaje has leído en cada canal, para mostrar lo que es nuevo.</li>

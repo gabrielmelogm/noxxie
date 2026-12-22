@@ -503,6 +503,7 @@ pub(crate) async fn send(
     Json(input): Json<SendMessage>,
 ) -> ApiResult<Json<MessageView>> {
     let channel = require_channel(&state.db, id, user.id, MESSAGES).await?;
+    blocks::refuse_in(&state.db, &channel, user.id).await?;
     // New messages would land among the history still being imported.
     let importing = match channel.server_id {
         Some(server) if channel.source == "discord" => crate::discord::importing(&state.db, server)
@@ -754,6 +755,7 @@ pub(crate) async fn edit(
     if content == message.content {
         return Ok(Json(view_one(&state.db, message).await?));
     }
+    blocks::refuse_in(&state.db, &channel, user.id).await?;
     check_mentions(&state.db, &channel, user.id, content).await?;
     let mut active: message::ActiveModel = message.into();
     active.content = Set(content.into());
@@ -837,6 +839,7 @@ pub(crate) async fn react(
     let (channel, message) = find_message(&state, &user, channel, id).await?;
     if method == axum::http::Method::PUT {
         reject_system(&message)?;
+        blocks::refuse_in(&state.db, &channel, user.id).await?;
         let current = reactions_of(&state.db, vec![message.id])
             .await?
             .remove(&message.id)
@@ -911,6 +914,7 @@ pub(crate) async fn pin(
     let pinning = method == axum::http::Method::PUT;
     if pinning {
         reject_system(&message)?;
+        blocks::refuse_in(&state.db, &channel, user.id).await?;
     }
     if pinning == message.pinned_at.is_some() {
         return Ok(Json(view_one(&state.db, message).await?));

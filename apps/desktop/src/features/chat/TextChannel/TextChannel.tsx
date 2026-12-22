@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type { Channel, ChatMessage, CloudFile, GifChoice, MessagePage, Reaction, ReadState, Server, User } from "@noxxie/shared";
-import { FileText, History, ImagePlay, LogOut, MessageSquareText, Pencil, Pin, PinOff, Plus, Reply, SendHorizontal, Smile, SmilePlus, Flag, Trash2, Upload, X } from "lucide-react";
+import { EyeOff, FileText, Flag, History, ImagePlay, LogOut, MessageSquareText, Pencil, Pin, PinOff, Plus, Reply, SendHorizontal, Smile, SmilePlus, Trash2, Upload, X } from "lucide-react";
 import { TYPING_INTERVAL, typingLabel, useTyping } from "@/hooks/useTyping";
 import { formatDateTime, useT } from "@/i18n";
 import { api, message } from "@/lib/api";
@@ -13,6 +13,8 @@ import { showsProBadge } from "@/lib/plans";
 import { nameColor, type MemberBadge } from "@/lib/roles";
 import { EmojiPicker } from "@/features/chat/EmojiPicker";
 import { GifImage, GifPicker } from "@/features/chat/GifPicker";
+import { useIsBlocked } from "@/lib/blocks";
+import { blocks } from "@/locales/blocks";
 import { SEPARATOR, useContextMenu } from "@/shared/ContextMenu";
 import { ReportDialog } from "@/features/reports";
 import { reports } from "@/locales/reports";
@@ -167,12 +169,25 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
   actions: RowActions;
 }) {
   const t = useT(chat);
+  const tb = useT(blocks);
+  const blocked = useIsBlocked(item.author.id);
+  const [revealed, setRevealed] = useState(false);
   const images = useMemo(() => item.content ? imageLinks(item.content) : [], [item.content]);
   const invites = useMemo(() => item.content && onJoined ? inviteLinks(item.content) : [], [item.content, onJoined]);
   const dividers = <>
     {newDay && <div className={styles.dayDivider} role="separator"><span>{dayLabel(item.createdAt)}</span></div>}
     {isDivider && <div className={styles.newDivider} role="separator" aria-label={t("newMessages")} data-new-divider=""><span>{t("newMessages")}</span></div>}
   </>;
+  // Someone the user blocked: one quiet line until they ask to see it.
+  if (blocked && !revealed && !item.kind) {
+    return <>
+      {dividers}
+      <p data-message-id={item.id} className={`${styles.systemMessage} ${focused ? styles.isFocused : ""}`}>
+        <EyeOff size={16} aria-hidden="true" />
+        <span>{tb("hiddenMessage")} <button type="button" className="link-button" onClick={() => setRevealed(true)}>{tb("show")}</button></span>
+      </p>
+    </>;
+  }
   // A system notice is one quiet line, with no actions.
   if (item.kind === "member_left") {
     return <>

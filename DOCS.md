@@ -103,6 +103,10 @@ Para parar os serviços mantendo os dados:
 npm run services:down
 ```
 
+### Bloqueio de pessoas
+
+`GET /api/blocks` lista quem a pessoa bloqueou (`[{ user, createdAt }]`); `PUT` e `DELETE /api/blocks/:id` bloqueiam e desbloqueiam. Bloquear desfaz a amizade ou o pedido. Enquanto houver bloqueio, em qualquer direção, a API recusa (403) abrir a conversa direta, enviar, editar, reagir e fixar nela, pedir amizade e chamar para uma sala de voz; o histórico continua legível. Quem bloqueou não recebe push do que a outra pessoa envia ou de quando ela entra numa sala. Os outros aparelhos de quem bloqueou recebem `blocks.changed`; a pessoa bloqueada não é avisada (`profile.blocked` só vale do lado de quem bloqueou). As duas pessoas podem estar na mesma sala de voz: a sala é do servidor. Os clientes ocultam nos canais as mensagens de quem foi bloqueado.
+
 ### Temas personalizados
 
 Em **Configurações → Temas** é possível importar um tema por arquivo `.json` (arrastando ou escolhendo o arquivo, até 200 KB) ou por um link público `https://` (o servidor precisa permitir CORS, como o GitHub raw ou um Gist). Formato:
