@@ -23,6 +23,9 @@ use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, Web
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "api/terms.rs"]
+mod terms;
+
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn event(socket: &mut Socket, kind: &str) -> Value {
@@ -2970,6 +2973,8 @@ async fn profile_editing_and_global_search() {
         "proBadgeIn",
         "admin",
         "limits",
+        "termsPending",
+        "termsVersion",
     ] {
         public.as_object_mut().unwrap().remove(private);
     }

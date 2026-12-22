@@ -39,6 +39,9 @@ pub mod user {
         pub pro_badge_in: Vec<String>,
         /// `beta` or `admin`: how the Pro plan was granted; null without it.
         pub pro_source: Option<String>,
+        /// The version of the terms the person accepted (see `terms.rs`).
+        pub terms_version: Option<String>,
+        pub terms_accepted_at: Option<DateTimeUtc>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}

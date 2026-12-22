@@ -34,6 +34,8 @@ import { nativeErrorMessage } from "@/lib/nativeError";
 import { common } from "@/locales/common";
 import { plans } from "@/locales/plans";
 import { settings } from "@/locales/settings";
+import { LegalLinks } from "@/features/auth/TermsScreen";
+import { terms } from "@/locales/terms";
 import { updates } from "@/locales/updates";
 import { Avatar, ProTag, RadioCards, Switch } from "@/shared/ui";
 import styles from "./Settings.module.css";
@@ -184,6 +186,7 @@ function Overview({ user, onUserChange, onEditProfile, onThemes, onDeleteAccount
 }) {
   const t = useT(settings);
   const tc = useT(common);
+  const tl = useT(terms);
   const [deleting, setDeleting] = useState(false);
   const [appearance, setAppearance] = useAppearance();
   const custom = themeById(appearance);
@@ -250,6 +253,11 @@ function Overview({ user, onUserChange, onEditProfile, onThemes, onDeleteAccount
 
     <YourData />
 
+    <section aria-labelledby="legal-title">
+      <h2 id="legal-title" className="settings-section-title">{tl("legal")}</h2>
+      <p className="field-help"><LegalLinks text="seeAlso" /></p>
+    </section>
+
     <section className={styles.dangerZone}>
       <div><h2>{t("deleteAccount")}</h2><p>{t("deleteAccountHelp")}</p></div>
       <button className="button danger" aria-haspopup="dialog" onClick={() => setDeleting(true)}>{t("deleteAccount")}</button>
@@ -299,7 +307,7 @@ function YourData() {
  * Confirms deleting the account. Servers where the person is alone go with
  * it; owning one with other people makes the API refuse, and the reason shows here.
  */
-function DeleteAccountDialog({ onConfirm, onClose }: { onConfirm: () => Promise<void>; onClose: () => void }) {
+export function DeleteAccountDialog({ onConfirm, onClose }: { onConfirm: () => Promise<void>; onClose: () => void }) {
   const t = useT(settings);
   const tc = useT(common);
   const ref = useRef<HTMLDialogElement>(null);

@@ -214,6 +214,8 @@ struct ExportProfile {
     /// Signs in with Google (the account's id there is not included).
     google_linked: bool,
     created_at: chrono::DateTime<Utc>,
+    terms_version: Option<String>,
+    terms_accepted_at: Option<chrono::DateTime<Utc>>,
 }
 
 #[derive(Serialize, FromQueryResult)]
@@ -335,6 +337,8 @@ pub(crate) async fn export(
         language: row.language,
         google_linked: row.google_sub.is_some(),
         created_at: row.created_at,
+        terms_version: row.terms_version,
+        terms_accepted_at: row.terms_accepted_at,
     };
     let servers = ExportServer::find_by_statement(statement(
         r#"SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at,

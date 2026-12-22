@@ -28,6 +28,7 @@ mod roles;
 mod search;
 mod servers;
 pub mod storage;
+mod terms;
 pub mod turn;
 mod voice;
 
@@ -89,6 +90,8 @@ pub struct AppState {
     /// Present when links to this site may open in the Android app (see
     /// [`app_links`]).
     app_links: Option<Arc<serde_json::Value>>,
+    /// Creating content waits for the terms to be accepted (see [`terms`]).
+    require_terms: bool,
 }
 
 impl AppState {
@@ -115,6 +118,7 @@ impl AppState {
             fcm: None,
             arrivals: Default::default(),
             app_links: None,
+            require_terms: false,
         }
     }
 
@@ -150,6 +154,12 @@ impl AppState {
     pub fn with_release_token(mut self, token: impl Into<String>) -> Self {
         let token = token.into();
         self.release_token = (!token.trim().is_empty()).then(|| Arc::from(token.trim()));
+        self
+    }
+
+    /// Refuses to create content until the person accepts the terms.
+    pub fn with_required_terms(mut self) -> Self {
+        self.require_terms = true;
         self
     }
 
@@ -240,6 +250,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             "/me",
             get(me).patch(profile::update).delete(account::remove),
         )
+        .route("/me/terms", post(terms::accept))
         .route("/me/export", get(account::export))
         .route("/me/pro/trial", post(admin::start_trial))
         .route("/config", get(admin::config))
@@ -392,8 +403,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             "/discord/imports/{channel}/finish",
             post(discord::routes::finish_import),
         );
-    let protected =
-        limited(protected).route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+    let protected = limited(protected.route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        terms::require,
+    )))
+    .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     let sign_in = limited(
         Router::new()
             .route("/auth/google", post(google_login))
@@ -587,9 +601,17 @@ pub struct UserView {
     /// How the Pro plan was granted (private).
     #[serde(skip)]
     pub pro_source: Option<plans::ProSource>,
+    /// The version of the terms the person accepted (private).
+    #[serde(skip)]
+    pub terms_version: Option<String>,
 }
 
 impl UserView {
+    /// The terms in force were not accepted yet.
+    pub(crate) fn terms_pending(&self) -> bool {
+        self.terms_version.as_deref() != Some(terms::VERSION)
+    }
+
     /// Stands for a deleted account on the messages it left in servers.
     pub(crate) fn removed() -> Self {
         Self {
@@ -629,6 +651,7 @@ impl From<user::Model> for UserView {
             show_pro_badge: user.show_pro_badge,
             pro_since: user.pro_since,
             pro_source: plans::ProSource::from_stored(user.pro_source.as_deref()),
+            terms_version: user.terms_version,
             badge_places,
         }
     }
@@ -659,6 +682,10 @@ pub(crate) struct OwnUserView {
     admin: bool,
     /// The limits of the plan in effect.
     limits: plans::PlanLimits,
+    /// The app must show the acceptance screen for `terms_version`.
+    terms_pending: bool,
+    /// The version in force.
+    terms_version: &'static str,
 }
 
 impl OwnUserView {
@@ -679,6 +706,8 @@ impl OwnUserView {
             own_badge_in: user.badge_places.clone(),
             admin,
             limits: plans.limits(user.plan),
+            terms_pending: user.terms_pending(),
+            terms_version: terms::VERSION,
             user,
         }
     }
@@ -1458,6 +1487,8 @@ mod tests {
             pro_since: None,
             pro_badge_in: vec!["profile".into(), "messages".into()],
             pro_source: None,
+            terms_version: None,
+            terms_accepted_at: None,
         };
         let badge = |model| {
             serde_json::to_value(UserView::from(model))
