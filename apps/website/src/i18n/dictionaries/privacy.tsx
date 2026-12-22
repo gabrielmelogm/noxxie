@@ -7,7 +7,7 @@ import { localePath, type Locale } from "@/i18n/config";
 // anchors in the URL and stay the same in every language.
 
 /** Date of the current version (shown at the top of the page). */
-export const PRIVACY_UPDATED = "2026-12-21";
+export const PRIVACY_UPDATED = "2026-12-22";
 
 const en: LegalDocument = {
   meta: {
@@ -247,7 +247,8 @@ const en: LegalDocument = {
           </p>
           <p>
             If you can&apos;t use the app, or for any other request, write to <ContactLink /> from your account&apos;s
-            email. We reply within 15 days.
+            email. We reply within 15 days.{" "}
+            You can also follow the steps to <Link href={localePath("en", "/delete-account")}>delete your account without the app</Link>.
           </p>
         </>
       ),
@@ -524,7 +525,8 @@ const ptBR: LegalDocument = {
           </p>
           <p>
             Se não conseguir usar o app, ou para os demais pedidos, escreva para <ContactLink /> a partir do e-mail da sua
-            conta. Respondemos em até 15 dias.
+            conta. Respondemos em até 15 dias.{" "}
+            Veja também como <Link href={localePath("pt-BR", "/delete-account")}>excluir a conta sem o app</Link>.
           </p>
         </>
       ),
@@ -805,7 +807,8 @@ const es: LegalDocument = {
           </p>
           <p>
             Si no puedes usar la aplicación, o para las demás solicitudes, escribe a <ContactLink /> desde el correo de
-            tu cuenta. Respondemos en un plazo de 15 días.
+            tu cuenta. Respondemos en un plazo de 15 días.{" "}
+            Mira también cómo <Link href={localePath("es", "/delete-account")}>eliminar la cuenta sin la aplicación</Link>.
           </p>
         </>
       ),
