@@ -23,6 +23,9 @@ use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, Web
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "api/reports.rs"]
+mod reports;
+
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn event(socket: &mut Socket, kind: &str) -> Value {
@@ -9125,8 +9128,13 @@ async fn beta_testers_become_pro_for_good() {
         .unwrap();
     Migrator::up(&db, None).await.unwrap();
     // Back to just before the gift (its `down` changes nothing), so it runs
-    // again over an account made now.
-    Migrator::down(&db, Some(1)).await.unwrap();
+    // again over an account made now. Newer migrations are undone with it.
+    let newer = Migrator::migrations()
+        .iter()
+        .rev()
+        .position(|m| m.name() == "m20261217_000029_beta_pro_bonus")
+        .unwrap() as u32;
+    Migrator::down(&db, Some(newer + 1)).await.unwrap();
     let insert = |id: Uuid, email: String| {
         Statement::from_sql_and_values(
             DbBackend::Postgres,

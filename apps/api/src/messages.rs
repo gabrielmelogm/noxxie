@@ -155,7 +155,7 @@ pub(crate) const TEXT: &str = "text";
 /// Notice posted in the server's first text channel when someone leaves.
 pub(crate) const MEMBER_LEFT: &str = "member_left";
 
-fn reject_system(message: &message::Model) -> ApiResult<()> {
+pub(crate) fn reject_system(message: &message::Model) -> ApiResult<()> {
     if message.kind != TEXT {
         return Err(ApiError::bad(
             "Mensagens do sistema não podem ser alteradas.",
@@ -699,7 +699,7 @@ async fn check_mentions(
 }
 
 /// A message of this channel, which the user can read.
-async fn find_message(
+pub(crate) async fn find_message(
     state: &AppState,
     user: &UserView,
     channel: Uuid,
@@ -793,18 +793,21 @@ pub(crate) async fn remove(
             ));
         }
     }
-    message::Entity::delete_by_id(message.id)
-        .exec(&state.db)
-        .await?;
+    delete(&state, &channel, message.id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes a message, already checked, and tells who sees the channel.
+pub(crate) async fn delete(state: &AppState, channel: &channel::Model, id: i64) -> ApiResult<()> {
+    message::Entity::delete_by_id(id).exec(&state.db).await?;
     dms::publish(
-        &state,
-        &channel,
+        state,
+        channel,
         serde_json::json!({
-            "type": "message.deleted", "channelId": channel.id, "messageId": message.id.to_string()
+            "type": "message.deleted", "channelId": channel.id, "messageId": id.to_string()
         }),
     )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
+    .await
 }
 
 /// A single emoji, possibly made of several code points (skin tones, flags,

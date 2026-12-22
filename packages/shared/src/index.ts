@@ -421,6 +421,38 @@ export interface GoogleLogin {
   platform: "desktop" | "web";
 }
 
+export type ReportReason = "spam" | "harassment" | "hate" | "sexual" | "minors" | "violence" | "impersonation" | "other";
+
+/** A report as administrators see it. */
+export interface Report {
+  id: string;
+  reason: ReportReason;
+  details: string;
+  /** A copy of the message or profile when it was reported. */
+  snapshot: {
+    name: string;
+    avatar?: string | null;
+    content?: string;
+    attachments?: Partial<Attachment>[] | null;
+    sentAt?: string;
+    bio?: string;
+    pronouns?: string;
+  };
+  /** Null for a report of a person. */
+  messageId: string | null;
+  messageExists: boolean;
+  serverName: string | null;
+  /** Null when the account no longer exists. */
+  reportedId: string | null;
+  reportedName: string | null;
+  reportedSuspended: boolean;
+  reporterName: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+  removed: boolean;
+  suspended: boolean;
+}
+
 export interface AuthSession {
   user: User;
   token: string;

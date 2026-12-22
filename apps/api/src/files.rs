@@ -606,11 +606,21 @@ pub(crate) async fn remove(
     Extension(user): Extension<UserView>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
-    let file = file::Entity::find_by_id(id)
+    file::Entity::find_by_id(id)
         .filter(file::Column::OwnerId.eq(user.id))
         .one(&state.db)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Arquivo não encontrado.".into()))?;
+    withdraw(&state, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes a stored file, whoever sent it, from storage and from every
+/// message that had it.
+pub(crate) async fn withdraw(state: &AppState, id: Uuid) -> ApiResult<()> {
+    let Some(file) = file::Entity::find_by_id(id).one(&state.db).await? else {
+        return Ok(());
+    };
     let tx = state.db.begin().await?;
     tx.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -627,8 +637,8 @@ pub(crate) async fn remove(
     .await?;
     file::Entity::delete_by_id(id).exec(&tx).await?;
     tx.commit().await?;
-    erase(&state, file.id, &file.storage).await;
-    Ok(StatusCode::NO_CONTENT)
+    erase(state, file.id, &file.storage).await;
+    Ok(())
 }
 
 /// The user's own files with these ids, in that order.
