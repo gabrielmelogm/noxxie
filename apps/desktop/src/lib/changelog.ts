@@ -24,6 +24,39 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-alpha.3",
+    date: "2026-12-22",
+    added: [
+      {
+        "pt-BR": "Agora você pode denunciar mensagens e pessoas. A equipe do Noxxie analisa cada denúncia, e a pessoa não fica sabendo que foi você.",
+        en: "You can now report messages and people. The Noxxie team reviews every report, and the person won't know it was you.",
+        es: "Ahora puedes denunciar mensajes y personas. El equipo de Noxxie revisa cada denuncia y la persona no sabrá que fuiste tú.",
+      },
+      {
+        "pt-BR": "Você também pode bloquear alguém. Vocês deixam de ser amigos e não podem trocar mensagens diretas nem se ligar, e as mensagens dessa pessoa ficam ocultas nos canais.",
+        en: "You can also block someone. You stop being friends, neither of you can send direct messages or call the other, and their messages are hidden in channels.",
+        es: "También puedes bloquear a alguien. Dejan de ser amigos, no pueden enviarse mensajes directos ni llamarse, y sus mensajes quedan ocultos en los canales.",
+      },
+    ],
+    improved: [
+      {
+        "pt-BR": "O Noxxie agora recusa mensagens, nomes e perfis com ofensas de ódio.",
+        en: "Noxxie now refuses messages, names, and profiles that contain hate slurs.",
+        es: "Noxxie ahora rechaza mensajes, nombres y perfiles con insultos de odio.",
+      },
+      {
+        "pt-BR": "Ao abrir o app, você confere e aceita os termos de uso, com as regras que valem para todo mundo.",
+        en: "When you open the app, you can review and accept the terms of use, with the rules that apply to everyone.",
+        es: "Al abrir la app, puedes revisar y aceptar los términos de uso, con las reglas que valen para todos.",
+      },
+      {
+        "pt-BR": "O site agora tem uma página que explica como excluir sua conta e o que acontece com seus dados.",
+        en: "The website now has a page that explains how to delete your account and what happens to your data.",
+        es: "El sitio web ahora tiene una página que explica cómo eliminar tu cuenta y qué pasa con tus datos.",
+      },
+    ],
+  },
+  {
     version: "0.2.0-alpha.2",
     date: "2026-12-21",
     added: [
