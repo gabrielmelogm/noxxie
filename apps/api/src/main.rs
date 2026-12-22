@@ -1,5 +1,6 @@
 use disc_api::{
     app_links,
+    apple::{Apple, AppleConfig},
     discord::DiscordConfig,
     fcm::{Fcm, FcmConfig},
     google::GoogleConfig,
@@ -128,6 +129,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Err(error)) => tracing::error!(error, "Notificações push do iPhone desativadas"),
         None => tracing::warn!(
             "Notificações push do iPhone desativadas: defina APNS_KEY_ID, APNS_TEAM_ID e APNS_KEY (ou APNS_KEY_PATH) com a chave .p8 do APNs."
+        ),
+    }
+    match AppleConfig::from_env().map(Apple::new) {
+        Some(Ok(apple)) => {
+            tracing::info!("Login com a Apple ativo");
+            state = state.with_apple(apple);
+        }
+        // A bad key must not take the API down: only this login stops.
+        Some(Err(error)) => tracing::error!(error, "Login com a Apple desativado"),
+        None => tracing::warn!(
+            "Login com a Apple desativado: defina APPLE_TEAM_ID, APPLE_KEY_ID e APPLE_KEY."
         ),
     }
     match FcmConfig::from_env().map(Fcm::new) {

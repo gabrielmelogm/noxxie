@@ -1,5 +1,7 @@
 use sea_orm_migration::prelude::*;
 
+mod apple_accounts;
+
 mod terms;
 
 mod blocks;
@@ -39,6 +41,7 @@ impl MigratorTrait for Migrator {
             Box::new(ServerSecrets),
             Box::new(PrivateChannelsAndMutes),
             Box::new(PushDevices),
+            Box::new(apple_accounts::AppleAccounts),
             Box::new(ProPlan),
             Box::new(terms::TermsAcceptance),
             Box::new(blocks::Blocks),

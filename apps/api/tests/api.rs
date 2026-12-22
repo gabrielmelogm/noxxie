@@ -23,6 +23,9 @@ use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, Web
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "api/apple.rs"]
+mod apple;
+
 #[path = "api/terms.rs"]
 mod terms;
 

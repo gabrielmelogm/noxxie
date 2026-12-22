@@ -12,7 +12,7 @@
 //! it with a new owner) or deleted, so nobody loses a server by surprise.
 
 use super::*;
-use crate::entities::{discord_account, dm_channel, file};
+use crate::entities::{apple_account, discord_account, dm_channel, file};
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, QuerySelect, Statement};
 use std::collections::HashSet;
 
@@ -125,8 +125,12 @@ pub(crate) async fn remove(
     // Sessions, memberships, roles, friendships, the Discord account and its
     // tokens, reactions, read marks, invites and file rows go with the row
     // (ON DELETE CASCADE); messages in servers lose their author.
+    let apple = apple_account::Entity::find_by_id(user.id).one(&tx).await?;
     user::Entity::delete_by_id(user.id).exec(&tx).await?;
     tx.commit().await?;
+    if let Some(account) = apple {
+        apple::revoke_later(&state, account);
+    }
 
     for server in joined {
         state.realtime.publish_server(
@@ -225,6 +229,7 @@ struct ExportProfile {
     language: Option<String>,
     /// Signs in with Google (the account's id there is not included).
     google_linked: bool,
+    apple_linked: bool,
     created_at: chrono::DateTime<Utc>,
     terms_version: Option<String>,
     terms_accepted_at: Option<chrono::DateTime<Utc>>,
@@ -357,6 +362,10 @@ pub(crate) async fn export(
         avatar_source: row.avatar_source,
         language: row.language,
         google_linked: row.google_sub.is_some(),
+        apple_linked: apple_account::Entity::find_by_id(row.id)
+            .one(db)
+            .await?
+            .is_some(),
         created_at: row.created_at,
         terms_version: row.terms_version,
         terms_accepted_at: row.terms_accepted_at,

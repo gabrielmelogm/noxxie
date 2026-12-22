@@ -150,6 +150,10 @@ jobs:
           APNS_KEY: ${{ secrets.APNS_KEY }}
           # Push notifications to the Android app; the account is the JSON.
           FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
+          # Sign in with Apple; APPLE_KEY is the .p8 (PEM).
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
           FCM_APP_ID: ${{ vars.FCM_APP_ID }}
           FCM_API_KEY: ${{ vars.FCM_API_KEY }}
           # Who may open this site's links on Android (fingerprints are public).
@@ -191,6 +195,13 @@ jobs:
             sync APNS_KEY "$(printf '%s' "$APNS_KEY" | awk 'BEGIN { ORS = "\\n" } { print }')"
           else
             echo "::warning::APNS_KEY_ID/APNS_TEAM_ID/APNS_KEY are not set; the iPhone app gets no push notifications."
+          fi
+          if [ -n "$APPLE_KEY" ] && [ -n "$APPLE_KEY_ID" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            sync APPLE_KEY_ID "$APPLE_KEY_ID"
+            sync APPLE_TEAM_ID "$APPLE_TEAM_ID"
+            sync APPLE_KEY "$(printf '%s' "$APPLE_KEY" | awk 'BEGIN { ORS = "\\n" } { print }')"
+          else
+            echo "::warning::APPLE_KEY_ID/APPLE_TEAM_ID/APPLE_KEY are not set; the iPhone app doesn't offer Sign in with Apple."
           fi
           # The JSON goes in base64, on one line and without quotes or `$`.
           if [ -n "$FCM_SERVICE_ACCOUNT" ] && [ -n "$FCM_APP_ID" ] && [ -n "$FCM_API_KEY" ]; then
