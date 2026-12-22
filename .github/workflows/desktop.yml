@@ -1,9 +1,10 @@
 name: Desktop
 
-# - Pull request (or a manual run): lint + tests on Windows, Linux and macOS.
+# - Pull request: lint + tests on Windows, Linux and macOS.
 # - Push to main: also builds the Windows installer, the Linux packages
 #   (AppImage, .deb, .rpm, .flatpak) and the universal macOS DMG as workflow artifacts.
-#   A manual run also builds the DMG for validation before a release.
+# - Manual run (Actions > Desktop > Run workflow): the same as a push to main, on any
+#   branch, for every system or just one. It never publishes.
 # - GitHub release published (by the /release skill or by hand in the Releases
 #   tab): builds and publishes installers (macOS is signed ad-hoc). They are
 #   attached to the release with one SHA256SUMS and uploaded to the private Lightsail bucket
@@ -32,6 +33,12 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      system:
+        description: Sistema para testar e empacotar
+        type: choice
+        options: [todos, windows, linux, macos]
+        default: todos
 
 permissions:
   contents: read
@@ -58,6 +65,7 @@ env:
 
 jobs:
   windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.system == 'todos' || inputs.system == 'windows'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -91,6 +99,7 @@ jobs:
   # rustfmt are platform independent and run in the Windows job.
   # Ubuntu 22.04 (glibc 2.35) is also the oldest system the AppImage runs on.
   linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.system == 'todos' || inputs.system == 'linux'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -121,6 +130,7 @@ jobs:
   # Run native checks and packaging on the same Apple Silicon runner so the
   # DMG does not have to wait for a second macOS allocation.
   macos:
+    if: github.event_name != 'workflow_dispatch' || inputs.system == 'todos' || inputs.system == 'macos'
     runs-on: macos-latest
     timeout-minutes: 90
     env:
@@ -188,7 +198,7 @@ jobs:
 
   build-windows:
     needs: windows
-    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -246,7 +256,7 @@ jobs:
 
   build-linux:
     needs: linux
-    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -341,7 +351,7 @@ jobs:
   # libraries the AppImage bundles (apps/desktop/flatpak/dev.noxxie.desktop.yml).
   build-flatpak:
     needs: build-linux
-    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
