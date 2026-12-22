@@ -2,6 +2,7 @@ mod account;
 mod activity;
 mod admin;
 pub mod app_links;
+mod blocks;
 pub mod discord;
 mod dms;
 mod entities;
@@ -348,6 +349,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route("/friends/requests/{id}/accept", post(friends::accept))
         .route("/friends/{id}", axum::routing::delete(friends::remove))
         .route("/users/{id}/profile", get(friends::profile))
+        .route("/blocks", get(blocks::list))
+        .route(
+            "/blocks/{id}",
+            axum::routing::put(blocks::add).delete(blocks::remove),
+        )
         .route(
             "/files",
             get(files::list)

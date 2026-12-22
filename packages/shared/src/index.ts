@@ -681,6 +681,14 @@ export interface UserProfile {
   friendship: Friendship;
   /** Shared between friends and people in a mutual server. */
   status: PresenceStatus | null;
+  /** The user blocked this person. Absent from older servers. */
+  blocked?: boolean;
+}
+
+/** Someone the user blocked. */
+export interface BlockedUser {
+  user: User;
+  createdAt: string;
 }
 
 /** How far the user has read a text channel or conversation. */
@@ -847,6 +855,8 @@ export type RealtimeEvent =
   | { type: "dm.created"; conversation: DirectConversation }
   /** A friend request was sent, answered or removed: reload the friends list. */
   | { type: "friends.changed" }
+  /** The user blocked or unblocked someone, perhaps on another device: reload the list. */
+  | { type: "blocks.changed" }
   /** A friend or someone in a shared server opened or closed the app, or changed status. */
   | { type: "presence.updated"; userId: string; status: PresenceStatus }
   /** Someone joined a server the user has open. */

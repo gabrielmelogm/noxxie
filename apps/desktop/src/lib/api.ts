@@ -1,6 +1,6 @@
 import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
-  Activity, AdminConfig, AuthSession, Ban, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
+  Activity, AdminConfig, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
   Friends, MessagePage, Plans, Pricing, ProfileUpdate, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
@@ -273,6 +273,11 @@ export const api = {
   acceptFriend: (userId: string) => request<{ status: "friends" }>(`/friends/requests/${userId}/accept`, { method: "POST" }),
   /** Declines or cancels a request, or ends a friendship. */
   removeFriend: (userId: string) => request<void>(`/friends/${userId}`, { method: "DELETE" }),
+  /** Who the user blocked, most recent first. */
+  blocks: (signal?: AbortSignal) => request<BlockedUser[]>("/blocks", { signal }),
+  /** Also ends the friendship or request between them. */
+  block: (userId: string) => request<void>(`/blocks/${encodeURIComponent(userId)}`, { method: "PUT" }),
+  unblock: (userId: string) => request<void>(`/blocks/${encodeURIComponent(userId)}`, { method: "DELETE" }),
   profile: (userId: string, signal?: AbortSignal) => request<UserProfile>(`/users/${userId}/profile`, { signal }),
   voiceConfig: () => request<{ iceServers: RTCIceServer[] }>("/voice/config"),
   /** Silences someone in the server's voice rooms (needs "Silenciar membros"), or lifts it. */

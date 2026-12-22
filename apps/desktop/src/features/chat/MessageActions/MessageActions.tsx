@@ -6,6 +6,8 @@ import { QUICK_REACTIONS } from "@/lib/emoji";
 import { EVERYONE_NAME, mentionText } from "@/lib/mentions";
 import { Avatar } from "@/shared/ui";
 import { sparkFrom } from "@/shared/ClickSpark";
+import { useIsBlocked } from "@/lib/blocks";
+import { blocks } from "@/locales/blocks";
 import { chat } from "@/locales/chat";
 import { common } from "@/locales/common";
 import styles from "./MessageActions.module.css";
@@ -38,10 +40,12 @@ export function replySnippet(reply: ReplyPreview) {
 /** The message a reply answers, above it: who wrote it and the start of the text. `onJump` scrolls to it. */
 export function ReplyQuote({ reply, onJump }: { reply: ReplyPreview; onJump?: () => void }) {
   const t = useT(chat);
+  const tb = useT(blocks);
+  const blocked = useIsBlocked(reply.author?.id ?? "");
   if (reply.deleted || !reply.author) {
     return <div className="message-reply deleted"><CornerUpLeft size={14} aria-hidden="true" /><em>{t("replyDeleted")}</em></div>;
   }
-  const text = replySnippet(reply);
+  const text = blocked ? tb("hiddenMessage") : replySnippet(reply);
   const content = <>
     <CornerUpLeft size={14} aria-hidden="true" />
     <Avatar name={reply.author.name} src={reply.author.avatar} still={reply.author.avatarStill} size="xs" />
