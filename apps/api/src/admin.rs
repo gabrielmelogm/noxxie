@@ -16,7 +16,7 @@ const PRO_LIST_LIMIT: u64 = 100;
 /// Furthest end date of a Pro grant.
 const MAX_GRANT: Duration = Duration::days(3653);
 
-fn require_admin(state: &AppState, user: &UserView) -> ApiResult<()> {
+pub(crate) fn require_admin(state: &AppState, user: &UserView) -> ApiResult<()> {
     if !state.is_admin(&user.email) {
         return Err(ApiError(
             StatusCode::FORBIDDEN,

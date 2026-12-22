@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AuthSession, Server, User } from "@noxxie/shared";
 import { AuthScreen } from "./features/auth/AuthScreen";
 import { InvitePage } from "./features/auth/InvitePage";
+import { TermsScreen } from "./features/auth/TermsScreen";
 import { Preloader } from "./features/auth/Preloader";
 import { ServerWorkspace } from "./features/workspace/ServerWorkspace";
 import { api, ApiError, clearPendingInvite, message, pendingInvite, sessionToken } from "./lib/api";
@@ -50,6 +51,12 @@ export function App() {
     };
     window.addEventListener("noxxie:session-expired", expired);
     return () => window.removeEventListener("noxxie:session-expired", expired);
+  }, []);
+
+  useEffect(() => {
+    const required = () => void api.me().then(setUser).catch(() => {});
+    window.addEventListener("noxxie:terms-required", required);
+    return () => window.removeEventListener("noxxie:terms-required", required);
   }, []);
 
   useEffect(() => {
@@ -114,6 +121,10 @@ export function App() {
       onLeave={() => { sessionToken.clear(); setError(""); setRetry(n => n + 1); }} />;
   }
   if (!user) return <AuthScreen onAuthenticated={authenticated} hasInvite={!!inviteCode} notice={notice} />;
+  if (user.termsPending && user.termsVersion) {
+    return <TermsScreen user={user} version={user.termsVersion} onAccepted={setUser} onAccountDeleted={accountDeleted}
+      onLogout={logout} />;
+  }
   if (inviteCode) return <InvitePage code={inviteCode} user={user} onJoined={closeInvite} onDismiss={() => closeInvite(null)} onSwitchAccount={() => {
     // Keep the pending invite so it is offered again to the next account.
     void logout().catch(() => { sessionToken.clear(); setUser(null); });

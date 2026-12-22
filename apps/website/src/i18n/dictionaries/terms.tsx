@@ -7,7 +7,7 @@ import { localePath, type Locale } from "@/i18n/config";
 // anchors in the URL and stay the same in every language.
 
 /** Date of the current version (shown at the top of the page). */
-export const TERMS_UPDATED = "2026-12-01";
+export const TERMS_UPDATED = "2026-12-22";
 
 const en: LegalDocument = {
   meta: {
@@ -24,7 +24,7 @@ const en: LegalDocument = {
         <p>
           These terms apply to the Noxxie app and to this website, maintained by the Noxxie team. By creating an account
           or using Noxxie, you agree to them and to the <Link href={localePath("en", "/privacy")}>Privacy Policy</Link>.
-          If you do not agree, do not use the service.
+          If you do not agree, do not use the service. The app asks you to accept them and records the version and the date.
         </p>
       ),
     },
@@ -115,7 +115,10 @@ const en: LegalDocument = {
             The Noxxie team may remove content, limit features or suspend accounts and servers that violate these terms
             or the law, with or without prior notice, depending on the severity.
           </li>
-          <li>To report content or an account, write to <ContactLink />.</li>
+          <li>
+            To report a message or a person, use &quot;Report&quot; in the message or profile menu in the app, or write
+            to <ContactLink />. The Noxxie team reviews reports and never tells the reported person who sent them.
+          </li>
         </ul>
       ),
     },
@@ -242,7 +245,7 @@ const ptBR: LegalDocument = {
         <p>
           Estes termos valem para o aplicativo Noxxie e para este site, mantidos pela equipe Noxxie. Ao criar uma conta ou
           usar o Noxxie, você concorda com eles e com a <Link href={localePath("pt-BR", "/privacy")}>Política de Privacidade</Link>. Se não
-          concordar, não use o serviço.
+          concordar, não use o serviço. O app pede o seu aceite e registra a versão e a data.
         </p>
       ),
     },
@@ -333,7 +336,11 @@ const ptBR: LegalDocument = {
             A equipe Noxxie pode remover conteúdo, limitar recursos ou suspender contas e servidores que violem estes
             termos ou a lei, com ou sem aviso prévio, conforme a gravidade.
           </li>
-          <li>Para denunciar um conteúdo ou uma conta, escreva para <ContactLink />.</li>
+          <li>
+            Para denunciar uma mensagem ou uma pessoa, use &quot;Denunciar&quot; no menu da mensagem ou do perfil no app,
+            ou escreva para <ContactLink />. A equipe Noxxie analisa as denúncias e nunca conta à pessoa denunciada quem
+            as enviou.
+          </li>
         </ul>
       ),
     },
@@ -456,7 +463,7 @@ const es: LegalDocument = {
           Estos términos se aplican a la aplicación Noxxie y a este sitio, mantenidos por el equipo de Noxxie. Al crear
           una cuenta o usar Noxxie, aceptas estos términos y la{" "}
           <Link href={localePath("es", "/privacy")}>Política de Privacidad</Link>. Si no estás de acuerdo, no uses el
-          servicio.
+          servicio. La aplicación te pide que los aceptes y registra la versión y la fecha.
         </p>
       ),
     },
@@ -547,7 +554,11 @@ const es: LegalDocument = {
             El equipo de Noxxie puede retirar contenido, limitar funciones o suspender cuentas y servidores que infrinjan
             estos términos o la ley, con o sin aviso previo, según la gravedad.
           </li>
-          <li>Para denunciar un contenido o una cuenta, escribe a <ContactLink />.</li>
+          <li>
+            Para denunciar un mensaje o a una persona, usa &quot;Denunciar&quot; en el menú del mensaje o del perfil en la
+            aplicación, o escribe a <ContactLink />. El equipo de Noxxie revisa las denuncias y nunca le dice a la persona
+            denunciada quién las envió.
+          </li>
         </ul>
       ),
     },

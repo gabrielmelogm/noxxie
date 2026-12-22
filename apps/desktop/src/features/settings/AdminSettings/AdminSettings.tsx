@@ -5,6 +5,7 @@ import { formatDate, formatDateTime, useT } from "@/i18n";
 import { api, message } from "@/lib/api";
 import { centsToText, parsePriceCents, plansErrors, plansValid, pricingErrors, SCREEN_FPS, SCREEN_HEIGHTS, type LimitField } from "@/lib/plans";
 import type { Realtime } from "@/lib/realtime";
+import { AdminReports } from "@/features/reports";
 import { common } from "@/locales/common";
 import { plans as planMessages } from "@/locales/plans";
 import { Avatar, ProTag, Switch } from "@/shared/ui";
@@ -47,6 +48,7 @@ export function AdminSettings({ realtime }: { realtime?: Realtime }) {
     <PlansEditor realtime={realtime} />
     <PricingEditor realtime={realtime} />
     <ProUsers />
+    <AdminReports />
   </>;
 }
 

@@ -25,6 +25,8 @@ export default {
   pageThemesKeywords: "colors light dark system import appearance",
   pageShortcuts: "Shortcuts",
   pageShortcutsKeywords: "shortcut shortcuts keyboard key keys hotkey keybinding",
+  pageBlocked: "Blocked people",
+  pageBlockedKeywords: "block blocked unblock privacy",
   pageWhatsNew: "What's new",
   pageWhatsNewKeywords: "news changelog update version what changed",
   pageNoxxiePro: "Noxxie Pro",

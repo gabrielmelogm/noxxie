@@ -3,6 +3,8 @@ mod activity;
 mod admin;
 pub mod app_links;
 pub mod apple;
+mod blocks;
+mod content_filter;
 pub mod discord;
 mod dms;
 mod entities;
@@ -25,10 +27,12 @@ pub mod rate_limit;
 mod reads;
 mod realtime;
 mod releases;
+mod reports;
 mod roles;
 mod search;
 mod servers;
 pub mod storage;
+mod terms;
 pub mod turn;
 mod voice;
 
@@ -92,6 +96,8 @@ pub struct AppState {
     /// Present when links to this site may open in the Android app (see
     /// [`app_links`]).
     app_links: Option<Arc<serde_json::Value>>,
+    /// Creating content waits for the terms to be accepted (see [`terms`]).
+    require_terms: bool,
 }
 
 impl AppState {
@@ -119,6 +125,7 @@ impl AppState {
             fcm: None,
             arrivals: Default::default(),
             app_links: None,
+            require_terms: false,
         }
     }
 
@@ -154,6 +161,12 @@ impl AppState {
     pub fn with_release_token(mut self, token: impl Into<String>) -> Self {
         let token = token.into();
         self.release_token = (!token.trim().is_empty()).then(|| Arc::from(token.trim()));
+        self
+    }
+
+    /// Refuses to create content until the person accepts the terms.
+    pub fn with_required_terms(mut self) -> Self {
+        self.require_terms = true;
         self
     }
 
@@ -250,6 +263,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             "/me",
             get(me).patch(profile::update).delete(account::remove),
         )
+        .route("/me/terms", post(terms::accept))
         .route("/me/export", get(account::export))
         .route("/me/pro/trial", post(admin::start_trial))
         .route("/config", get(admin::config))
@@ -263,6 +277,17 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route(
             "/admin/users/{id}/pro",
             axum::routing::put(admin::grant_pro).delete(admin::revoke_pro),
+        )
+        .route(
+            "/admin/users/{id}/suspension",
+            axum::routing::put(reports::suspension).delete(reports::suspension),
+        )
+        .route("/admin/reports", get(reports::list))
+        .route("/admin/reports/{id}/resolve", post(reports::resolve))
+        .route("/users/{id}/report", post(reports::report_user))
+        .route(
+            "/channels/{id}/messages/{message}/report",
+            post(reports::report_message),
         )
         .route("/search", get(search::search))
         .route("/auth/logout", post(logout))
@@ -358,6 +383,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route("/friends/requests/{id}/accept", post(friends::accept))
         .route("/friends/{id}", axum::routing::delete(friends::remove))
         .route("/users/{id}/profile", get(friends::profile))
+        .route("/blocks", get(blocks::list))
+        .route(
+            "/blocks/{id}",
+            axum::routing::put(blocks::add).delete(blocks::remove),
+        )
         .route(
             "/files",
             get(files::list)
@@ -402,8 +432,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             "/discord/imports/{channel}/finish",
             post(discord::routes::finish_import),
         );
-    let protected =
-        limited(protected).route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+    let protected = limited(protected.route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        terms::require,
+    )))
+    .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     let sign_in = limited(
         Router::new()
             .route("/auth/google", post(google_login))
@@ -599,9 +632,17 @@ pub struct UserView {
     /// How the Pro plan was granted (private).
     #[serde(skip)]
     pub pro_source: Option<plans::ProSource>,
+    /// The version of the terms the person accepted (private).
+    #[serde(skip)]
+    pub terms_version: Option<String>,
 }
 
 impl UserView {
+    /// The terms in force were not accepted yet.
+    pub(crate) fn terms_pending(&self) -> bool {
+        self.terms_version.as_deref() != Some(terms::VERSION)
+    }
+
     /// Stands for a deleted account on the messages it left in servers.
     pub(crate) fn removed() -> Self {
         Self {
@@ -641,6 +682,7 @@ impl From<user::Model> for UserView {
             show_pro_badge: user.show_pro_badge,
             pro_since: user.pro_since,
             pro_source: plans::ProSource::from_stored(user.pro_source.as_deref()),
+            terms_version: user.terms_version,
             badge_places,
         }
     }
@@ -671,6 +713,10 @@ pub(crate) struct OwnUserView {
     admin: bool,
     /// The limits of the plan in effect.
     limits: plans::PlanLimits,
+    /// The app must show the acceptance screen for `terms_version`.
+    terms_pending: bool,
+    /// The version in force.
+    terms_version: &'static str,
 }
 
 impl OwnUserView {
@@ -691,6 +737,8 @@ impl OwnUserView {
             own_badge_in: user.badge_places.clone(),
             admin,
             limits: plans.limits(user.plan),
+            terms_pending: user.terms_pending(),
+            terms_version: terms::VERSION,
             user,
         }
     }
@@ -708,6 +756,7 @@ fn user_name(name: &str) -> ApiResult<String> {
     if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
         return Err(ApiError::bad("O nome deve ter entre 1 e 32 caracteres."));
     }
+    content_filter::check(&name)?;
     Ok(name)
 }
 
@@ -740,6 +789,13 @@ struct AuthView {
 
 async fn new_session(state: &AppState, user: UserView) -> ApiResult<Json<AuthView>> {
     let db = &state.db;
+    let suspended = user::Entity::find_by_id(user.id)
+        .filter(user::Column::SuspendedAt.is_not_null())
+        .one(db)
+        .await?;
+    if suspended.is_some() {
+        return Err(reports::suspended());
+    }
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     session::ActiveModel {
         token_hash: Set(token_hash(&token)),
@@ -907,6 +963,7 @@ async fn authenticate(
     let user = user::Entity::find_by_id(session.user_id)
         .one(&state.db)
         .await?
+        .filter(|user| user.suspended_at.is_none())
         .ok_or_else(ApiError::unauthorized)?;
     request.extensions_mut().insert(UserView::from(user));
     request.extensions_mut().insert(SessionHash(hash));
@@ -1035,6 +1092,7 @@ fn server_name(name: &str) -> ApiResult<String> {
             "O nome do servidor deve ter entre 1 e 100 caracteres.",
         ));
     }
+    content_filter::check(name)?;
     Ok(name.into())
 }
 
@@ -1050,6 +1108,7 @@ fn channel_name(name: &str) -> ApiResult<String> {
             "Use de 1 a 64 letras, números, hífens ou sublinhados no canal.",
         ));
     }
+    content_filter::check(&name)?;
     Ok(name)
 }
 
@@ -1470,6 +1529,9 @@ mod tests {
             pro_since: None,
             pro_badge_in: vec!["profile".into(), "messages".into()],
             pro_source: None,
+            terms_version: None,
+            terms_accepted_at: None,
+            suspended_at: None,
         };
         let badge = |model| {
             serde_json::to_value(UserView::from(model))
