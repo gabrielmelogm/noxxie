@@ -26,7 +26,7 @@ Confirme lendo os arquivos, porque isso pode ter mudado:
 - **API** (`apps/api`, Rust/axum + WebSocket, Postgres): instância AWS Lightsail criada pelo
   Terraform do repositório privado `gabrielmelogm/noxxie-infra` (IP estático, portas públicas,
   bucket; leia com `gh api` se tiver acesso), rodando
-  `infra/docker/prod/compose.yaml` atrás do **Caddy** (`infra/docker/prod/Caddyfile`), que
+  `infra/docker/prod/stack.yaml` (Docker Swarm, 2 réplicas da API) atrás do **Caddy** (`infra/docker/prod/Caddyfile`), que
   termina o TLS. Deploy por `.github/workflows/api.yml`.
 - **Site** (`apps/website`, Next.js): Vercel (`apps/website/vercel.json`, `next.config.ts`).
 - **Desktop** (`apps/desktop`, Tauri): CSP e capabilities em `src-tauri/tauri.conf.json` e

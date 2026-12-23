@@ -379,7 +379,7 @@ ADMIN_EMAILS=ana@exemplo.com,bia@exemplo.com
 ```
 
 - Administradores são as contas cujo e-mail está em `ADMIN_EMAILS` (separados por vírgula, sem diferenciar maiúsculas). Sem a variável, ninguém vê a aba.
-- A API lê a configuração do banco a cada uso, sem cache, para as duas cores do deploy blue/green verem a mesma coisa.
+- A API lê a configuração do banco a cada uso, sem cache, para todas as réplicas verem a mesma coisa.
 - O preço do Pro também fica em `app_config` (chave `pricing`): `{ "priceCents": 500, "currency": "BRL", "periodDays": 30, "checkoutAvailable": false, "betaFree": true }` é o padrão (R$ 5,00 a cada 30 dias). Enquanto `checkoutAvailable` for `false`, os apps só anunciam a assinatura ("em breve").
 - Versão beta: com `betaFree` ligado, a tela do Pro mostra "Experimente grátis" e `POST /me/pro/trial` dá à própria pessoa o Pro sem data para acabar. As contas que já existiam no deploy da migração `m20261217_000029_beta_pro_bonus` ganharam o mesmo. `users.pro_source` guarda a origem (`beta` ou `admin`), para separar quem tem o Pro por causa do beta quando ele acabar. Desligue `betaFree` na aba Administração para encerrar a oferta; quem já ativou continua Pro.
 - Site: a página `/pro` lê `GET /api/plans` (pública, sem sessão, limitada por IP) do lado do servidor e se refaz a cada 5 minutos. Ela usa `NOXXIE_API_URL` (padrão `https://api.noxxie.io/api`) e, se a API não responder, mostra os valores padrão.
@@ -475,14 +475,15 @@ Os testes cobrem seleção e troca de dispositivos, comandos IPC, erros, libera�
 
 Também há testes da interface para login com Google, criação de servidor/canal, cópia de convite, entrada após login, sessão expirada e logout.
 
-Os testes de integração da API usam PostgreSQL real. Aponte `TEST_DATABASE_URL` para um banco de teste e execute:
+Os testes de integração da API usam PostgreSQL e Redis reais. Aponte `TEST_DATABASE_URL` para um banco de teste e `TEST_REDIS_URL` para um Redis descartável (`docker run --rm -p 127.0.0.1:6379:6379 redis:8-alpine`), usado pelos testes com duas instâncias (`tests/api/cluster.rs`), e execute:
 
 ```powershell
 $env:TEST_DATABASE_URL = "postgres://discvoice:discvoice_local@127.0.0.1:5433/discvoice"
+$env:TEST_REDIS_URL = "redis://127.0.0.1:6379"
 npm run test:api
 ```
 
-No Linux: `TEST_DATABASE_URL=postgres://discvoice:discvoice_local@127.0.0.1:5433/discvoice npm run test:api`. O teste cria registros únicos e remove apenas seus próprios registros ao finalizar. Verifica hash de senha/token, login, conflitos, migrações idempotentes, permissões entre usuários e servidores, convites inválidos/repetidos, criação e persistência de canais, expiração e revogação de sessão. O workflow `API` executa esse teste com um PostgreSQL dedicado; `cargo test --workspace` ignora o teste que exige banco.
+No Linux: `TEST_DATABASE_URL=postgres://discvoice:discvoice_local@127.0.0.1:5433/discvoice TEST_REDIS_URL=redis://127.0.0.1:6379 npm run test:api`. O teste cria registros únicos e remove apenas seus próprios registros ao finalizar. Verifica hash de senha/token, login, conflitos, migrações idempotentes, permissões entre usuários e servidores, convites inválidos/repetidos, criação e persistência de canais, expiração e revogação de sessão. O workflow `API` executa esse teste com um PostgreSQL dedicado; `cargo test --workspace` ignora o teste que exige banco.
 
 O workflow `Windows` executa as verificações, compila o aplicativo e publica o instalador como artefato de CI.
 

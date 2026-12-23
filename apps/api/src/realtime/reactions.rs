@@ -34,7 +34,7 @@ impl Hub {
         let Some((user, voice)) = client.and_then(|c| Some((c.user.id, c.voice.as_ref()?))) else {
             return Err(ApiError::bad("Entre numa sala de voz para reagir."));
         };
-        let now = Instant::now();
+        let now = self.now();
         {
             let mut reacted = self.reacted.lock().unwrap();
             if reacted

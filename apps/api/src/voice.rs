@@ -117,7 +117,8 @@ pub(crate) async fn move_member(
         .capacity;
     if !state
         .realtime
-        .take_out(target, room.id, &user, Some((to, capacity)))?
+        .take_out(target, room.id, &user, Some((to, capacity)))
+        .await?
     {
         return Err(not_in_room());
     }
@@ -131,7 +132,11 @@ pub(crate) async fn disconnect(
     Path((id, target)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
     let room = moderated_room(&state, &user, id, target, Permission::MoveMembers).await?;
-    if !state.realtime.take_out(target, room.id, &user, None)? {
+    if !state
+        .realtime
+        .take_out(target, room.id, &user, None)
+        .await?
+    {
         return Err(not_in_room());
     }
     Ok(StatusCode::NO_CONTENT)

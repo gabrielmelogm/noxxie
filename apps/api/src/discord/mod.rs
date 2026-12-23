@@ -17,6 +17,7 @@ mod gateway;
 pub(crate) mod routes;
 mod sync;
 
+use crate::realtime::DiscordSignal;
 use crate::{activity::Activity, entities::discord_account, ApiResult, AppState};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::{header::HeaderMap, Method, StatusCode};
@@ -76,7 +77,7 @@ impl DiscordConfig {
 }
 
 /// An OAuth2 flow waiting for Discord's redirect.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Flow {
     /// Sign in (or sign up) with Discord; nobody is signed in yet.
     Login { target: LoginTarget },
@@ -97,7 +98,7 @@ pub(crate) enum Flow {
 }
 
 /// Where the app waits for the result of a Discord sign-in.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 /// Both carry the app's own `state`, which comes back with the result so the
 /// app only accepts sign-ins it started.
 pub(crate) enum LoginTarget {
@@ -172,11 +173,24 @@ const FLOW_LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// A sign-in ticket is exchanged by the app right after the redirect.
 const TICKET_LIFETIME: Duration = Duration::from_secs(2 * 60);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct LoginTicket {
     user: Uuid,
+    #[serde(skip, default = "Instant::now")]
     issued_at: Instant,
     challenge: Option<[u8; 32]>,
 }
+impl LoginTicket {
+    fn verify(&self, verifier: Option<&str>) -> Option<()> {
+        if let Some(challenge) = self.challenge {
+            let verifier = verifier.filter(|value| value.len() == 43 && valid_state(value))?;
+            let hash = Sha256::digest(verifier.as_bytes());
+            aws_lc_rs::constant_time::verify_slices_are_equal(&challenge, &hash).ok()?;
+        }
+        Some(())
+    }
+}
+
 /// Manage Server: who may import a Discord server.
 pub(crate) const MANAGE_GUILD: u64 = 1 << 5;
 
@@ -239,6 +253,8 @@ impl DiscordError {
 pub struct Discord {
     config: DiscordConfig,
     http: reqwest::Client,
+    /// Where sign-ins in progress live with several instances.
+    shared: Option<crate::shared::Shared>,
     flows: Mutex<HashMap<String, (Flow, Instant)>>,
     /// Finished sign-ins waiting for the app, by ticket.
     tickets: Mutex<HashMap<String, LoginTicket>>,
@@ -250,8 +266,6 @@ pub struct Discord {
     app_icons: Mutex<HashMap<String, Option<String>>>,
     bot_id: Mutex<Option<String>>,
     intents: Mutex<Option<Intents>>,
-    /// The gateway is connected and receiving presences.
-    pub(crate) live_presence: Mutex<bool>,
     /// Wakes the import worker.
     wake: Notify,
     /// Downloads attachments, which may take longer than API calls.
@@ -264,7 +278,11 @@ pub struct Discord {
 const SEALED: &str = "v1:";
 
 impl Discord {
-    pub(crate) fn new(config: DiscordConfig, http: reqwest::Client) -> Self {
+    pub(crate) fn new(
+        config: DiscordConfig,
+        http: reqwest::Client,
+        shared: Option<crate::shared::Shared>,
+    ) -> Self {
         use aes_gcm::KeyInit;
         use sha2::{Digest, Sha256};
         // The key comes from the client secret, which never reaches the
@@ -280,6 +298,7 @@ impl Discord {
             token_key,
             config,
             http,
+            shared,
             flows: Mutex::default(),
             tickets: Mutex::default(),
             links: Mutex::default(),
@@ -287,7 +306,6 @@ impl Discord {
             app_icons: Mutex::default(),
             bot_id: Mutex::default(),
             intents: Mutex::default(),
-            live_presence: Mutex::new(false),
             wake: Notify::new(),
             media: reqwest::Client::builder()
                 .timeout(Duration::from_secs(120))
@@ -373,8 +391,15 @@ impl Discord {
         Ok(bytes.to_vec())
     }
 
-    fn start_flow(&self, flow: Flow) -> String {
+    async fn start_flow(&self, flow: Flow) -> String {
         let state = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        if let Some(shared) = &self.shared {
+            // The request limits bound how many strangers can start.
+            shared
+                .put(&format!("flow:{state}"), &flow, FLOW_LIFETIME)
+                .await;
+            return state;
+        }
         let mut flows = self.flows.lock().unwrap();
         flows.retain(|_, (_, at)| at.elapsed() < FLOW_LIFETIME);
         // Sign-ins start without an account: bound what strangers can fill.
@@ -392,31 +417,49 @@ impl Discord {
     }
 
     /// Each state can be used once, within its lifetime.
-    fn take_flow(&self, state: &str) -> Option<Flow> {
+    async fn take_flow(&self, state: &str) -> Option<Flow> {
+        if let Some(shared) = &self.shared {
+            // It becomes part of a key.
+            if !valid_state(state) {
+                return None;
+            }
+            return shared.take(&format!("flow:{state}")).await;
+        }
         let (flow, at) = self.flows.lock().unwrap().remove(state)?;
         (at.elapsed() < FLOW_LIFETIME).then_some(flow)
     }
 
-    fn issue_ticket(&self, user: Uuid, challenge: Option<[u8; 32]>) -> String {
+    async fn issue_ticket(&self, user: Uuid, challenge: Option<[u8; 32]>) -> String {
         let ticket = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let entry = LoginTicket {
+            user,
+            issued_at: Instant::now(),
+            challenge,
+        };
+        if let Some(shared) = &self.shared {
+            shared
+                .put(&format!("ticket:{ticket}"), &entry, TICKET_LIFETIME)
+                .await;
+            return ticket;
+        }
         let mut tickets = self.tickets.lock().unwrap();
         tickets.retain(|_, entry| entry.issued_at.elapsed() < TICKET_LIFETIME);
-        tickets.insert(
-            ticket.clone(),
-            LoginTicket {
-                user,
-                issued_at: Instant::now(),
-                challenge,
-            },
-        );
+        tickets.insert(ticket.clone(), entry);
         ticket
     }
 
     /// Each ticket signs in once. A browser ticket also needs the verifier
     /// created before redirecting to Discord; a wrong verifier leaves it intact.
-    fn take_ticket(&self, ticket: &str, verifier: Option<&str>) -> Option<Uuid> {
-        if ticket.len() != 64 {
+    async fn take_ticket(&self, ticket: &str, verifier: Option<&str>) -> Option<Uuid> {
+        if ticket.len() != 64 || !valid_state(ticket) {
             return None;
+        }
+        if let Some(shared) = &self.shared {
+            let name = format!("ticket:{ticket}");
+            let entry: LoginTicket = shared.get(&name).await?;
+            entry.verify(verifier)?;
+            let entry: LoginTicket = shared.take(&name).await?;
+            return Some(entry.user);
         }
         let mut tickets = self.tickets.lock().unwrap();
         let entry = tickets.get(ticket)?;
@@ -424,11 +467,7 @@ impl Discord {
             tickets.remove(ticket);
             return None;
         }
-        if let Some(challenge) = entry.challenge {
-            let verifier = verifier.filter(|value| value.len() == 43 && valid_state(value))?;
-            let hash = Sha256::digest(verifier.as_bytes());
-            aws_lc_rs::constant_time::verify_slices_are_equal(&challenge, &hash).ok()?;
-        }
+        entry.verify(verifier)?;
         tickets.remove(ticket).map(|entry| entry.user)
     }
 
@@ -814,10 +853,6 @@ impl Discord {
         icon
     }
 
-    pub(crate) fn presence_seen(&self, discord_id: &str) -> bool {
-        self.presences.lock().unwrap().contains_key(discord_id)
-    }
-
     fn cached_activity(&self, discord_id: &str) -> Option<Activity> {
         self.presences
             .lock()
@@ -842,6 +877,9 @@ async fn presence(
         .unwrap()
         .insert(discord_id.to_owned(), activity.clone());
     let link = discord.links.lock().unwrap().get(discord_id).copied();
+    if link.is_some() {
+        state.realtime.see_discord(discord_id);
+    }
     if let Some(link) = link.filter(|l| l.share) {
         if let Err(error) = crate::activity::set(state, link.user, activity).await {
             tracing::warn!(?error, "Não foi possível publicar a atividade");
@@ -857,6 +895,28 @@ pub(crate) async fn reshare(
     user: Uuid,
     share: bool,
 ) -> ApiResult<()> {
+    if state.realtime.is_clustered() {
+        // The gateway, and what it saw, may be on another instance.
+        state.realtime.signal_discord(DiscordSignal::Reshare {
+            discord_id: discord_id.to_owned(),
+            user,
+            share,
+        });
+        return Ok(());
+    }
+    republish(state, discord, discord_id, user, share).await
+}
+
+async fn republish(
+    state: &AppState,
+    discord: &Discord,
+    discord_id: &str,
+    user: Uuid,
+    share: bool,
+) -> ApiResult<()> {
+    if discord.presences.lock().unwrap().contains_key(discord_id) {
+        state.realtime.see_discord(discord_id);
+    }
     let activity = share.then(|| discord.cached_activity(discord_id)).flatten();
     crate::activity::set(state, user, activity).await
 }
@@ -896,9 +956,48 @@ pub(crate) async fn importing(
         .collect())
 }
 
-/// Starts the gateway connection and the import worker.
+/// Wakes the import worker, wherever it runs.
+pub(crate) fn wake(state: &AppState, discord: &Discord) {
+    match state.realtime.is_clustered() {
+        true => state.realtime.signal_discord(DiscordSignal::Wake),
+        false => discord.wake(),
+    }
+}
+
+/// Follows what the other instances ask of the one with the gateway.
+async fn listen(state: AppState) {
+    use tokio::sync::broadcast::error::RecvError;
+    let Some(discord) = state.discord.clone() else {
+        return;
+    };
+    let mut signals = state.realtime.discord_signals();
+    loop {
+        match signals.recv().await {
+            Ok(DiscordSignal::Wake) => discord.wake(),
+            Ok(DiscordSignal::Reshare {
+                discord_id,
+                user,
+                share,
+            }) => {
+                let shared = async {
+                    discord.refresh_links(&state.db).await?;
+                    republish(&state, &discord, &discord_id, user, share).await
+                };
+                if let Err(error) = shared.await {
+                    tracing::warn!(error = %error.1, "Não foi possível atualizar a atividade do Discord");
+                }
+            }
+            Err(RecvError::Lagged(_)) => discord.wake(),
+            Err(RecvError::Closed) => return,
+        }
+    }
+}
+
+/// Starts the gateway connection and the import worker. Only one instance may
+/// do it: a second one would import the same channels again.
 pub fn spawn(state: &AppState) {
     if state.discord.is_some() {
+        tokio::spawn(listen(state.clone()));
         tokio::spawn(gateway::run(state.clone()));
         spawn_worker(state);
     }
@@ -1238,6 +1337,7 @@ mod tests {
                 authorize_url: AUTHORIZE_URL.into(),
             },
             reqwest::Client::new(),
+            None,
         )
     }
 
@@ -1386,8 +1486,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn tickets_work_once() {
+    #[tokio::test]
+    async fn tickets_work_once() {
         let discord = Discord::new(
             DiscordConfig {
                 client_id: "c".into(),
@@ -1397,21 +1497,28 @@ mod tests {
                 authorize_url: AUTHORIZE_URL.into(),
             },
             reqwest::Client::new(),
+            None,
         );
         let user = Uuid::new_v4();
-        let ticket = discord.issue_ticket(user, None);
+        let ticket = discord.issue_ticket(user, None).await;
         assert_eq!(ticket.len(), 64);
-        assert_eq!(discord.take_ticket("other", None), None);
-        assert_eq!(discord.take_ticket(&ticket, None), Some(user));
-        assert_eq!(discord.take_ticket(&ticket, None), None);
+        assert_eq!(discord.take_ticket("other", None).await, None);
+        assert_eq!(discord.take_ticket(&ticket, None).await, Some(user));
+        assert_eq!(discord.take_ticket(&ticket, None).await, None);
 
         let verifier = "v".repeat(43);
         let challenge = Sha256::digest(verifier.as_bytes()).into();
-        let ticket = discord.issue_ticket(user, Some(challenge));
-        assert_eq!(discord.take_ticket(&ticket, None), None);
-        assert_eq!(discord.take_ticket(&ticket, Some(&"x".repeat(43))), None);
-        assert_eq!(discord.take_ticket(&ticket, Some(&verifier)), Some(user));
-        assert_eq!(discord.take_ticket(&ticket, Some(&verifier)), None);
+        let ticket = discord.issue_ticket(user, Some(challenge)).await;
+        assert_eq!(discord.take_ticket(&ticket, None).await, None);
+        assert_eq!(
+            discord.take_ticket(&ticket, Some(&"x".repeat(43))).await,
+            None
+        );
+        assert_eq!(
+            discord.take_ticket(&ticket, Some(&verifier)).await,
+            Some(user)
+        );
+        assert_eq!(discord.take_ticket(&ticket, Some(&verifier)).await, None);
     }
 
     #[test]

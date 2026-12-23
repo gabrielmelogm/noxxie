@@ -1,0 +1,188 @@
+# Production stack: Docker Swarm on a single host (AWS Lightsail). Deployed by
+# deploy.sh from the folder that holds this file, the Caddyfile and the .env;
+# don't run `docker stack deploy` by hand, it doesn't read the .env.
+#
+# Two API instances serve at once and share the realtime state through Redis
+# (apps/api/src/realtime/cluster.rs). An update starts a new instance, waits
+# for it to be healthy and only then stops an old one; if the new version
+# fails, Swarm puts the previous one back.
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+x-api: &api
+  image: ${API_IMAGE:?use o deploy.sh}
+  # Built on the runner and loaded here: there is no registry to pull from.
+  env_file: .env
+  environment: &api-environment
+    DATABASE_URL: postgres://discvoice:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}@db:5432/discvoice
+    REDIS_URL: redis://redis:6379
+    API_BIND: 0.0.0.0:3001
+    WEB_DIST: /app/web
+    UPLOADS_DIR: /app/data/uploads
+    SENTRY_RELEASE: ${API_RELEASE:-}
+  networks: [noxxie]
+  healthcheck:
+    test: ["CMD", "/app/disc-api", "healthcheck"]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+    start_period: 60s
+    start_interval: 1s
+  # On SIGTERM the API closes the realtime connections with 1012, so the apps
+  # reconnect to the other instance, and then ends the requests in flight.
+  stop_grace_period: 30s
+  logging: *logs
+
+services:
+  api:
+    <<: *api
+    command: ["/app/disc-api", "serve"]
+    volumes:
+      # Files kept before the bucket existed; must outlive the container.
+      - api-uploads:/app/data/uploads
+    deploy:
+      replicas: ${API_REPLICAS:-2}
+      update_config: &rolling
+        order: start-first
+        parallelism: 1
+        delay: 5s
+        monitor: 20s
+        failure_action: rollback
+      rollback_config:
+        order: start-first
+        parallelism: 1
+      restart_policy: &restart
+        condition: any
+        delay: 2s
+      resources:
+        limits:
+          memory: 256M
+
+  # The Discord gateway and the channel imports. Never more than one: two would
+  # import the same channels twice, so an update stops the old one first.
+  worker:
+    <<: *api
+    command: ["/app/disc-api", "worker"]
+    volumes:
+      - api-uploads:/app/data/uploads
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+      update_config:
+        <<: *rolling
+        order: stop-first
+      rollback_config:
+        order: stop-first
+      restart_policy: *restart
+      resources:
+        limits:
+          memory: 256M
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: discvoice
+      POSTGRES_USER: discvoice
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [noxxie]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U discvoice -d discvoice"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+      start_interval: 1s
+    stop_grace_period: 60s
+    logging: *logs
+    deploy:
+      # One at a time: two servers on the same files would corrupt them.
+      replicas: 1
+      update_config:
+        order: stop-first
+      restart_policy: *restart
+      resources:
+        limits:
+          memory: 512M
+
+  # Who is online, the calls and the request limits: all of it comes back when
+  # the apps reconnect, so nothing is written to disk.
+  redis:
+    image: redis:8-alpine
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - volatile-ttl
+    networks: [noxxie]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    logging: *logs
+    deploy:
+      replicas: 1
+      update_config:
+        order: stop-first
+      restart_policy: *restart
+      resources:
+        limits:
+          memory: 128M
+
+  caddy:
+    image: caddy:2.10-alpine
+    environment:
+      # Caddyfile: the web client, the API and the old Disc Voice address.
+      APP_DOMAIN: ${APP_DOMAIN:-app.noxxie.io}
+      API_DOMAIN: ${API_DOMAIN:-api.noxxie.io}
+      LEGACY_DOMAIN: ${DOMAIN:-discvoice.devgabrielmelo.shop}
+    # Straight on the host, not through Swarm's routing mesh: it would hide the
+    # visitors' addresses, which the request limits count by.
+    ports:
+      - { target: 80, published: 80, protocol: tcp, mode: host }
+      - { target: 443, published: 443, protocol: tcp, mode: host }
+      - { target: 443, published: 443, protocol: udp, mode: host }
+    volumes:
+      # deploy.sh reloads Caddy when it changes, without dropping connections.
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [noxxie]
+    logging: *logs
+    deploy:
+      replicas: 1
+      update_config:
+        order: stop-first
+      restart_policy: *restart
+      resources:
+        limits:
+          memory: 128M
+
+networks:
+  # Created by deploy.sh, attachable for the migrations' container.
+  noxxie:
+    external: true
+
+volumes:
+  # Named by the Compose project that created them, before Swarm.
+  postgres-data:
+    external: true
+    name: disc-voice_postgres-data
+  api-uploads:
+    external: true
+    name: disc-voice_api-uploads
+  caddy-data:
+    external: true
+    name: disc-voice_caddy-data
+  caddy-config:
+    external: true
+    name: disc-voice_caddy-config

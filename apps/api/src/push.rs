@@ -625,9 +625,7 @@ pub(crate) fn voice_arrival(
     if apns.is_none() && fcm.is_none() {
         return;
     }
-    if !state.arrivals.fresh(user.id, channel.id) {
-        return;
-    }
+    let (arrivals, shared) = (state.arrivals.clone(), state.shared.clone());
     let busy = state.realtime.busy(audience);
     let mut recipients: HashSet<Uuid> = audience
         .iter()
@@ -645,6 +643,19 @@ pub(crate) fn voice_arrival(
     );
     // Abandoned on shutdown: at worst a notification is lost.
     tokio::spawn(async move {
+        // The same person in the same room moments ago, on any instance.
+        let name = format!("arrival:{}:{}", user.id, channel.id);
+        let counted = match &shared {
+            Some(shared) => shared.count(&name, REPEAT_COOLDOWN).await,
+            None => None,
+        };
+        let fresh = match counted {
+            Some((count, _)) => count == 1,
+            None => arrivals.fresh(user.id, channel.id),
+        };
+        if !fresh {
+            return;
+        }
         if let Err(error) = crate::blocks::spare(&db, &mut recipients, user.id).await {
             tracing::error!(error = %error.1, "Não foi possível conferir os bloqueios");
             return;

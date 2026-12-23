@@ -18,6 +18,7 @@ mod members;
 mod messages;
 pub mod migration;
 mod mutes;
+pub mod observability;
 pub mod plans;
 mod presence;
 mod privacy;
@@ -31,6 +32,7 @@ mod reports;
 mod roles;
 mod search;
 mod servers;
+mod shared;
 pub mod storage;
 mod terms;
 pub mod turn;
@@ -63,7 +65,9 @@ pub struct AppState {
     pub web_url: String,
     google: Arc<google::GoogleConfig>,
     http: reqwest::Client,
-    realtime: Arc<realtime::Hub>,
+    realtime: Arc<realtime::Realtime>,
+    /// Present when several instances share their state (see [`shared`]).
+    shared: Option<shared::Shared>,
     /// Present when the Discord integration is configured.
     discord: Option<Arc<discord::Discord>>,
     /// Present when Cloudflare's managed TURN is configured.
@@ -111,7 +115,8 @@ impl AppState {
             web_url,
             google: Arc::new(google),
             http,
-            realtime: Arc::new(realtime::Hub::new()),
+            realtime: Arc::new(realtime::Realtime::local(realtime::Hub::new())),
+            shared: None,
             discord: None,
             turn: None,
             apple: None,
@@ -134,9 +139,9 @@ impl AppState {
     /// up to `limit` for them to end. The apps reconnect to the next process
     /// (the deploy already points Caddy at it) and resume their calls there.
     pub async fn shutdown_realtime(&self, limit: std::time::Duration) {
-        self.realtime.shutdown();
+        self.realtime.drain().await;
         let start = std::time::Instant::now();
-        while self.realtime.connections() > 0 && start.elapsed() < limit {
+        while self.realtime.sockets() > 0 && start.elapsed() < limit {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
@@ -147,12 +152,53 @@ impl AppState {
     /// instances. Without it each process uses keys of its own.
     pub async fn with_stored_secrets(mut self) -> Result<Self, DbErr> {
         let key = realtime::stored_resume_key(&self.db).await?;
-        self.realtime = Arc::new(realtime::Hub::with_resume_key(key));
+        self.realtime = Arc::new(realtime::Realtime::local(realtime::Hub::with_resume_key(
+            key,
+        )));
         Ok(self)
     }
 
+    /// Shares the realtime state, the request limits and the sign-ins in
+    /// progress with the other instances through this Redis. Call it after
+    /// [`Self::with_stored_secrets`] and before the features that use it.
+    pub async fn with_redis(mut self, url: &str) -> Result<Self, String> {
+        let client = redis::Client::open(url).map_err(|e| e.to_string())?;
+        self.shared = Some(shared::Shared::connect(&client).await?);
+        let key = realtime::stored_resume_key(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.realtime = realtime::Realtime::clustered(realtime::Hub::with_resume_key(key), client);
+        // Whoever was connected only to an instance that died is offline now.
+        let state = self.clone();
+        tokio::spawn(async move {
+            let mut offline = state.realtime.went_offline();
+            loop {
+                match offline.recv().await {
+                    Ok(user) => {
+                        if let Err(error) = presence::announce(&state, user).await {
+                            tracing::warn!(error = %error.1, "Não foi possível avisar a presença");
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return,
+                }
+            }
+        });
+        Ok(self)
+    }
+
+    /// Whether this instance can receive traffic.
+    pub fn healthy(&self) -> bool {
+        self.realtime.healthy()
+    }
+
+    /// Waits for the last events to reach the other instances, before exiting.
+    pub async fn flush(&self) {
+        self.realtime.flush().await;
+    }
+
     pub fn with_rate_limits(mut self) -> Self {
-        self.limits = Some(Arc::new(rate_limit::Limiter::new()));
+        self.limits = Some(Arc::new(rate_limit::Limiter::new(self.shared.clone())));
         self
     }
 
@@ -208,7 +254,11 @@ impl AppState {
 
     /// Enables the Discord integration (bot, imports and activity).
     pub fn with_discord(mut self, config: discord::DiscordConfig) -> Self {
-        self.discord = Some(Arc::new(discord::Discord::new(config, self.http.clone())));
+        self.discord = Some(Arc::new(discord::Discord::new(
+            config,
+            self.http.clone(),
+            self.shared.clone(),
+        )));
         self
     }
 
@@ -469,10 +519,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .nest(
             "/api",
             Router::new()
-                .route(
-                    "/health",
-                    get(|| async { Json(serde_json::json!({ "status": "ok" })) }),
-                )
+                .route("/health", get(health))
                 .route("/auth/google/config", get(google_config))
                 .route("/auth/apple/config", get(apple::config))
                 .route("/auth/discord/config", get(discord::routes::login_config))
@@ -574,8 +621,8 @@ async fn generic_rejection(response: Response) -> Response {
     ApiError(status, message.into()).into_response()
 }
 
-#[derive(Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct UserView {
     pub id: Uuid,
     /// Never sent with the view, which goes to other people too: only the
@@ -975,6 +1022,22 @@ async fn me(
     Extension(user): Extension<UserView>,
 ) -> ApiResult<Json<OwnUserView>> {
     Ok(Json(OwnUserView::load(&state, user).await?))
+}
+
+/// Answers 503 until the instance joined the others and while it shuts down.
+async fn health(State(state): State<AppState>) -> Response {
+    let (code, status) = match state.healthy() {
+        true => (StatusCode::OK, "ok"),
+        false => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    };
+    (code, Json(serde_json::json!({ "status": status }))).into_response()
+}
+
+/// What an instance that only runs background work serves.
+pub fn worker_router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/health", get(health))
+        .with_state(state)
 }
 
 async fn logout(

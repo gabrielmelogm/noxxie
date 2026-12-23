@@ -17,15 +17,71 @@ use sea_orm_migration::MigratorTrait;
 use std::{env, path::PathBuf, time::Duration};
 use tower_http::services::{ServeDir, ServeFile};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+type Failure = Box<dyn std::error::Error>;
+
+/// What this process does. In production the API runs several instances, one
+/// `worker` talks to Discord and `migrate` runs once before each deploy; for
+/// development a single process does it all.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    /// `disc-api`: everything, with the migrations.
+    All,
+    /// `disc-api serve`: requests and realtime.
+    Serve,
+    /// `disc-api worker`: the Discord gateway and imports; exactly one.
+    Worker,
+    /// `disc-api migrate`: updates the database and exits.
+    Migrate,
+}
+
+fn main() -> Result<(), Failure> {
     dotenvy::dotenv().ok();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "disc_api=info,tower_http=info".into()),
-        )
-        .init();
+    let (role, name) = match env::args().nth(1).as_deref() {
+        None => (Role::All, "all"),
+        Some("serve") => (Role::Serve, "serve"),
+        Some("worker") => (Role::Worker, "worker"),
+        Some("migrate") => (Role::Migrate, "migrate"),
+        Some("healthcheck") => return healthcheck(),
+        Some(other) => {
+            return Err(format!(
+                "Comando desconhecido: {other}. Use serve, worker, migrate ou healthcheck."
+            )
+            .into())
+        }
+    };
+    // Before the runtime, so every thread reports through it.
+    let _sentry = disc_api::observability::start(name);
+    let result = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run(role));
+    if let Err(error) = &result {
+        tracing::error!(%error, "A API não pôde continuar");
+    }
+    result
+}
+
+/// `disc-api healthcheck`: asks the instance in this container whether it is
+/// ready (the image has no curl).
+fn healthcheck() -> Result<(), Failure> {
+    use std::io::{Read, Write};
+    let bind = env::var("API_BIND").unwrap_or_else(|_| "127.0.0.1:3001".into());
+    let port = bind.rsplit(':').next().unwrap_or("3001");
+    let limit = Some(Duration::from_secs(3));
+    let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))?;
+    stream.set_read_timeout(limit)?;
+    stream.set_write_timeout(limit)?;
+    stream
+        .write_all(b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut status = [0; 12];
+    stream.read_exact(&mut status)?;
+    match status.ends_with(b"200") {
+        true => Ok(()),
+        false => Err("a API não está pronta".into()),
+    }
+}
+
+async fn run(role: Role) -> Result<(), Failure> {
     let database_url = env::var("DATABASE_URL").map_err(|_| {
         "DATABASE_URL não está definida. Copie .env.example para .env na raiz do projeto."
     })?;
@@ -41,9 +97,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
              POSTGRES_PORT no .env apontam para a mesma porta."
         )
     })?;
-    Migrator::up(&db, None).await.map_err(|error| {
-        format!("Conectou ao PostgreSQL, mas não foi possível aplicar as migrações: {error}")
-    })?;
+    if matches!(role, Role::All | Role::Migrate) {
+        Migrator::up(&db, None).await.map_err(|error| {
+            format!("Conectou ao PostgreSQL, mas não foi possível aplicar as migrações: {error}")
+        })?;
+    }
+    if role == Role::Migrate {
+        tracing::info!("Migrações aplicadas");
+        return Ok(());
+    }
     let web_url = env::var("PUBLIC_WEB_URL").unwrap_or_else(|_| "http://localhost:3001".into());
     let url = axum::http::Uri::try_from(&web_url)?;
     if !matches!(url.scheme_str(), Some("http" | "https"))
@@ -76,7 +138,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = AppState::new(db, web_url, google)
         .with_stored_secrets()
         .await
-        .map_err(|error| format!("Não foi possível ler os segredos da API no banco: {error}"))?
+        .map_err(|error| format!("Não foi possível ler os segredos da API no banco: {error}"))?;
+    match env::var("REDIS_URL") {
+        Ok(url) if !url.trim().is_empty() => state = state.with_redis(url.trim()).await?,
+        _ if matches!(role, Role::Serve | Role::Worker) => {
+            return Err(
+                "REDIS_URL não está definida: serve e worker precisam dela para trabalhar juntos."
+                    .into(),
+            )
+        }
+        _ => {}
+    }
+    state = state
         .with_rate_limits()
         .with_uploads(env::var("UPLOADS_DIR").unwrap_or_else(|_| "data/uploads".into()));
     match DiscordConfig::from_env() {
@@ -87,7 +160,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "Integração com o Discord ativa: cadastre este redirect em OAuth2 > Redirects no Developer Portal"
             );
             state = state.with_discord(config);
-            disc_api::discord::spawn(&state);
+            if role != Role::Serve {
+                disc_api::discord::spawn(&state);
+            }
         }
         None => tracing::warn!(
             "Integração com o Discord desativada: defina DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET e DISCORD_BOT_TOKEN."
@@ -186,9 +261,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Kept to close the realtime connections on shutdown.
     let shutdown_state = state.clone();
-    let app = router(state, origins).fallback_service(
-        ServeDir::new(&dist).not_found_service(ServeFile::new(dist.join("index.html"))),
-    );
+    let app = match role {
+        Role::Worker => disc_api::worker_router(state),
+        _ => router(state, origins).fallback_service(
+            ServeDir::new(&dist).not_found_service(ServeFile::new(dist.join("index.html"))),
+        ),
+    };
+    let flush_state = shutdown_state.clone();
     let listener = tokio::net::TcpListener::bind(
         env::var("API_BIND").unwrap_or_else(|_| "127.0.0.1:3001".into()),
     )
@@ -209,6 +288,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await;
     })
     .await?;
+    // What the last requests announced still has to reach the other instances.
+    flush_state.flush().await;
     tracing::info!("noxxie API encerrada");
     Ok(())
 }
