@@ -35,6 +35,9 @@ mod content_filter;
 #[path = "api/blocks.rs"]
 mod blocks;
 
+#[path = "api/cluster.rs"]
+mod cluster;
+
 #[path = "api/reports.rs"]
 mod reports;
 

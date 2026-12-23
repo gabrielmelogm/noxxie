@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
         Mutex,
     },
     time::Instant,
@@ -23,10 +23,28 @@ use tokio::{
     time::{interval, timeout, Duration as Timeout},
 };
 
+mod cluster;
+pub(crate) use cluster::{DiscordSignal, Realtime};
 mod annotations;
 use annotations::{Board, Color, DrawMode, DrawPolicy, Point, Tool};
 mod reactions;
 use reactions::Reaction;
+
+/// A point in time, in milliseconds. It comes from the operation being applied
+/// (see [`cluster`]), so every instance takes the same decisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Moment(i64);
+
+impl Moment {
+    fn duration_since(self, earlier: Moment) -> std::time::Duration {
+        std::time::Duration::from_millis(self.0.saturating_sub(earlier.0).max(0) as u64)
+    }
+}
+
+/// Answer to an operation whose access checks are out of date: someone's
+/// access changed since they were made, so they must be made again.
+#[derive(Debug)]
+pub(crate) struct Stale;
 
 #[derive(Clone)]
 struct Event {
@@ -35,18 +53,24 @@ struct Event {
     close: bool,
 }
 
-struct Client {
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Client {
     user: UserView,
     session: String,
     watching: Option<Uuid>,
     voice: Option<Voice>,
     /// Channels this connection was allowed to type in, and who sees it.
     typing: HashMap<Uuid, Scope>,
+    /// The API instance that holds the socket.
+    replica: Uuid,
+    /// Resumed from another instance with its place in a call, until the app
+    /// joins that call again (or [`Hub::settle`] gives the place up).
+    held: bool,
 }
 
 /// Who can see activity in a channel.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Scope {
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum Scope {
     /// The server's audience (everyone watching it or in one of its calls).
     Server(Uuid),
     /// The other person of a direct conversation.
@@ -60,7 +84,7 @@ const TYPING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 /// Open connections an account may keep at once (app, browser tabs, devices).
 const MAX_CONNECTIONS_PER_USER: usize = 10;
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Voice {
     channel: Uuid,
     server: Uuid,
@@ -84,7 +108,7 @@ struct Voice {
 }
 
 /// What a participant turned on or off in the call (`voice.state`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Controls {
     pub muted: bool,
     pub deafened: bool,
@@ -103,19 +127,25 @@ const RING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 const MAX_RINGS_PER_CALLER: usize = 5;
 
 /// Someone in a voice room calling another member into it (`voice.ring`).
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Ring {
     caller: UserView,
     target: UserView,
     channel: Uuid,
-    started: Instant,
+    started: Moment,
     /// Dropped with the call: whoever waits on the other side learns that it
     /// stopped ringing, whatever the reason.
+    #[serde(skip, default = "unheard")]
     _ringing: Arc<watch::Sender<()>>,
 }
 
+/// A ring copied from another instance: nobody waits for its end here.
+fn unheard() -> Arc<watch::Sender<()>> {
+    Arc::new(watch::channel(()).0)
+}
+
 /// Why a call stopped ringing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum RingEnd {
     /// The person joined the room.
     Accepted,
@@ -145,24 +175,24 @@ pub(crate) struct Hub {
     events: broadcast::Sender<Event>,
     activities: Mutex<HashMap<Uuid, crate::activity::Activity>>,
     /// Last typing announcement relayed per (user, channel).
-    typing: Mutex<HashMap<(Uuid, Uuid), Instant>>,
+    typing: Mutex<HashMap<(Uuid, Uuid), Moment>>,
     /// Status each user chose (idle, do not disturb); online when absent.
     statuses: Mutex<HashMap<Uuid, Status>>,
     /// Calls ringing now, by (caller, called person). Locked after `clients`.
     rings: Mutex<HashMap<(Uuid, Uuid), Ring>>,
     /// When each caller last called each person, to throttle repeated calls.
-    rung: Mutex<HashMap<(Uuid, Uuid), Instant>>,
+    rung: Mutex<HashMap<(Uuid, Uuid), Moment>>,
     /// Drawings on each shared screen, by the sharer's connection. Locked after `clients`.
     boards: Mutex<HashMap<Uuid, Board>>,
     /// Pointer and drawing events each connection sent this second, since when.
-    budgets: Mutex<HashMap<Uuid, (Instant, u32)>>,
+    budgets: Mutex<HashMap<Uuid, (Moment, u32)>>,
     /// When each account last asked to draw on each screen.
-    asks: Mutex<HashMap<(Uuid, Uuid), Instant>>,
+    asks: Mutex<HashMap<(Uuid, Uuid), Moment>>,
     /// When each account last reacted in a call.
-    reacted: Mutex<HashMap<Uuid, Instant>>,
+    reacted: Mutex<HashMap<Uuid, Moment>>,
     /// Connections that ended in this process, and when. Their ids cannot be
     /// resumed here: the others were already told they left (see [`Hub::connect`]).
-    departed: Mutex<HashMap<Uuid, Instant>>,
+    departed: Mutex<HashMap<Uuid, Moment>>,
     /// Connections that resumed their id (with a valid proof) and haven't
     /// joined a call yet: only these may rejoin it quietly (`voice.join` with
     /// `resume`).
@@ -177,6 +207,16 @@ pub(crate) struct Hub {
     /// The process is shutting down (see [`Hub::shutdown`]): connections end
     /// without telling anyone that people left the calls or went offline.
     draining: AtomicBool,
+    /// Time of the operation being applied; 0 outside a cluster, where the
+    /// system clock is used.
+    clock: AtomicI64,
+    /// Goes up whenever someone may have lost access to something. Access
+    /// checked under an older value must be checked again.
+    epoch: AtomicU64,
+    /// The Discord gateway is connected and receiving presences.
+    discord_live: AtomicBool,
+    /// Linked Discord accounts whose presence the gateway has seen.
+    discord_seen: Mutex<HashSet<String>>,
     /// Turns `true` when every connection must close with 1012 (Service Restart).
     closing: watch::Sender<bool>,
 }
@@ -252,6 +292,10 @@ impl Hub {
             resume_key,
             restricted: Mutex::new(HashMap::new()),
             draining: AtomicBool::new(false),
+            clock: AtomicI64::new(0),
+            epoch: AtomicU64::new(0),
+            discord_live: AtomicBool::new(false),
+            discord_seen: Mutex::default(),
             closing: watch::channel(false).0,
             clients: Mutex::new(HashMap::new()),
             activities: Mutex::new(HashMap::new()),
@@ -265,6 +309,22 @@ impl Hub {
             reacted: Mutex::new(HashMap::new()),
             events: broadcast::channel(512).0,
         }
+    }
+
+    fn now(&self) -> Moment {
+        match self.clock.load(Ordering::SeqCst) {
+            0 => Moment(Utc::now().timestamp_millis()),
+            now => Moment(now),
+        }
+    }
+
+    /// The value access checks made from now on are good for.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::SeqCst)
+    }
+
+    fn access_changed(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
     }
 
     fn emit(&self, recipients: Vec<Uuid>, payload: Value, close: bool) {
@@ -333,6 +393,7 @@ impl Hub {
     /// changed. Whoever lost a room they are talking in leaves the call, and
     /// nobody keeps typing where they no longer see.
     pub(crate) fn restrict_server(&self, server: Uuid, private: HashMap<Uuid, HashSet<Uuid>>) {
+        self.access_changed();
         let mut clients = self.clients.lock().unwrap();
         let changed: HashSet<Uuid> = {
             let mut restricted = self.restricted.lock().unwrap();
@@ -465,7 +526,7 @@ impl Hub {
         if caller == target {
             return Err(ApiError::bad("Você não pode chamar a si mesmo."));
         }
-        let now = Instant::now();
+        let now = self.now();
         if self
             .rung
             .lock()
@@ -507,7 +568,7 @@ impl Hub {
         channel: (Uuid, &str),
         server: (Uuid, &str),
         phone: bool,
-    ) -> ApiResult<(Instant, watch::Receiver<()>)> {
+    ) -> ApiResult<(Moment, watch::Receiver<()>)> {
         let clients = self.clients.lock().unwrap();
         let caller = clients.get(&id).ok_or_else(ApiError::unauthorized)?;
         if caller.voice.as_ref().is_none_or(|v| v.channel != channel.0) {
@@ -522,7 +583,7 @@ impl Hub {
         if recipients.is_empty() && !phone {
             return Err(ApiError::bad("Essa pessoa está offline agora."));
         }
-        let started = Instant::now();
+        let started = self.now();
         {
             let mut rung = self.rung.lock().unwrap();
             if rung.len() > 1024 {
@@ -572,7 +633,7 @@ impl Hub {
         &self,
         caller: Uuid,
         target: Uuid,
-        started: Option<Instant>,
+        started: Option<Moment>,
         reason: RingEnd,
     ) {
         let clients = self.clients.lock().unwrap();
@@ -593,10 +654,6 @@ impl Hub {
             return;
         };
         self.end_ring(caller, target, None, RingEnd::Declined);
-    }
-
-    pub(crate) fn publish_server(&self, server: Uuid, payload: Value) {
-        self.publish_server_to(server, None, payload);
     }
 
     /// Sends to the server's audience; only to these accounts when given
@@ -733,22 +790,142 @@ impl Hub {
     /// process never saw it: on the process that knew it, the others were
     /// already told that connection left the call, so the app must join it
     /// again from scratch.
-    fn connect(&self, resume: Option<Uuid>, client: Client) -> Option<(Uuid, bool)> {
+    ///
+    /// Behind several instances, the id may still be connected to another
+    /// one, which is restarting, died or lost the socket without noticing: the
+    /// connection moves here with its place in the call, and nobody hears it.
+    /// Returns the instance it came from, too. `fresh` is the id of a new one.
+    fn admit(
+        &self,
+        resume: Option<Uuid>,
+        mut client: Client,
+        fresh: Uuid,
+    ) -> Option<(Uuid, bool, Option<Uuid>)> {
         let mut clients = self.clients.lock().unwrap();
         let user = client.user.id;
+        if let Some((id, old)) = resume.and_then(|id| Some((id, clients.get(&id)?))) {
+            if old.replica != client.replica && old.user.id == user && old.session == client.session
+            {
+                let from = old.replica;
+                client.voice = old.voice.clone();
+                client.held = client.voice.is_some();
+                self.resumed.lock().unwrap().insert(id);
+                clients.insert(id, client);
+                return Some((id, false, Some(from)));
+            }
+        }
         let open = clients.values().filter(|c| c.user.id == user).count();
         if open >= MAX_CONNECTIONS_PER_USER {
             return None;
         }
         let mut departed = self.departed.lock().unwrap();
-        departed.retain(|_, when| when.elapsed() < DEPARTED_TTL);
+        let now = self.now();
+        departed.retain(|_, when| now.duration_since(*when) < DEPARTED_TTL);
         let resumed = resume.filter(|id| !clients.contains_key(id) && !departed.contains_key(id));
-        let id = resumed.unwrap_or_else(Uuid::new_v4);
+        let id = resumed.unwrap_or(fresh);
         if resumed.is_some() {
             self.resumed.lock().unwrap().insert(id);
         }
         clients.insert(id, client);
-        Some((id, open == 0))
+        Some((id, open == 0, None))
+    }
+
+    #[cfg(test)]
+    fn connect(&self, resume: Option<Uuid>, client: Client) -> Option<(Uuid, bool)> {
+        self.admit(resume, client, Uuid::new_v4())
+            .map(|(id, first, _)| (id, first))
+    }
+
+    /// The app came back but did not return to the call its place was held in.
+    fn settle(&self, id: Uuid) {
+        if self
+            .clients
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|c| c.held)
+        {
+            self.leave(id);
+        }
+    }
+
+    /// An instance is gone: whoever did not come back through another one
+    /// left. Returns the accounts with no connection anymore.
+    fn replica_gone(&self, replica: Uuid) -> Vec<Uuid> {
+        let lost: Vec<(Uuid, Uuid)> = {
+            let clients = self.clients.lock().unwrap();
+            let mut lost: Vec<_> = clients
+                .iter()
+                .filter(|(_, c)| c.replica == replica)
+                .map(|(id, c)| (*id, c.user.id))
+                .collect();
+            lost.sort();
+            lost
+        };
+        for (id, _) in &lost {
+            self.disconnect(*id);
+        }
+        let clients = self.clients.lock().unwrap();
+        let users: HashSet<Uuid> = lost.into_iter().map(|(_, user)| user).collect();
+        users
+            .into_iter()
+            .filter(|user| !clients.values().any(|c| c.user.id == *user))
+            .collect()
+    }
+
+    /// The instances with connections.
+    fn replicas(&self) -> HashSet<Uuid> {
+        self.clients
+            .lock()
+            .unwrap()
+            .values()
+            .map(|c| c.replica)
+            .collect()
+    }
+
+    /// Ends calls whose instance died before their timeout.
+    fn expire_rings(&self) {
+        let now = self.now();
+        let old: Vec<_> = self
+            .rings
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, ring)| now.duration_since(ring.started) > RING_TIMEOUT)
+            .map(|(people, ring)| (*people, ring.started))
+            .collect();
+        for ((caller, target), started) in old {
+            self.end_ring(caller, target, Some(started), RingEnd::Timeout);
+        }
+    }
+
+    fn overdue_rings(&self) -> bool {
+        let now = Utc::now().timestamp_millis();
+        self.rings
+            .lock()
+            .unwrap()
+            .values()
+            .any(|ring| now - ring.started.0 > RING_TIMEOUT.as_millis() as i64 + 5_000)
+    }
+
+    pub(crate) fn discord_live(&self) -> bool {
+        self.discord_live.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn discord_seen(&self, discord_id: &str) -> bool {
+        self.discord_seen.lock().unwrap().contains(discord_id)
+    }
+
+    fn set_discord_live(&self, live: bool) {
+        self.discord_live.store(live, Ordering::SeqCst);
+        if !live {
+            self.discord_seen.lock().unwrap().clear();
+        }
+    }
+
+    /// Accounts with an activity now.
+    pub(crate) fn active_users(&self) -> Vec<Uuid> {
+        self.activities.lock().unwrap().keys().copied().collect()
     }
 
     /// Whether this connection resumed its id and is joining its first call
@@ -836,6 +1013,7 @@ impl Hub {
     /// Takes these people (everyone, when `users` is None) out of a server
     /// they lost: they stop watching it and leave its voice rooms.
     pub(crate) fn remove_from_server(&self, server: Uuid, users: Option<Uuid>) {
+        self.access_changed();
         let mut clients = self.clients.lock().unwrap();
         let mut left = Vec::new();
         for (id, client) in clients
@@ -875,6 +1053,7 @@ impl Hub {
     /// A deleted channel: whoever was talking in it leaves the call, and
     /// nobody can keep typing there.
     pub(crate) fn remove_channel(&self, channel: Uuid) {
+        self.access_changed();
         let mut clients = self.clients.lock().unwrap();
         let mut left = Vec::new();
         for (id, client) in clients.iter_mut() {
@@ -914,7 +1093,7 @@ impl Hub {
         self.resumed.lock().unwrap().remove(&id);
         let mut clients = self.clients.lock().unwrap();
         if let Some(client) = clients.remove(&id) {
-            self.departed.lock().unwrap().insert(id, Instant::now());
+            self.departed.lock().unwrap().insert(id, self.now());
             // Shutting down: the others keep their calls and the app resumes
             // this one on the next process, so nobody hears it left.
             if self.draining() {
@@ -971,6 +1150,21 @@ impl Hub {
         if others >= limits.capacity {
             return Err(ApiError::bad("Este canal de voz está cheio."));
         }
+        // Back in the call its place was held in: it goes on as it was, with
+        // the screen and the drawings on it, until the app says otherwise.
+        let client = clients.get_mut(&id).expect("checked above");
+        if std::mem::take(&mut client.held) {
+            if let Some(voice) = client.voice.as_mut().filter(|v| v.channel == channel.id) {
+                voice.muted = muted;
+                voice.deafened = deafened;
+                voice.server_muted = server_muted;
+                voice.screens = limits.screens;
+                let voice = voice.clone();
+                self.direct(id, self.joined(&clients, channel.id, id));
+                self.changed(&clients, &voice);
+                return Ok(false);
+            }
+        }
         // One active voice membership per account, including other tabs/devices.
         let old: Vec<_> = clients
             .iter_mut()
@@ -999,20 +1193,24 @@ impl Hub {
             screens: limits.screens,
         };
         clients.get_mut(&id).unwrap().voice = Some(voice.clone());
-        self.direct(
-            id,
-            json!({
-                "type": "voice.joined", "channelId": channel.id, "peerId": id,
-                "participants": Self::participants(&clients, channel.id),
-                "boards": self.boards_in(&clients, channel.id)
-            }),
-        );
+        self.direct(id, self.joined(&clients, channel.id, id));
         self.changed(&clients, &voice);
         Ok(arrived)
     }
 
+    fn joined(&self, clients: &HashMap<Uuid, Client>, channel: Uuid, id: Uuid) -> Value {
+        json!({
+            "type": "voice.joined", "channelId": channel, "peerId": id,
+            "participants": Self::participants(clients, channel),
+            "boards": self.boards_in(clients, channel)
+        })
+    }
+
     fn leave(&self, id: Uuid) {
         let mut clients = self.clients.lock().unwrap();
+        if let Some(client) = clients.get_mut(&id) {
+            client.held = false;
+        }
         if let Some(voice) = clients.get_mut(&id).and_then(|c| c.voice.take()) {
             self.direct(
                 id,
@@ -1080,6 +1278,7 @@ impl Hub {
     /// Silences (or lets speak again) this person in the server's voice
     /// rooms; everyone in the room sees it.
     pub(crate) fn set_server_muted(&self, server: Uuid, user: Uuid, muted: bool) {
+        self.access_changed();
         let mut clients = self.clients.lock().unwrap();
         let mut rooms = Vec::new();
         for client in clients.values_mut().filter(|c| c.user.id == user) {
@@ -1149,6 +1348,7 @@ impl Hub {
 
     /// Checks again, on the next message typed, where these people may write.
     pub(crate) fn recheck_typing(&self, users: &[Uuid]) {
+        self.access_changed();
         for client in self.clients.lock().unwrap().values_mut() {
             if users.contains(&client.user.id) {
                 client.typing.clear();
@@ -1171,7 +1371,7 @@ impl Hub {
         };
         {
             let mut typing = self.typing.lock().unwrap();
-            let now = Instant::now();
+            let now = self.now();
             if typing
                 .get(&(user.id, channel))
                 .is_some_and(|last| now.duration_since(*last) < TYPING_INTERVAL)
@@ -1344,13 +1544,16 @@ async fn ring(state: &AppState, id: Uuid, caller: &UserView, target: Uuid) -> Ap
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Pessoa não encontrada.".into()))?
         .into();
     let phones = crate::push::phones(state, target, channel.id).await?;
-    let (started, mut ended) = state.realtime.ring(
-        id,
-        person,
-        (channel.id, &channel.name),
-        (server.id, &server.name),
-        phones.is_some(),
-    )?;
+    let (started, mut ended) = state
+        .realtime
+        .ring(
+            id,
+            person,
+            (channel.id, &channel.name),
+            (server.id, &server.name),
+            phones.is_some(),
+        )
+        .await?;
     let hub = state.realtime.clone();
     let caller_id = caller.id;
     tokio::spawn(async move {
@@ -1419,14 +1622,27 @@ async fn announce_arrival(
 
 /// Before a private channel's call or typing reaches anyone, the hub learns
 /// who sees it.
-async fn restrict(state: &AppState, channel: &channel::Model) -> ApiResult<()> {
+async fn restrict(state: &AppState, channel: &channel::Model, epoch: u64) -> ApiResult<()> {
     if let (Some(server), Some(audience)) = (
         channel.server_id,
         crate::privacy::audience(&state.db, channel).await?,
     ) {
-        state.realtime.restrict(server, channel.id, Some(audience));
+        state
+            .realtime
+            .restrict(server, channel.id, Some(audience), epoch);
     }
     Ok(())
+}
+
+/// How many times a command is checked again when someone's access changes
+/// while it is being checked.
+const ACCESS_ATTEMPTS: usize = 5;
+
+fn busy() -> ApiError {
+    ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Não foi possível concluir agora. Tente de novo.".into(),
+    )
 }
 
 async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) -> ApiResult<()> {
@@ -1434,10 +1650,16 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
         Command::Ping => state.realtime.direct(id, json!({ "type": "pong" })),
         Command::Watch { server_id } => {
             let _access = state.realtime.access.read().await;
-            if let Some(server) = server_id {
-                require_member(&state.db, server, user.id).await?;
+            for _ in 0..ACCESS_ATTEMPTS {
+                let epoch = state.realtime.epoch();
+                if let Some(server) = server_id {
+                    require_member(&state.db, server, user.id).await?;
+                }
+                if state.realtime.watch(id, server_id, epoch).await?.is_ok() {
+                    return Ok(());
+                }
             }
-            state.realtime.watch(id, server_id);
+            return Err(busy());
         }
         Command::Join {
             channel_id,
@@ -1446,31 +1668,34 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             resume,
         } => {
             let _access = state.realtime.access.read().await;
-            let channel = require_channel(&state.db, channel_id, user.id, "voice").await?;
-            restrict(state, &channel).await?;
-            // Silenced by the moderation: it lasts across calls.
-            let server_muted = member::Entity::find_by_id((server_of(&channel)?, user.id))
-                .one(&state.db)
-                .await?
-                .is_some_and(|m| m.voice_muted);
             // Only a connection that really resumed its id may rejoin quietly,
             // and only in its first call: the app says which call it was in.
-            let quiet = state.realtime.take_resumed(id) && resume;
-            // People and screens follow the plan of the server's owner.
-            let limits = crate::plans::room_limits(&state.db, server_of(&channel)?).await?;
-            if state
-                .realtime
-                .join(id, channel.clone(), muted, deafened, server_muted, limits)?
-                && !quiet
-            {
-                // The arrival is only a notification: a failure here must not undo the join.
-                if let Err(error) = announce_arrival(state, user, &channel).await {
-                    eprintln!(
-                        "Não foi possível avisar a entrada na sala de voz: {}",
-                        error.1
-                    );
+            let quiet = state.realtime.take_resumed(id).await? && resume;
+            for _ in 0..ACCESS_ATTEMPTS {
+                let epoch = state.realtime.epoch();
+                let channel = require_channel(&state.db, channel_id, user.id, "voice").await?;
+                restrict(state, &channel, epoch).await?;
+                // Silenced by the moderation: it lasts across calls.
+                let server_muted = member::Entity::find_by_id((server_of(&channel)?, user.id))
+                    .one(&state.db)
+                    .await?
+                    .is_some_and(|m| m.voice_muted);
+                // People and screens follow the plan of the server's owner.
+                let limits = crate::plans::room_limits(&state.db, server_of(&channel)?).await?;
+                let joined = state
+                    .realtime
+                    .join(id, &channel, muted, deafened, server_muted, limits, epoch)
+                    .await?;
+                let Ok(arrived) = joined else { continue };
+                if arrived && !quiet {
+                    // The arrival is only a notification: a failure here must not undo the join.
+                    if let Err(error) = announce_arrival(state, user, &channel).await {
+                        tracing::warn!(error = %error.1, "Não foi possível avisar a entrada na sala de voz");
+                    }
                 }
+                return Ok(());
             }
+            return Err(busy());
         }
         Command::Leave => state.realtime.leave(id),
         Command::VoiceState {
@@ -1479,70 +1704,88 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             screen,
             camera,
             screen_audio,
-        } => state.realtime.update(
-            id,
-            Controls {
-                muted,
-                deafened,
-                screen,
-                camera,
-                screen_audio,
-            },
-        )?,
+        } => {
+            state
+                .realtime
+                .update(
+                    id,
+                    Controls {
+                        muted,
+                        deafened,
+                        screen,
+                        camera,
+                        screen_audio,
+                    },
+                )
+                .await?
+        }
         Command::Signal { peer_id, data } => {
             let _access = state.realtime.access.read().await;
-            state.realtime.signal(id, peer_id, data)?;
+            state.realtime.signal(id, peer_id, data).await?;
         }
         Command::Typing { channel_id } => {
             let _access = state.realtime.access.read().await;
             // Access is checked once per connection and channel: typing is chatty.
-            let scope = match state.realtime.typing_scope(id, channel_id) {
-                Some(scope) => scope,
-                None => {
-                    let channel =
-                        require_channel(&state.db, channel_id, user.id, crate::MESSAGES).await?;
-                    restrict(state, &channel).await?;
-                    crate::blocks::refuse_in(&state.db, &channel, user.id).await?;
-                    let scope = match channel.server_id {
-                        Some(server) => Scope::Server(server),
-                        None => Scope::Direct(
-                            crate::dms::require_participant(&state.db, channel.id, user.id)
-                                .await?
-                                .other(user.id),
-                        ),
-                    };
-                    state.realtime.allow_typing(id, channel_id, scope);
-                    scope
+            for _ in 0..ACCESS_ATTEMPTS {
+                let epoch = state.realtime.epoch();
+                let scope = match state.realtime.typing_scope(id, channel_id) {
+                    Some(scope) => scope,
+                    None => {
+                        let channel =
+                            require_channel(&state.db, channel_id, user.id, crate::MESSAGES)
+                                .await?;
+                        restrict(state, &channel, epoch).await?;
+                        crate::blocks::refuse_in(&state.db, &channel, user.id).await?;
+                        match channel.server_id {
+                            Some(server) => Scope::Server(server),
+                            None => Scope::Direct(
+                                crate::dms::require_participant(&state.db, channel.id, user.id)
+                                    .await?
+                                    .other(user.id),
+                            ),
+                        }
+                    }
+                };
+                if state
+                    .realtime
+                    .typing(id, channel_id, scope, epoch)
+                    .await?
+                    .is_ok()
+                {
+                    return Ok(());
                 }
-            };
-            state.realtime.typing(id, channel_id, scope);
+            }
+            return Err(busy());
         }
         Command::Presence { status } => {
-            if state.realtime.set_status(user.id, status)? {
+            if state.realtime.set_status(user.id, status).await? {
                 announce(state, user.id).await;
             }
         }
         Command::Ring { user_id } => ring(state, id, user, user_id).await?,
         Command::DeclineRing { caller_id } => state.realtime.decline(id, caller_id),
-        Command::Point { screen_id, at } => state.realtime.point(id, screen_id, at)?,
+        Command::Point { screen_id, at } => state.realtime.point(id, screen_id, at).await?,
         Command::Draw {
             screen_id,
             stroke,
             tool,
             color,
             points,
-        } => state
-            .realtime
-            .draw(id, screen_id, stroke, tool, color, points)?,
+        } => {
+            state
+                .realtime
+                .draw(id, screen_id, stroke, tool, color, points)
+                .await?
+        }
         Command::Erase {
             screen_id,
             stroke,
             all,
-        } => state.realtime.erase(id, screen_id, stroke, all)?,
-        Command::Policy { mode, allowed } => state.realtime.set_policy(id, mode, allowed)?,
-        Command::Ask { screen_id } => state.realtime.ask_to_draw(id, screen_id)?,
+        } => state.realtime.erase(id, screen_id, stroke, all).await?,
+        Command::Policy { mode, allowed } => state.realtime.set_policy(id, mode, allowed).await?,
+        Command::Ask { screen_id } => state.realtime.ask_to_draw(id, screen_id).await?,
         Command::React { reaction } => {
-            state.realtime.react(id, reaction)?;
+            state.realtime.react(id, reaction).await?;
         }
     }
     Ok(())
@@ -1561,6 +1804,9 @@ pub(crate) async fn upgrade(
                 "Origem não permitida.".into(),
             ));
         }
+    }
+    if !state.realtime.accepting() {
+        return Err(busy());
     }
     Ok(ws
         .max_message_size(64 * 1024)
@@ -1626,16 +1872,27 @@ async fn connected(state: AppState, mut socket: WebSocket) {
         .map(|(id, _)| id);
     let mut events = state.realtime.events.subscribe();
     let mut closing = state.realtime.closing.subscribe();
-    let Some((id, first)) = state.realtime.connect(
-        resume,
-        Client {
-            user: user.clone(),
-            session: hash.clone(),
-            watching: None,
-            voice: None,
-            typing: HashMap::new(),
-        },
-    ) else {
+    let _open = state.realtime.opened();
+    // The instance's name now: it changes if it loses the others.
+    let replica = state.realtime.replica();
+    let connected = state
+        .realtime
+        .connect(
+            resume,
+            Client {
+                user: user.clone(),
+                session: hash.clone(),
+                watching: None,
+                voice: None,
+                typing: HashMap::new(),
+                replica,
+                held: false,
+            },
+        )
+        .await;
+    // Not in touch with the other instances: the app tries again.
+    let Ok(connected) = connected else { return };
+    let Some((id, first)) = connected else {
         // Each connection receives every event; an account doesn't need more.
         let _ = socket
             .send(Message::Text(
@@ -1658,7 +1915,7 @@ async fn connected(state: AppState, mut socket: WebSocket) {
         json!({ "type": "ready", "peerId": id, "resume": resume_proof(key, user.id, &hash, id) });
     let ready = Message::Text(ready.to_string().into());
     if sender.send(ready).await.is_err() {
-        state.realtime.disconnect(id);
+        state.realtime.disconnect(id, replica).await;
         went_offline(&state, user.id).await;
         return;
     }
@@ -1712,6 +1969,8 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             event = events.recv() => {
                 let Ok(event) = event else { break };
                 if event.recipients.contains(&id) {
+                    // The connection moved to another instance.
+                    if event.payload.is_null() { break; }
                     let result = timeout(Timeout::from_secs(5), sender.send(Message::Text(event.payload.to_string().into()))).await;
                     if !matches!(result, Ok(Ok(()))) || event.close { break; }
                 }
@@ -1730,7 +1989,7 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             }
         }
     }
-    state.realtime.disconnect(id);
+    state.realtime.disconnect(id, replica).await;
     went_offline(&state, user.id).await;
     let _ = timeout(Timeout::from_secs(1), sender.close()).await;
 }
@@ -1827,6 +2086,8 @@ mod tests {
                 watching: None,
                 voice: None,
                 typing: HashMap::new(),
+                replica: Uuid::nil(),
+                held: false,
             },
         );
         id
@@ -1839,7 +2100,7 @@ mod tests {
             "https://app.example.com".into(),
             crate::google::GoogleConfig::disabled(),
         );
-        let hub = &state.realtime;
+        let hub = &state.realtime.hub;
         let user = UserView {
             id: Uuid::new_v4(),
             ..Default::default()
@@ -1901,6 +2162,8 @@ mod tests {
                 watching: None,
                 voice: None,
                 typing: HashMap::new(),
+                replica: Uuid::nil(),
+                held: false,
             };
             hub.connect(None, session).map(|(_, first)| first)
         };
@@ -1927,6 +2190,8 @@ mod tests {
             watching: None,
             voice: None,
             typing: HashMap::new(),
+            replica: Uuid::nil(),
+            held: false,
         }
     }
 
@@ -2484,7 +2749,7 @@ mod tests {
         hub.end_ring(
             ana,
             caio,
-            Some(caio_started + std::time::Duration::from_millis(1)),
+            Some(Moment(caio_started.0 + 1)),
             RingEnd::Timeout,
         );
         assert!(emitted(&mut events, "voice.ring.ended").is_empty());

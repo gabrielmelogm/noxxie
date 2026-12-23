@@ -39,8 +39,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # Shares the realtime state between instances (tests/api/cluster.rs).
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       TEST_DATABASE_URL: postgres://noxxie:noxxie_test@127.0.0.1:5432/noxxie_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -131,7 +142,7 @@ jobs:
       - name: Upload image and stack files
         run: |
           docker save "$IMAGE" | gzip -1 | ssh "ubuntu@$HOST" 'gunzip | docker load'
-          scp infra/docker/prod/compose.yaml infra/docker/prod/Caddyfile infra/docker/prod/deploy.sh \
+          scp infra/docker/prod/stack.yaml infra/docker/prod/Caddyfile infra/docker/prod/deploy.sh \
             infra/docker/prod/backup.sh "ubuntu@$HOST:/opt/disc-voice/"
       # The .env only exists on the server; secrets kept in GitHub are written
       # into it here. The value goes through stdin, never on a command line.
@@ -163,6 +174,8 @@ jobs:
           # The Lightsail bucket from noxxie-infra (aws_lightsail_bucket.files).
           FILES_BUCKET: disc-voice-files-481116707314
           FILES_REGION: sa-east-1
+          # Where errors and panics are reported; without it, only the logs.
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           # Public age key the daily database backup is encrypted to (backup.sh).
           BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
         run: |
@@ -212,6 +225,7 @@ jobs:
             echo "::warning::FCM_SERVICE_ACCOUNT/FCM_APP_ID/FCM_API_KEY are not set; the Android app gets no push notifications."
           fi
           if [ -n "$ANDROID_CERT_SHA256" ]; then sync ANDROID_CERT_SHA256 "$ANDROID_CERT_SHA256"; fi
+          sync SENTRY_DSN "$SENTRY_DSN"
           # Without it the backup stays off; no warning needed.
           if [ -n "$BACKUP_AGE_RECIPIENT" ]; then sync BACKUP_AGE_RECIPIENT "$BACKUP_AGE_RECIPIENT"; fi
           # Without the key the API keeps files on the instance's volume.
@@ -240,9 +254,9 @@ jobs:
             | sudo tee /etc/cron.d/noxxie-backup > /dev/null
           sudo chmod 644 /etc/cron.d/noxxie-backup
           EOF
-      # Blue/green (infra/docker/prod/deploy.sh): the new version starts in
-      # the idle color, Caddy moves to it once it is healthy and the old one
-      # closes its WebSockets with 1012, so the API never goes down.
+      # Docker Swarm (infra/docker/prod/deploy.sh): each instance is replaced
+      # only after a new one is healthy, and closes its WebSockets with 1012,
+      # so the API never goes down. A version that fails is rolled back.
       - name: Switch to the new version
         run: ssh "ubuntu@$HOST" "bash /opt/disc-voice/deploy.sh '$IMAGE'"
       - name: Health check (rolls back on failure)
@@ -255,14 +269,17 @@ jobs:
             sleep 4
           done
           echo "::error::$PUBLIC_URL/api/health did not respond; rolling back"
-          ssh "ubuntu@$HOST" 'cd /opt/disc-voice && docker compose logs --tail 50 "api-$(cat .active-color)"; bash deploy.sh rollback'
+          ssh "ubuntu@$HOST" 'docker service logs --tail 50 noxxie_api; bash /opt/disc-voice/deploy.sh rollback'
           exit 1
       - name: Remove old images
         if: success()
         run: |
           ssh "ubuntu@$HOST" IMAGE="$IMAGE" bash -s <<'EOF'
+          # The previous version stays: `deploy.sh rollback` needs it.
+          previous=$(docker service inspect --format \
+            '{{with .PreviousSpec}}{{.TaskTemplate.ContainerSpec.Image}}{{end}}' noxxie_api)
           docker images --format '{{.Repository}}:{{.Tag}}' disc-voice-api \
-            | grep -vE ":(blue|green)$" | grep -vF "$IMAGE" | xargs -r docker rmi || true
+            | grep -vxF -e "$IMAGE" -e "${previous:-$IMAGE}" | xargs -r docker rmi || true
           docker image prune -f
           EOF
       # Always, even when a step above failed: put back the rules from before.

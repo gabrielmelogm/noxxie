@@ -117,7 +117,7 @@ pub(crate) async fn status(
         .one(&state.db)
         .await?
         .map(|a| AccountView {
-            presence_seen: discord.presence_seen(&a.discord_id),
+            presence_seen: state.realtime.discord_seen(&a.discord_id),
             use_avatar: user.avatar_source.as_deref() == Some("discord"),
             consent_pending: a.consent_at.is_none(),
             can_list_guilds: a.refresh_token.is_some() || a.access_token.is_some(),
@@ -127,7 +127,7 @@ pub(crate) async fn status(
             avatar: a.avatar_url,
             share_activity: a.share_activity,
         });
-    let presence = *discord.live_presence.lock().unwrap();
+    let presence = state.realtime.discord_live();
     Ok(Json(StatusView {
         enabled: true,
         presence,
@@ -148,7 +148,7 @@ pub(crate) async fn link_account(
     Extension(user): Extension<UserView>,
 ) -> ApiResult<Json<UrlView>> {
     let discord = discord(&state)?;
-    let flow = discord.start_flow(Flow::Account { user: user.id });
+    let flow = discord.start_flow(Flow::Account { user: user.id }).await;
     Ok(Json(UrlView {
         url: discord.authorize_url(
             &redirect_uri(&state),
@@ -397,11 +397,13 @@ pub(crate) async fn install(
 ) -> ApiResult<Json<UrlView>> {
     let discord = discord(&state)?;
     require_owner(&state, id, user.id).await?;
-    let flow = discord.start_flow(Flow::Install {
-        user: user.id,
-        server: id,
-        guild: None,
-    });
+    let flow = discord
+        .start_flow(Flow::Install {
+            user: user.id,
+            server: id,
+            guild: None,
+        })
+        .await;
     Ok(Json(UrlView {
         url: discord.authorize_url(
             &redirect_uri(&state),
@@ -615,7 +617,7 @@ pub(crate) async fn create_import(
         .await?;
     }
     super::sync::publish(&state, &import).await?;
-    discord.wake();
+    super::wake(&state, &discord);
     Ok((StatusCode::CREATED, Json(ImportView::from(&import))))
 }
 
@@ -652,7 +654,7 @@ pub(crate) async fn retry_import(
     active.retry_at = Set(None);
     let import = active.update(&state.db).await?;
     super::sync::publish(&state, &import).await?;
-    discord.wake();
+    super::wake(&state, &discord);
     Ok(Json(ImportView::from(&import)))
 }
 
@@ -766,10 +768,12 @@ async fn confirmation(state: &AppState, discord: &Discord, flow: Flow, code: Str
             )
         }
     };
-    let token = discord.start_flow(Flow::Confirm {
-        flow: Box::new(flow),
-        code,
-    });
+    let token = discord
+        .start_flow(Flow::Confirm {
+            flow: Box::new(flow),
+            code,
+        })
+        .await;
     no_framing(document(
         "Confirme a conta",
         &text,
@@ -799,7 +803,7 @@ pub(crate) async fn confirm(
         )
         .into_response();
     };
-    let Some(Flow::Confirm { flow, code }) = discord.take_flow(&form.state) else {
+    let Some(Flow::Confirm { flow, code }) = discord.take_flow(&form.state).await else {
         return page(
             "Link expirado",
             "Este pedido de autorização expirou. Volte ao Noxxie e tente de novo.",
@@ -838,7 +842,10 @@ pub(crate) async fn callback(
         )
         .into_response();
     };
-    let flow = query.state.as_deref().and_then(|s| discord.take_flow(s));
+    let flow = match query.state.as_deref() {
+        Some(state) => discord.take_flow(state).await,
+        None => None,
+    };
     let Some(flow) = flow else {
         return page(
             "Link expirado",
@@ -852,10 +859,10 @@ pub(crate) async fn callback(
         let result = match (query.error.is_some(), code) {
             (true, _) => Err("O login foi cancelado no Discord.".to_owned()),
             (false, None) => Err("O Discord não enviou a autorização. Tente de novo.".to_owned()),
-            (false, Some(code)) => login(&state, &discord, &code)
-                .await
-                .map(|user| discord.issue_ticket(user, target.challenge()))
-                .map_err(|e| e.1),
+            (false, Some(code)) => match login(&state, &discord, &code).await {
+                Ok(user) => Ok(discord.issue_ticket(user, target.challenge()).await),
+                Err(error) => Err(error.1),
+            },
         };
         let location = match &result {
             Ok(ticket) => target.redirect(&state.web_url, Ok(ticket)),
@@ -924,7 +931,7 @@ pub(crate) async fn login_start(
             .and_then(|(state, challenge)| LoginTarget::web(state, challenge)),
     }
     .ok_or_else(|| ApiError::bad("Requisição de login inválida."))?;
-    let flow = discord.start_flow(Flow::Login { target });
+    let flow = discord.start_flow(Flow::Login { target }).await;
     Ok(Json(UrlView {
         url: discord.authorize_url(
             &redirect_uri(&state),
@@ -949,6 +956,7 @@ pub(crate) async fn login_finish(
     let discord = discord(&state)?;
     let id = discord
         .take_ticket(&input.ticket, input.verifier.as_deref())
+        .await
         .ok_or_else(|| {
             ApiError(
                 StatusCode::UNAUTHORIZED,
@@ -1432,11 +1440,13 @@ pub(crate) async fn import_guild(
             }),
         ));
     }
-    let flow = discord.start_flow(Flow::Install {
-        user: user.id,
-        server,
-        guild: Some(guild.clone()),
-    });
+    let flow = discord
+        .start_flow(Flow::Install {
+            user: user.id,
+            server,
+            guild: Some(guild.clone()),
+        })
+        .await;
     let install_url = discord.authorize_url(
         &redirect_uri(&state),
         &flow,

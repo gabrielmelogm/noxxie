@@ -7,7 +7,7 @@
 //! (the proxy) the client is the last `X-Forwarded-For` entry, the one Caddy
 //! appended; a public peer is the client itself and its header is ignored.
 
-use crate::UserView;
+use crate::{shared::Shared, UserView};
 use axum::{
     extract::{ConnectInfo, MatchedPath, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
@@ -140,11 +140,27 @@ const PRUNE_AT: usize = 10_000;
 #[derive(Default)]
 pub struct Limiter {
     windows: Mutex<HashMap<(String, String), (Instant, u32)>>,
+    /// With several instances, the counts they share.
+    shared: Option<Shared>,
 }
 
 impl Limiter {
-    pub fn new() -> Self {
-        Self::default()
+    pub(crate) fn new(shared: Option<Shared>) -> Self {
+        Self {
+            shared,
+            ..Self::default()
+        }
+    }
+
+    /// Counts a request on every instance; only on this one if Redis is away.
+    async fn count(&self, route: &str, client: String, rule: Rule) -> Result<(), Duration> {
+        if let Some(shared) = &self.shared {
+            let name = format!("limit:{route}:{client}");
+            if let Some((count, left)) = shared.count(&name, rule.window).await {
+                return if count > rule.max { Err(left) } else { Ok(()) };
+            }
+        }
+        self.hit(route, client, rule, Instant::now())
     }
 
     /// Counts a request; `Err` holds how long until the client may try again.
@@ -222,7 +238,7 @@ pub async fn limit(State(limiter): State<Arc<Limiter>>, request: Request, next: 
             }
         }
     };
-    match limiter.hit(&route, client, rule, Instant::now()) {
+    match limiter.count(&route, client, rule).await {
         Ok(()) => next.run(request).await,
         Err(wait) => {
             let seconds = wait.as_secs().max(1);
@@ -265,7 +281,7 @@ mod tests {
 
     #[tokio::test]
     async fn limits_each_client_per_route() {
-        let app = app(Arc::new(Limiter::new()));
+        let app = app(Arc::new(Limiter::new(None)));
         for _ in 0..10 {
             assert_eq!(
                 status(&app, "/api/auth/google", "203.0.113.7").await,
@@ -321,7 +337,7 @@ mod tests {
 
     #[test]
     fn window_resets() {
-        let limiter = Limiter::new();
+        let limiter = Limiter::new(None);
         let rule = Rule {
             max: 2,
             window: Duration::from_secs(10),

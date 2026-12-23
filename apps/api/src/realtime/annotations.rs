@@ -44,7 +44,7 @@ pub(crate) enum DrawMode {
 }
 
 /// The sharer's choice of who draws on their screen.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DrawPolicy {
     pub mode: DrawMode,
     /// Accounts picked in [`DrawMode::Chosen`].
@@ -88,7 +88,7 @@ pub(crate) enum Color {
 
 pub(crate) type Point = [u16; 2];
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Stroke {
     id: u32,
@@ -99,7 +99,7 @@ struct Stroke {
 }
 
 /// The drawings on one shared screen.
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Board {
     strokes: Vec<Stroke>,
     /// Points across `strokes`.
@@ -163,7 +163,7 @@ impl Hub {
 
     /// Spends one of the connection's pointer and drawing events this second.
     fn spend(&self, id: Uuid) -> bool {
-        let now = Instant::now();
+        let now = self.now();
         let mut budgets = self.budgets.lock().unwrap();
         let (since, used) = budgets.entry(id).or_insert((now, 0));
         if now.duration_since(*since) >= std::time::Duration::from_secs(1) {
@@ -356,7 +356,7 @@ impl Hub {
         if target.policy.mode != DrawMode::Chosen || target.policy.allows(target.sharer, user.id) {
             return Err(ApiError::bad("Não há o que pedir para esta tela."));
         }
-        let now = Instant::now();
+        let now = self.now();
         {
             let mut asks = self.asks.lock().unwrap();
             if asks

@@ -39,6 +39,10 @@ pub(super) async fn run(state: AppState) {
             "Não foi possível carregar as contas Discord vinculadas"
         );
     }
+    // What the process before this one had seen; the gateway tells it again.
+    for user in state.realtime.active_users() {
+        let _ = crate::activity::set(&state, user, None).await;
+    }
     let presence_allowed = discord.intents().await.is_none_or(|i| i.presence);
     if !presence_allowed {
         tracing::warn!(
@@ -50,7 +54,7 @@ pub(super) async fn run(state: AppState) {
     loop {
         let started = Instant::now();
         let end = session(&state, &discord, intents).await;
-        *discord.live_presence.lock().unwrap() = false;
+        state.realtime.set_discord_live(false);
         forget_presences(&state, &discord).await;
         match end {
             End::Retry(reason) => {
@@ -154,7 +158,7 @@ async fn session(state: &AppState, discord: &Arc<Discord>, intents: u64) -> End 
                         Some(0) => {
                             let event = payload["t"].as_str().unwrap_or_default();
                             if event == "READY" {
-                                *discord.live_presence.lock().unwrap() = intents & GUILD_PRESENCES != 0;
+                                state.realtime.set_discord_live(intents & GUILD_PRESENCES != 0);
                                 tracing::info!("Gateway do Discord conectado");
                             }
                             dispatch(state, event, &payload["d"]).await;
@@ -299,7 +303,7 @@ fn chosen<'a>(presence: &'a Value, own_app: &str) -> Option<(&'a Value, Activity
         Some((
             item,
             Activity {
-                kind,
+                kind: kind.into(),
                 name: short_text(&item["name"], 128)?,
                 details: short_text(&item["details"], 128),
                 state: short_text(&item["state"], 128),
@@ -308,7 +312,7 @@ fn chosen<'a>(presence: &'a Value, own_app: &str) -> Option<(&'a Value, Activity
                     .and_then(chrono::DateTime::from_timestamp_millis),
                 image,
                 image_text,
-                source: "discord",
+                source: "discord".into(),
             },
         ))
     })
@@ -362,7 +366,7 @@ mod tests {
         });
         let activity = activity(&presence, OWN).unwrap();
         assert_eq!(
-            (activity.kind, activity.name.as_str()),
+            (activity.kind.as_ref(), activity.name.as_str()),
             ("playing", "Minecraft")
         );
         assert_eq!(activity.details.as_deref(), Some("Sobrevivência"));

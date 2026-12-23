@@ -25,8 +25,8 @@
 	}
 }
 
-# Uma linha JSON por requisição (status, rota, duração), lida pelo Vector e
-# enviada ao OpenObserve (infra/docker/tools). O Caddy já omite Cookie e
+# Uma linha JSON por requisição (status, rota, duração), em
+# `docker service logs noxxie_caddy`. O Caddy já omite Cookie e
 # Authorization; da query saem os parâmetros sigilosos do retorno OAuth e o
 # texto das buscas. O Location pode conter o ticket de login.
 (access_log) {
@@ -45,15 +45,22 @@
 	}
 }
 
-# The API: `reverse_proxy` to the color that serves now (api-blue or
-# api-green), in upstream.caddy, which deploy.sh writes before reloading Caddy.
-# Its `stream_close_delay` keeps the WebSockets open across that reload: the
-# old color closes them itself, with 1012, once Caddy points at the new one.
+# The API: Swarm spreads the connections among the healthy instances of the
+# `api` service (stack.yaml). `lb_try_duration` covers the instant in which an
+# instance is replaced; `stream_close_delay` keeps the WebSockets open when
+# Caddy reloads.
+(api) {
+	reverse_proxy api:3001 {
+		lb_try_duration 10s
+		lb_try_interval 250ms
+		stream_close_delay 5m
+	}
+}
 
 {$APP_DOMAIN} {
 	import headers
 	import access_log
-	import /etc/caddy/upstream.caddy
+	import api
 }
 
 {$API_DOMAIN}, {$LEGACY_DOMAIN} {
@@ -61,30 +68,5 @@
 	import access_log
 	@page not path /api/*
 	redir @page https://{$APP_DOMAIN}{uri} permanent
-	import /etc/caddy/upstream.caddy
-}
-
-# Ferramentas de operação (infra/docker/tools, outro projeto do Compose na
-# mesma rede). Sem o snippet `headers`: a CSP do cliente web quebraria as
-# interfaces delas.
-(tool_headers) {
-	encode zstd gzip
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		-Server
-	}
-}
-
-# O domínio fica só no `.env` do servidor (o repositório é público); sem ele,
-# o bloco cai num nome `.localhost`, que não sai da máquina.
-# O OpenObserve não tem domínio: guarda todos os logs de acesso e só abre por
-# túnel SSH (veja infra/docker/tools/compose.yaml).
-
-# Portainer: painel do Docker.
-{$PORTAINER_DOMAIN} {
-	import tool_headers
-	reverse_proxy portainer:9000
+	import api
 }

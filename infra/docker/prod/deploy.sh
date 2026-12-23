@@ -1,154 +1,135 @@
 #!/usr/bin/env bash
-# Troca a versão da API sem tirá-la do ar (blue/green na mesma máquina).
+# Publica uma versão da API no Docker Swarm sem tirá-la do ar.
 #
-#   deploy.sh <imagem>   sobe a imagem na cor parada e passa o tráfego para ela
-#   deploy.sh rollback   volta para a cor anterior, que fica parada mas guardada
+#   deploy.sh <imagem>   aplica as migrações e troca as instâncias, uma a uma
+#   deploy.sh rollback   volta a API e o worker para a versão anterior
 #
 # Passos de um deploy:
-#   1. a imagem nova recebe a tag da cor parada (disc-voice-api:blue ou :green)
-#      e sobe nessa cor, que aplica as migrações antes de abrir a porta;
-#   2. só quando /api/health responde direto no container, o Caddy passa a
-#      apontar para ela (upstream.caddy + caddy reload, sem derrubar conexões);
-#   3. a cor antiga recebe SIGTERM: fecha os WebSockets com 1012, os apps
-#      reconectam na nova em menos de 1 s e retomam as chamadas.
+#   1. as migrações rodam num container à parte, com a versão antiga ainda
+#      atendendo: precisam ser compatíveis com ela ("Migrações" no AGENTS.md);
+#   2. o Swarm sobe uma instância nova, espera o healthcheck e só então para
+#      uma antiga, que fecha os WebSockets com 1012: os apps reconectam na
+#      outra em menos de 1 s e retomam as chamadas;
+#   3. se a versão nova não ficar saudável, o próprio Swarm volta a anterior, e
+#      este script termina com erro.
 #
-# As migrações rodam enquanto a versão antiga ainda atende: precisam ser
-# compatíveis com ela (veja "Migrações" no AGENTS.md).
-#
-# Roda em /opt/disc-voice, chamado por .github/workflows/api.yml.
+# Roda em /opt/disc-voice, chamado por .github/workflows/api.yml. Funciona numa
+# máquina nova: inicia o Swarm, a rede e os volumes que faltarem.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# Compose must use the synced .env even in a manual deploy or rollback.
-unset ADMIN_EMAILS REQUIRE_TERMS
+STACK=noxxie
+# Quanto esperar cada serviço terminar de trocar.
+TIMEOUT=${TIMEOUT:-300}
 
-PROJECT=${COMPOSE_PROJECT_NAME:-disc-voice}
-# Quanto esperar a cor nova responder: as migrações rodam antes.
-HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-120}
+# Um valor do .env, sem executá-lo como shell.
+env_value() { grep -m1 "^$1=" .env | cut -d= -f2- || true; }
 
-active=$(cat .active-color 2>/dev/null || true)
-previous=$(cat .previous-color 2>/dev/null || true)
-
-other() { [ "$1" = blue ] && echo green || echo blue; }
-
-# O container `api` de antes do blue/green, se ainda existir.
-legacy() {
-  docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" \
-    --filter "label=com.docker.compose.service=api"
+prepare() {
+  if [ "$(docker info --format '{{.Swarm.LocalNodeState}}')" != active ]; then
+    # Um nó só: nada do Swarm escuta fora da máquina.
+    docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377 >/dev/null
+    docker swarm update --task-history-limit 2 >/dev/null
+  fi
+  docker network inspect noxxie >/dev/null 2>&1 \
+    || docker network create --driver overlay --attachable noxxie >/dev/null
+  local volume
+  for volume in postgres-data api-uploads caddy-data caddy-config; do
+    docker volume create "disc-voice_$volume" >/dev/null
+  done
 }
 
-# Aponta o Caddy para a cor (ou para o `api` antigo). Escreve no mesmo
-# arquivo (mesmo inode), que o container do Caddy monta.
-point() {
-  local host=$1
-  local next
-  next=$(cat <<EOF
-# Escrito por deploy.sh: a cor que atende a API agora.
-reverse_proxy $host:3001 {
-	# Mantém os WebSockets abertos no reload do Caddy: a cor antiga os fecha
-	# com 1012 quando recebe o SIGTERM.
-	stream_close_delay 5m
-}
-EOF
-)
-  printf '%s\n' "$next" > upstream.caddy
+# O que o stack.yaml interpola. O resto do .env chega aos containers pelo env_file.
+stack() {
+  local name
+  for name in POSTGRES_PASSWORD APP_DOMAIN API_DOMAIN DOMAIN; do
+    export "$name=$(env_value "$name")"
+  done
+  export API_IMAGE=$1 API_RELEASE=${1##*:}
+  docker stack deploy --detach=true --resolve-image never --prune -c stack.yaml "$STACK"
 }
 
-reload_caddy() {
-  docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
-}
+exists() { docker service inspect "${STACK}_$1" >/dev/null 2>&1; }
 
-# /api/health direto no container da cor, pela rede do compose.
+field() { docker service inspect --format "$2" "${STACK}_$1"; }
+
+# Containers do serviço que passaram no healthcheck, com esta imagem.
 healthy() {
-  docker compose exec -T caddy wget -q -T 3 -O /dev/null "http://$1:3001/api/health" 2>/dev/null
+  docker ps -q --filter "label=com.docker.swarm.service.name=${STACK}_$1" \
+    --filter health=healthy --filter "ancestor=$2" | wc -l
 }
 
-wait_healthy() {
-  local host=$1 start=$SECONDS
-  until healthy "$host"; do
-    if (( SECONDS - start > HEALTH_TIMEOUT )); then
-      echo "::error::$host não respondeu /api/health em ${HEALTH_TIMEOUT}s"
+# Espera o serviço ter todas as instâncias saudáveis na imagem.
+converge() {
+  local service=$1 image=$2 start=$SECONDS wanted state
+  wanted=$(field "$service" '{{.Spec.Mode.Replicated.Replicas}}')
+  while true; do
+    state=$(field "$service" '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}')
+    case "$state" in
+      rollback*|paused)
+        echo "::error::$service não ficou saudável: o Swarm voltou a versão anterior"
+        return 1 ;;
+    esac
+    if [ "$state" != updating ] \
+      && [ "$(field "$service" '{{.Spec.TaskTemplate.ContainerSpec.Image}}')" = "$image" ] \
+      && [ "$(healthy "$service" "$image")" -ge "$wanted" ]; then
+      echo "$service: $wanted instância(s) em $(( SECONDS - start ))s"
+      return 0
+    fi
+    if (( SECONDS - start > TIMEOUT )); then
+      echo "::error::$service não terminou a troca em ${TIMEOUT}s (estado: ${state:-nenhum})"
+      docker service ps --no-trunc "${STACK}_$service" | head -n 8
       return 1
     fi
     sleep 2
   done
-  echo "$host respondeu em $(( SECONDS - start ))s"
 }
 
-# Para a cor (ou o container antigo) que não atende mais. O SIGTERM faz a API
-# fechar os WebSockets com 1012; o container fica guardado para o rollback.
-retire() {
-  case "$1" in
-    "") ;;
-    legacy) docker stop -t 30 $(legacy) >/dev/null ;;
-    *) docker compose stop -t 30 "api-$1" ;;
-  esac
-}
-
-switch_to() {
-  local color=$1
-  point "api-$color"
-  reload_caddy
-  echo "$color" > .active-color
-}
+show_logs() { docker service logs --tail 60 "${STACK}_$1" 2>&1 || true; }
 
 deploy() {
-  local image=$1
-  local from=$active
-  if [ -z "$from" ] && [ -n "$(legacy)" ]; then from=legacy; fi
-  local next
-  next=$(other "${active:-green}")
-
-  # Primeira vez com blue/green: o Caddy continua no `api` antigo até a cor
-  # nova estar de pé. Sem nenhuma API, já aponta para a nova.
-  if [ ! -s upstream.caddy ]; then
-    if [ "$from" = legacy ]; then point api; else point "api-$next"; fi
+  local image=$1 first=no
+  prepare
+  exists api || first=yes
+  if [ "$first" = yes ]; then
+    # Primeiro só o banco e o Redis: a API espera as migrações.
+    API_REPLICAS=0 WORKER_REPLICAS=0 stack "$image"
   fi
-
-  docker tag "$image" "disc-voice-api:$next"
-  docker compose up -d db
-  # Só recria o Caddy quando a configuração dele mudou (como na primeira vez,
-  # que monta o upstream.caddy).
-  docker compose up -d --no-deps caddy
-  docker compose up -d --no-deps --force-recreate "api-$next"
-
-  if ! wait_healthy "api-$next"; then
-    docker compose logs --tail 80 "api-$next" || true
-    docker compose stop -t 30 "api-$next"
-    exit 1
-  fi
-
-  switch_to "$next"
-  echo "${from}" > .previous-color
-  retire "$from"
-  # O container antigo só servia para o rollback do primeiro deploy.
-  if [ "$from" != legacy ] && [ -n "$(legacy)" ]; then docker rm -f $(legacy) >/dev/null; fi
-  echo "API em api-$next (antes: ${from:-nenhuma})"
+  converge db "$(field db '{{.Spec.TaskTemplate.ContainerSpec.Image}}')"
+  docker run --rm --network noxxie --env-file .env \
+    -e "DATABASE_URL=postgres://discvoice:$(env_value POSTGRES_PASSWORD)@db:5432/discvoice" \
+    "$image" /app/disc-api migrate
+  stack "$image"
+  local service
+  for service in api worker; do
+    if ! converge "$service" "$image"; then
+      show_logs "$service"
+      exit 1
+    fi
+  done
+  # O arquivo é o mesmo no container; recarregar não derruba conexões.
+  local caddy
+  for _ in $(seq 30); do
+    caddy=$(docker ps -q --filter "label=com.docker.swarm.service.name=${STACK}_caddy" | head -n1)
+    if [ -n "$caddy" ] && docker exec "$caddy" caddy reload --config /etc/caddy/Caddyfile; then
+      echo "Versão no ar: $image"
+      return
+    fi
+    sleep 1
+  done
+  echo "::error::O Caddy não aceitou a configuração"
+  exit 1
 }
 
 rollback() {
-  if [ -z "$previous" ] || [ -z "$active" ]; then
-    echo "::error::Nada para voltar: não há cor anterior registrada"
-    exit 1
-  fi
-  local target=$previous
-  if [ "$target" = legacy ]; then
-    local container image
-    container=$(legacy)
-    image=$(docker inspect --format '{{.Image}}' "$container")
-    target=$(other "$active")
-    docker tag "$image" "disc-voice-api:$target"
-  fi
-  # Reuse the previous image, but apply today's .env, including revocations.
-  docker compose up -d --no-deps --force-recreate --pull never "api-$target"
-  if ! wait_healthy "api-$target"; then
-    docker compose stop -t 30 "api-$target"
-    return 1
-  fi
-  switch_to "$target"
-  echo "$active" > .previous-color
-  retire "$active"
-  echo "API de volta em api-$target"
+  local service
+  for service in api worker; do
+    if [ -z "$(field "$service" '{{with .PreviousSpec}}{{.TaskTemplate.ContainerSpec.Image}}{{end}}')" ]; then
+      echo "::error::Nada para voltar: $service não tem versão anterior"
+      exit 1
+    fi
+    docker service rollback --detach=false "${STACK}_$service"
+  done
 }
 
 case "${1:-}" in

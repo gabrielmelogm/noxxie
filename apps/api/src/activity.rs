@@ -4,13 +4,14 @@
 //! publish through [`set`] with their own `source`.
 use super::*;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Activity {
     /// playing, streaming, listening, watching or competing.
-    pub kind: &'static str,
+    pub kind: Cow<'static, str>,
     pub name: String,
     pub details: Option<String>,
     pub state: Option<String>,
@@ -20,7 +21,7 @@ pub(crate) struct Activity {
     /// Tooltip of the thumbnail, e.g. the album name.
     pub image_text: Option<String>,
     /// Where it came from, e.g. `discord`.
-    pub source: &'static str,
+    pub source: Cow<'static, str>,
 }
 
 /// The user and everyone who shares a server with them.
@@ -44,7 +45,7 @@ pub(crate) async fn audience(db: &DatabaseConnection, user: Uuid) -> ApiResult<H
 
 /// Sets (or clears, with `None`) a user's activity and tells who can see it.
 pub(crate) async fn set(state: &AppState, user: Uuid, activity: Option<Activity>) -> ApiResult<()> {
-    if !state.realtime.set_activity(user, activity.clone()) {
+    if !state.realtime.set_activity(user, activity.clone()).await? {
         return Ok(());
     }
     let audience = audience(&state.db, user).await?;

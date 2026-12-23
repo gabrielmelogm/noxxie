@@ -1,6 +1,6 @@
 # Produção da API
 
-A stack que roda no servidor (Caddy, PostgreSQL e a API em duas cores) e os scripts de deploy e backup. A instância do Lightsail, o firewall, o bucket e as roles da AWS são criados pelo Terraform do repositório privado [`gabrielmelogm/noxxie-infra`](https://github.com/gabrielmelogm/noxxie-infra), que tem a própria CI de plan e apply. Este repositório só faz o deploy da API e das releases.
+A stack do Docker Swarm que roda no servidor (Caddy, PostgreSQL, Redis, duas réplicas da API e um worker) e os scripts de deploy e backup. A instância do Lightsail, o firewall, o bucket e as roles da AWS são criados pelo Terraform do repositório privado [`gabrielmelogm/noxxie-infra`](https://github.com/gabrielmelogm/noxxie-infra), que tem a própria CI de plan e apply. Este repositório só faz o deploy da API e das releases.
 
 ## Variáveis e secrets do repositório
 
@@ -11,8 +11,9 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 - Secret `LIGHTSAIL_SSH_KEY`: chave privada de deploy, cuja chave pública está em `~ubuntu/.ssh/authorized_keys` no servidor.
 - Secret `KLIPY_TOKEN`: chave da API do Klipy (GIFs). O deploy grava o valor no `.env` do servidor.
 - Secrets `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`: chave do bucket de arquivos (veja "Arquivos" no README do `noxxie-infra`).
+- Secret `SENTRY_DSN` (opcional): endereço do projeto no Sentry que recebe os erros da API; veja "Erros (Sentry)".
 - Secret `RELEASE_NOTIFY_TOKEN` e variável opcional `BACKUP_AGE_RECIPIENT`: descritos abaixo.
-- Variável `ADMIN_EMAILS` (opcional): e-mails das contas que veem a aba **Administração** do app (limites dos planos e quem tem o Pro), separados por vírgula em uma linha. O deploy sempre sincroniza essa lista com o `.env`, inclusive quando ela está vazia ou foi removida no GitHub. A lista nova vale assim que o novo contêiner assume o tráfego.
+- Variável `ADMIN_EMAILS` (opcional): e-mails das contas que veem a aba **Administração** do app (limites dos planos e quem tem o Pro), separados por vírgula em uma linha. O deploy sempre sincroniza essa lista com o `.env`, inclusive quando ela está vazia ou foi removida no GitHub. A lista nova vale conforme as réplicas são trocadas.
 - Variável `REQUIRE_TERMS` (opcional): com `true`, a API recusa criar conteúdo até a pessoa aceitar os termos. Ligue só quando os apps publicados tiverem a tela de aceite.
 - Variáveis `APNS_KEY_ID` e `APNS_TEAM_ID` e secret `APNS_KEY` (opcionais): notificações push do app do iPhone. `APNS_KEY` é o conteúdo do `.p8` criado em developer.apple.com > Keys com "Apple Push Notifications service" (exige o Apple Developer Program). O deploy grava as três no `.env` do servidor, com a chave numa linha só (`\n` no lugar das quebras). Sem elas, a API só avisa no log que as notificações estão desativadas.
 - Variáveis `APPLE_KEY_ID` e `APPLE_TEAM_ID` e secret `APPLE_KEY` (opcionais): login com a Apple no iPhone. `APPLE_KEY` é o conteúdo do `.p8` criado em developer.apple.com > Keys com "Sign in with Apple".
@@ -21,18 +22,44 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 
 ## Deploy da API
 
-`.github/workflows/api.yml` testa a API e, na `main`, compila a imagem no runner, envia por SSH (`docker save | docker load`) e roda `infra/docker/prod/deploy.sh` no servidor. A troca não tira a API do ar (blue/green na mesma instância):
+`.github/workflows/api.yml` testa a API e, na `main`, compila a imagem no runner, envia por SSH (`docker save | docker load`) e roda `infra/docker/prod/deploy.sh` no servidor. O Docker Swarm, num nó só, troca as réplicas sem tirar a API do ar:
 
-1. A API roda em duas cores, `api-blue` e `api-green`, e só uma atende por vez (`/opt/disc-voice/.active-color`). A imagem nova recebe a tag da cor parada (`disc-voice-api:blue` ou `:green`) e sobe nela. As migrações rodam antes de a porta abrir.
-2. Quando `/api/health` responde direto no container novo, o script reescreve `upstream.caddy` e recarrega o Caddy. O `stream_close_delay` mantém os WebSockets abertos durante o reload.
-3. A cor antiga recebe SIGTERM. A API fecha os WebSockets com o código 1012 (Service Restart), sem avisar ninguém que as pessoas saíram das chamadas ou ficaram offline, e termina as requisições em andamento. O app reconecta na cor nova em até 1 s (sem o backoff) e retoma a chamada com o mesmo id de conexão, comprovado por um HMAC da sessão. Áudio e vídeo vão direto entre os participantes, então a chamada não cai.
-4. A imagem da cor anterior fica guardada. Se `/api/health` público falhar depois da troca, o workflow roda `deploy.sh rollback`, que recria a cor anterior com a imagem antiga e o `.env` atual. O Caddy só volta para ela quando ficar saudável. Se a cor nova nem ficar saudável, o Caddy nunca sai da antiga.
+| Serviço (`noxxie_*`) | Réplicas | Função |
+| --- | --- | --- |
+| `api` | 2 | HTTP e WebSocket (`disc-api serve`) |
+| `worker` | 1, nunca mais | gateway do Discord e importações (`disc-api worker`) |
+| `redis` | 1 | estado do tempo real entre as réplicas, contagem dos limites e logins em andamento; nada vai para o disco |
+| `db` | 1 | PostgreSQL |
+| `caddy` | 1 | TLS, nas portas 80 e 443 da própria máquina, para enxergar o IP de quem acessa |
+
+1. As migrações rodam num container à parte (`disc-api migrate`), com a versão antiga ainda atendendo.
+2. O Swarm sobe uma réplica nova, espera o healthcheck (`/api/health` só responde 200 depois de a réplica copiar o estado das outras) e só então para uma antiga. Depois repete com a outra.
+3. A réplica antiga recebe SIGTERM, fecha os WebSockets com o código 1012 (Service Restart), sem avisar ninguém que as pessoas saíram das chamadas ou ficaram offline, e termina as requisições em andamento. O app reconecta em outra réplica em até 1 s (sem o backoff) e retoma a chamada com o mesmo id de conexão, comprovado por um HMAC da sessão. Áudio e vídeo vão direto entre os participantes, então a chamada não cai.
+4. Se a versão nova não ficar saudável, o Swarm volta a anterior sozinho e o deploy termina com erro. Se `/api/health` público falhar depois da troca, o workflow roda `deploy.sh rollback`.
+
+Se uma réplica morrer, a outra segue atendendo e o Swarm recria a que faltou. Se o Redis cair, as réplicas fecham as conexões e os apps voltam sozinhos em alguns segundos. As duas réplicas ficam na mesma máquina: elas cobrem deploys e falhas do processo, não a queda da instância.
 
 Regras para não quebrar isso:
 
 - **Migrações compatíveis com a versão anterior.** A migração nova roda enquanto a versão antiga ainda atende. Adicione colunas como nullable ou com default e não renomeie nem apague colunas ou tabelas que a versão no ar usa. Para remover, faça em dois deploys: primeiro o código para de usar, depois a migração apaga.
-- **Não rode `docker compose up -d` sem nomear serviços** no servidor: subiria as duas cores. Use o `deploy.sh`. Para reiniciar só o Caddy ou o banco, nomeie o serviço (`docker compose up -d caddy`).
-- O primeiro deploy com blue/green recria o container do Caddy (a configuração dele ganhou o `upstream.caddy`), então derruba as conexões uma última vez. O container `api` antigo fica parado para o rollback e é apagado no deploy seguinte.
+- **Não rode `docker stack deploy` à mão:** ele não lê o `.env`. Use `bash deploy.sh <imagem>`, com a imagem que está no ar para só reaplicar o `.env` ou o `stack.yaml`.
+- **Não aumente as réplicas de `worker` nem de `db`.** As de `api` podem mudar com a memória da máquina.
+
+Comandos úteis no servidor:
+
+```sh
+docker stack services noxxie                          # réplicas e imagens
+docker service ps noxxie_api                          # histórico das trocas
+docker service logs --since 1h noxxie_api             # logs das duas réplicas
+docker service update --force noxxie_api              # reinicia uma de cada vez
+bash /opt/disc-voice/deploy.sh rollback               # volta à versão anterior
+```
+
+## Erros (Sentry)
+
+A API e o worker enviam ao [Sentry](https://sentry.io) os panics e o que registram com `tracing::error!`, com os avisos anteriores como trilha, a versão (o commit) e o papel do processo (`role`). O IP, os cookies e o corpo das requisições não são enviados. O plano gratuito basta, e nada roda na nossa máquina.
+
+Para ligar, crie um projeto Rust no Sentry e copie o DSN para o secret `SENTRY_DSN`. O próximo deploy grava o valor no `.env` do servidor. Sem ele, os erros ficam só no log.
 
 A porta 22 não fica aberta para a internet. Antes de enviar a imagem, o deploy assume a role `disc-voice-github-deploy`, que só pode ler e regravar o firewall da instância, e abre a porta 22 para o IP do próprio runner. No fim, mesmo se algo falhar, ele restaura as regras de antes. Para entrar no servidor, use o SSH pelo navegador no console do Lightsail ou acrescente o seu IP na variável `SSH_ALLOWED_CIDRS` do repositório `noxxie-infra` e rode o workflow **Terraform** de lá.
 
@@ -56,7 +83,7 @@ Copie a linha `# public key: age1...` para a variável `BACKUP_AGE_RECIPIENT` do
 aws s3 cp s3://disc-voice-files-481116707314/backups/<arquivo>.dump.age . --region sa-east-1
 age -d -i noxxie-backup.key <arquivo>.dump.age > noxxie.dump
 # no servidor, com a API parada ou num banco novo:
-docker compose exec -T db pg_restore -U discvoice -d discvoice --clean --if-exists < noxxie.dump
+docker exec -i "$(docker ps -q --filter label=com.docker.swarm.service.name=noxxie_db)" pg_restore -U discvoice -d discvoice --clean --if-exists < noxxie.dump
 ```
 
 Teste a restauração de vez em quando num banco descartável. Um backup que nunca foi restaurado não está garantido.

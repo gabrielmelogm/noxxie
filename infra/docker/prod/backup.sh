@@ -36,12 +36,19 @@ if [[ ! "$recipient" =~ ^age1[a-z0-9]{58}$ ]]; then
   exit 1
 fi
 
+# O container do serviço `db` do Swarm (stack.yaml).
+db=$(docker ps -q --filter label=com.docker.swarm.service.name=noxxie_db --filter status=running | head -n1)
+if [ -z "$db" ]; then
+  echo "O banco (serviço noxxie_db) não está no ar: nenhum backup feito." >&2
+  exit 1
+fi
+
 mkdir -p backups
 name="discvoice-$(date -u +%Y-%m-%dT%H%MZ).dump.age"
 partial=backups/.partial
 trap 'rm -f "$partial"' EXIT
 # pipefail: uma falha do pg_dump falha o script, sem enviar uma cópia pela metade.
-docker compose exec -T db pg_dump -U discvoice -d discvoice -Fc | age -r "$recipient" > "$partial"
+docker exec "$db" pg_dump -U discvoice -d discvoice -Fc | age -r "$recipient" > "$partial"
 size=$(stat -c %s "$partial")
 if (( size < 1024 )); then
   echo "Cópia pequena demais ($size bytes): algo deu errado." >&2

@@ -2,7 +2,7 @@
 //! limits (`app_config`, edited in the admin tab, see [`crate::admin`]).
 //!
 //! The configuration is read from the database on every use, without a cache
-//! in memory: during a blue/green deploy two processes serve at once, and both
+//! in memory: several instances serve at once, and both
 //! must see what an admin saved.
 
 use super::*;
@@ -82,7 +82,7 @@ impl PlanLimits {
 }
 
 /// Limits of a voice room, from the plan of the server's owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RoomLimits {
     /// People in the room, counting who joins.
     pub capacity: usize,
