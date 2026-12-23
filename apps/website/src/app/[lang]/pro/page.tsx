@@ -127,7 +127,7 @@ export default async function ProPage({ params }: PageProps<"/[lang]/pro">) {
                   <p className="mt-2 text-sm leading-relaxed text-ink-muted">
                     {t.offer.betaText}
                   </p>
-                  <Link href={download} className="mt-6 block rounded-xl bg-brand px-5 py-3 text-center font-bold text-on-brand transition-colors hover:bg-brand-hover">
+                  <Link href={download} className="mt-6 btn-brand block rounded-xl px-5 py-3 text-center font-bold">
                     {t.offer.betaCta}
                   </Link>
                   <p className="mt-4 text-xs leading-relaxed text-ink-subtle">
@@ -140,7 +140,7 @@ export default async function ProPage({ params }: PageProps<"/[lang]/pro">) {
                     <span className="text-4xl font-extrabold tracking-tight">{price}</span>
                     <span className="text-sm text-ink-muted">{period}</span>
                   </p>
-                  <Link href={download} className="mt-6 block rounded-xl bg-brand px-5 py-3 text-center font-bold text-on-brand transition-colors hover:bg-brand-hover">
+                  <Link href={download} className="mt-6 btn-brand block rounded-xl px-5 py-3 text-center font-bold">
                     {t.offer.cta}
                   </Link>
                   <p className="mt-4 text-xs leading-relaxed text-ink-subtle">

@@ -153,7 +153,7 @@ function PlatformCard({ platform, locale, detected }: { platform: Platform; loca
   useEscape(open, close);
   const buttonClass = `pop mt-7 inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3.5 font-bold [--pop:40px] ${recommended
     ? "btn-3d text-on-brand"
-    : "bg-fill text-ink transition-colors hover:bg-fill-hover"}`;
+    : "bg-fill text-ink transition-colors hover:bg-brand hover:text-on-brand"}`;
   return (
     <TiltCard
       max={recommended ? 8 : 12}

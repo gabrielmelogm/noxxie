@@ -15,7 +15,7 @@ const en = {
     features: "Features",
     pro: "Pro",
     download: "Download",
-    get: "Get it",
+    openApp: "Open Noxxie",
     language: "Language",
   },
   footer: {
@@ -39,7 +39,7 @@ const ptBR: CommonDictionary = {
     features: "Recursos",
     pro: "Pro",
     download: "Download",
-    get: "Baixar",
+    openApp: "Abrir Noxxie",
     language: "Idioma",
   },
   footer: {
@@ -61,7 +61,7 @@ const es: CommonDictionary = {
     features: "Funciones",
     pro: "Pro",
     download: "Descargar",
-    get: "Descargar",
+    openApp: "Abrir Noxxie",
     language: "Idioma",
   },
   footer: {
