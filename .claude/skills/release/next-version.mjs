@@ -116,10 +116,16 @@ let effective = bump;
 // Enquanto a versão for 0.x, quebras sobem só o minor (SemVer §4).
 if (base.major === 0 && bump === 'major') effective = 'minor';
 
-const core = { ...base, pre: [] };
+let core = { ...base, pre: [] };
 if (effective === 'major') Object.assign(core, { major: core.major + 1, minor: 0, patch: 0 });
 else if (effective === 'minor') Object.assign(core, { minor: core.minor + 1, patch: 0 });
 else if (effective === 'patch') core.patch += 1;
+
+// Se já há pré-releases de uma versão maior (ex.: 0.2.0-alpha.3 sem nenhuma stable),
+// continua nessa linha em vez de voltar para a calculada a partir da stable.
+for (const { version } of releases) {
+  if (version && compare({ ...version, pre: [] }, core) > 0) core = { ...version, pre: [] };
+}
 
 let next = null;
 if (bump !== 'none') {

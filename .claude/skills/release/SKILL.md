@@ -68,7 +68,8 @@ aplica:
   - Outros tipos (`chore`, `docs`, `ci`…) entram nas notas, mas não sobem a versão.
   - Commits `release(...)` ficam de fora das notas.
 - **SemVer**: o bump é medido desde a última release **stable** (ou desde o início, se não
-  houver). Enquanto a versão for `0.x`, uma quebra sobe só o minor.
+  houver). Enquanto a versão for `0.x`, uma quebra sobe só o minor. Se já houver pré-releases
+  de uma versão maior que a calculada (`0.2.0-alpha.3` sem nenhuma stable), a linha delas continua.
 - **Pré-releases**: `X.Y.Z-alpha.N` ou `X.Y.Z-beta.N`. `X.Y.Z` é a próxima versão estável, e
   `N` aumenta dentro do mesmo canal. A tag antiga `Alpha` (título `v0.1.0-alpha`) conta como
   `alpha.0`.
