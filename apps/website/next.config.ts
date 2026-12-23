@@ -37,8 +37,6 @@ const securityHeaders = [
 const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  // Self-contained server for the production image (infra/docker/website.Dockerfile).
-  output: "standalone",
   outputFileTracingRoot: root,
   turbopack: { root },
   async redirects() {
