@@ -143,7 +143,7 @@ jobs:
         run: |
           docker save "$IMAGE" | gzip -1 | ssh "ubuntu@$HOST" 'gunzip | docker load'
           scp infra/docker/prod/stack.yaml infra/docker/prod/Caddyfile infra/docker/prod/deploy.sh \
-            infra/docker/prod/backup.sh "ubuntu@$HOST:/opt/disc-voice/"
+            infra/docker/prod/roles.sql infra/docker/prod/backup.sh "ubuntu@$HOST:/opt/disc-voice/"
       # The .env only exists on the server; secrets kept in GitHub are written
       # into it here. The value goes through stdin, never on a command line.
       - name: Sync secrets to the server .env

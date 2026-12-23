@@ -5,7 +5,8 @@
 #   deploy.sh rollback   volta a API e o worker para a versão anterior
 #
 # Passos de um deploy:
-#   1. as migrações rodam num container à parte, com a versão antiga ainda
+#   1. os usuários do banco e as permissões são conferidos (roles.sql) e as
+#      migrações rodam num container à parte, com a versão antiga ainda
 #      atendendo: precisam ser compatíveis com ela ("Migrações" no AGENTS.md);
 #   2. o Swarm sobe uma instância nova, espera o healthcheck e só então para
 #      uma antiga, que fecha os WebSockets com 1012: os apps reconectam na
@@ -25,6 +26,32 @@ TIMEOUT=${TIMEOUT:-300}
 # Um valor do .env, sem executá-lo como shell.
 env_value() { grep -m1 "^$1=" .env | cut -d= -f2- || true; }
 
+# As senhas do banco ficam no .env.db, que nenhum container recebe inteiro. As
+# que faltarem são criadas aqui; o roles.sql as aplica a cada deploy, então para
+# trocar uma basta apagá-la do arquivo e fazer um deploy.
+db_value() { grep -m1 "^$1=" .env.db | cut -d= -f2-; }
+
+passwords() {
+  local name
+  for name in POSTGRES_PASSWORD MIGRATE_DB_PASSWORD APP_DB_PASSWORD; do
+    if ! grep -q "^$name=." .env.db 2>/dev/null; then
+      (umask 077; echo "$name=$(openssl rand -hex 32)" >> .env.db)
+    fi
+  done
+}
+
+# As senhas vão pela entrada padrão, nunca na linha de comando.
+roles() {
+  local db
+  db=$(docker ps -q --filter "label=com.docker.swarm.service.name=${STACK}_db" --filter health=healthy | head -n1)
+  {
+    printf "\\set admin_password '%s'\n" "$(db_value POSTGRES_PASSWORD)"
+    printf "\\set migrate_password '%s'\n" "$(db_value MIGRATE_DB_PASSWORD)"
+    printf "\\set app_password '%s'\n" "$(db_value APP_DB_PASSWORD)"
+    cat roles.sql
+  } | docker exec -i "$db" psql -qX -U noxxie -d noxxie
+}
+
 prepare() {
   if [ "$(docker info --format '{{.Swarm.LocalNodeState}}')" != active ]; then
     # Um nó só: nada do Swarm escuta fora da máquina.
@@ -42,8 +69,11 @@ prepare() {
 # O que o stack.yaml interpola. O resto do .env chega aos containers pelo env_file.
 stack() {
   local name
-  for name in POSTGRES_PASSWORD APP_DOMAIN API_DOMAIN DOMAIN; do
+  for name in APP_DOMAIN API_DOMAIN DOMAIN; do
     export "$name=$(env_value "$name")"
+  done
+  for name in POSTGRES_PASSWORD APP_DB_PASSWORD; do
+    export "$name=$(db_value "$name")"
   done
   export API_IMAGE=$1 API_RELEASE=${1##*:}
   docker stack deploy --detach=true --resolve-image never --prune -c stack.yaml "$STACK"
@@ -90,14 +120,21 @@ show_logs() { docker service logs --tail 60 "${STACK}_$1" 2>&1 || true; }
 deploy() {
   local image=$1 first=no
   prepare
-  exists api || first=yes
+  passwords
+  # Nova, ou parada para manutenção (docker service scale noxxie_api=0).
+  if ! exists api || [ "$(field api '{{.Spec.Mode.Replicated.Replicas}}')" = 0 ]; then
+    first=yes
+  fi
   if [ "$first" = yes ]; then
     # Primeiro só o banco e o Redis: a API espera as migrações.
     API_REPLICAS=0 WORKER_REPLICAS=0 stack "$image"
+    # O Swarm leva um instante para começar a trocar o banco.
+    sleep 5
   fi
   converge db "$(field db '{{.Spec.TaskTemplate.ContainerSpec.Image}}')"
+  roles
   docker run --rm --network noxxie --env-file .env \
-    -e "DATABASE_URL=postgres://discvoice:$(env_value POSTGRES_PASSWORD)@db:5432/discvoice" \
+    -e "DATABASE_URL=postgres://noxxie_migrate:$(db_value MIGRATE_DB_PASSWORD)@db:5432/noxxie" \
     "$image" /app/disc-api migrate
   stack "$image"
   local service

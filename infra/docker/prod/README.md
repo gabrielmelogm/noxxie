@@ -63,6 +63,18 @@ Para ligar, crie um projeto Rust no Sentry e copie o DSN para o secret `SENTRY_D
 
 A porta 22 não fica aberta para a internet. Antes de enviar a imagem, o deploy assume a role `disc-voice-github-deploy`, que só pode ler e regravar o firewall da instância, e abre a porta 22 para o IP do próprio runner. No fim, mesmo se algo falhar, ele restaura as regras de antes. Para entrar no servidor, use o SSH pelo navegador no console do Lightsail ou acrescente o seu IP na variável `SSH_ALLOWED_CIDRS` do repositório `noxxie-infra` e rode o workflow **Terraform** de lá.
 
+## Usuários do banco
+
+| Usuário | Quem usa | O que pode |
+| --- | --- | --- |
+| `noxxie_app` | API e worker | ler e gravar dados |
+| `noxxie_migrate` | as migrações do deploy | dono das tabelas: mudar a estrutura |
+| `noxxie` | backup e manutenção | superusuário |
+
+O `roles.sql`, que o `deploy.sh` roda antes das migrações, cria os usuários e ajusta as permissões. As senhas ficam em `/opt/disc-voice/.env.db`, criadas no próprio servidor. A API recebe só a dela. Para trocar uma senha, apague a linha do arquivo e faça um deploy.
+
+Para abrir um console no servidor: `docker exec -it "$(docker ps -q --filter label=com.docker.swarm.service.name=noxxie_db)" psql -U noxxie`.
+
 ## Backup do banco
 
 Todo dia, às 03:17 de Brasília, o cron do servidor (`/etc/cron.d/noxxie-backup`, instalado pelo deploy da API) roda `infra/docker/prod/backup.sh`. Ele faz um `pg_dump`, criptografa com [age](https://age-encryption.org) para uma chave pública e envia para `backups/` no bucket de arquivos, que guarda as 7 cópias mais recentes. A última também fica em `/opt/disc-voice/backups`. Não muda o custo: as cópias ocupam alguns MB do plano de 5 GB do bucket, e o script recusa uma cópia acima de 300 MB.
@@ -83,7 +95,9 @@ Copie a linha `# public key: age1...` para a variável `BACKUP_AGE_RECIPIENT` do
 aws s3 cp s3://disc-voice-files-481116707314/backups/<arquivo>.dump.age . --region sa-east-1
 age -d -i noxxie-backup.key <arquivo>.dump.age > noxxie.dump
 # no servidor, com a API parada ou num banco novo:
-docker exec -i "$(docker ps -q --filter label=com.docker.swarm.service.name=noxxie_db)" pg_restore -U discvoice -d discvoice --clean --if-exists < noxxie.dump
+docker exec -i "$(docker ps -q --filter label=com.docker.swarm.service.name=noxxie_db)" pg_restore -U noxxie -d noxxie --clean --if-exists --no-owner --no-acl < noxxie.dump
+# devolve as tabelas ao noxxie_migrate e as permissões ao noxxie_app:
+bash /opt/disc-voice/deploy.sh <imagem no ar>
 ```
 
 Teste a restauração de vez em quando num banco descartável. Um backup que nunca foi restaurado não está garantido.

@@ -1857,6 +1857,9 @@ async fn connected(state: AppState, mut socket: WebSocket) {
     };
     let user = match session_user(&state, &hash).await {
         Ok(user) => user,
+        // The database is away: the app tries again. `session.expired` would
+        // sign the person out.
+        Err(error) if error.0 != StatusCode::UNAUTHORIZED => return,
         Err(_) => {
             let _ = socket
                 .send(Message::Text(
@@ -1981,7 +1984,8 @@ async fn connected(state: AppState, mut socket: WebSocket) {
             Ok(()) = closing.changed(), if !restarting => restarting = true,
             _ = heartbeat.tick() => {
                 if last_seen.elapsed().as_secs() > 45 { break; }
-                if session_user(&state, &hash).await.is_err() {
+                let session = session_user(&state, &hash).await;
+                if session.is_err_and(|error| error.0 == StatusCode::UNAUTHORIZED) {
                     let _ = sender.send(Message::Text(json!({ "type": "session.expired" }).to_string().into())).await;
                     break;
                 }
