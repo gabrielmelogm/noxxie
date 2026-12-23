@@ -135,6 +135,15 @@ Em outro terminal, execute `npm run dev:web` ou `npm run dev` no Windows. O Vite
 
 Para iniciar somente o banco (por exemplo, antes de executar `cargo run` diretamente), use `npm run db:up`.
 
+Se o seu banco local é de antes da troca de nome, renomeie o usuário e o banco (`discvoice` → `noxxie`) para não perder os dados, e depois troque a `DATABASE_URL` do `.env` como no `.env.example`, mantendo a sua senha:
+
+```sh
+npm run db:up
+docker compose exec db psql -U discvoice -d postgres -c "CREATE ROLE renomeia SUPERUSER LOGIN"
+docker compose exec db psql -U renomeia -d postgres -c "ALTER DATABASE discvoice RENAME TO noxxie" -c "ALTER ROLE discvoice RENAME TO noxxie"
+docker compose exec db psql -U noxxie -d postgres -c "DROP ROLE renomeia"
+```
+
 Não execute a API local e o container da API ao mesmo tempo: ambos usam a porta 3001. PostgreSQL usa a porta local 5433, configurável por `POSTGRES_PORT`. Se alterar usuário/senha/porta, ajuste também `DATABASE_URL` para execução local.
 
 ### Desenvolvimento no WSL ou Linux
@@ -454,8 +463,8 @@ public/                 Identidade visual e ícone da aplicação
 
 - npm workspaces organizam os pacotes JavaScript; Cargo workspace organiza os crates Rust.
 - A marca do Noxxie (dois sinais `>` `<` que se encontram formando o “x”) está em `public/brand/noxxie-mark.svg` (fundo escuro) e `noxxie-mark-light.svg` (fundo claro). Na interface, `NoxxieMark` e `Wordmark` (`apps/desktop/src/shared/ui/ui.tsx`) desenham a marca e o nome com as cores do tema. O ícone do app é `apps/desktop/src-tauri/icons/source.svg`; `npm run icons --workspace @noxxie/desktop` gera a partir dele os PNG/ICO do Tauri e o `public/app-icon.png` (favicon), e o ícone do site fica em `apps/website/src/app/icon.png` (256 px).
-- Domínios: o site fica em `noxxie.io` (download e atualizações), a API do app desktop em `api.noxxie.io` e o cliente web em `app.noxxie.io`. Os endereços antigos `discvoice.devgabrielmelo.shop` (API) e `get-discvoice.devgabrielmelo.shop` (site) continuam respondendo para os apps instalados antes da mudança.
-- Nomes antigos mantidos de propósito: o bucket `disc-voice-files-*`, o banco `discvoice`, o projeto `disc-voice` do Docker Compose e os recursos da AWS já estão em produção. O sal da criptografia dos tokens do Discord e o id de cliente da Klipy também continuam com `disc-voice`, porque trocá-los invalida os dados salvos. Quem atualiza do Disc Voice tem os dados copiados de `dev.discvoice.desktop` (`src-tauri/src/migrate.rs`) e as preferências `discvoice.*` renomeadas para `noxxie.*` (`src/lib/storageMigration.ts`); no Windows, o instalador remove o “Disc Voice” antigo (`src-tauri/windows/hooks.nsh`). O Flatpak tem um id novo e é instalado como outro app.
+- Domínios: o site fica em `noxxie.io` (download e atualizações), a API do app desktop em `api.noxxie.io` e o cliente web em `app.noxxie.io`. O endereço antigo do site, `get-discvoice.devgabrielmelo.shop`, continua redirecionando.
+- Nomes antigos que ainda existem: os recursos da AWS (instância `disc-voice-api`, IP `disc-voice-ip`, bucket `disc-voice-files-*` e as roles do GitHub), que só mudam de nome se forem recriados. O sal da criptografia dos tokens do Discord e o id de cliente da Klipy continuam com `disc-voice`, porque trocá-los invalida os dados salvos. Quem atualiza do Disc Voice tem os dados copiados de `dev.discvoice.desktop` (`src-tauri/src/migrate.rs`) e as preferências `discvoice.*` renomeadas para `noxxie.*` (`src/lib/storageMigration.ts`); no Windows, o instalador remove o “Disc Voice” antigo (`src-tauri/windows/hooks.nsh`). O Flatpak tem um id novo e é instalado como outro app.
 - Áudio usa **CPAL/WASAPI**, inclusive a reprodução na saída selecionada. Não depende de `HTMLMediaElement.setSinkId`.
 - O motor mantém os dispositivos em uma thread dedicada. A identidade dos endpoints WASAPI preserva seleções mesmo com nomes iguais ou mudanças na ordem da enumeração.
 - PCM mono é limitado a 10 segundos e reamostrado na reprodução quando as taxas dos dispositivos diferem.
@@ -478,12 +487,12 @@ Também há testes da interface para login com Google, criação de servidor/can
 Os testes de integração da API usam PostgreSQL e Redis reais. Aponte `TEST_DATABASE_URL` para um banco de teste e `TEST_REDIS_URL` para um Redis descartável (`docker run --rm -p 127.0.0.1:6379:6379 redis:8-alpine`), usado pelos testes com duas instâncias (`tests/api/cluster.rs`), e execute:
 
 ```powershell
-$env:TEST_DATABASE_URL = "postgres://discvoice:discvoice_local@127.0.0.1:5433/discvoice"
+$env:TEST_DATABASE_URL = "postgres://noxxie:noxxie_local@127.0.0.1:5433/noxxie"
 $env:TEST_REDIS_URL = "redis://127.0.0.1:6379"
 npm run test:api
 ```
 
-No Linux: `TEST_DATABASE_URL=postgres://discvoice:discvoice_local@127.0.0.1:5433/discvoice TEST_REDIS_URL=redis://127.0.0.1:6379 npm run test:api`. O teste cria registros únicos e remove apenas seus próprios registros ao finalizar. Verifica hash de senha/token, login, conflitos, migrações idempotentes, permissões entre usuários e servidores, convites inválidos/repetidos, criação e persistência de canais, expiração e revogação de sessão. O workflow `API` executa esse teste com um PostgreSQL dedicado; `cargo test --workspace` ignora o teste que exige banco.
+No Linux: `TEST_DATABASE_URL=postgres://noxxie:noxxie_local@127.0.0.1:5433/noxxie TEST_REDIS_URL=redis://127.0.0.1:6379 npm run test:api`. O teste cria registros únicos e remove apenas seus próprios registros ao finalizar. Verifica hash de senha/token, login, conflitos, migrações idempotentes, permissões entre usuários e servidores, convites inválidos/repetidos, criação e persistência de canais, expiração e revogação de sessão. O workflow `API` executa esse teste com um PostgreSQL dedicado; `cargo test --workspace` ignora o teste que exige banco.
 
 O workflow `Windows` executa as verificações, compila o aplicativo e publica o instalador como artefato de CI.
 

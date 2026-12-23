@@ -1,17 +1,17 @@
-name: disc-voice
+name: noxxie
 services:
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: discvoice
-      POSTGRES_USER: discvoice
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-discvoice_local}
+      POSTGRES_DB: noxxie
+      POSTGRES_USER: noxxie
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-noxxie_local}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U discvoice -d discvoice"]
+      test: ["CMD-SHELL", "pg_isready -U noxxie -d noxxie"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -20,7 +20,7 @@ services:
       context: ../..
       dockerfile: infra/docker/api.Dockerfile
     environment:
-      DATABASE_URL: postgres://discvoice:${POSTGRES_PASSWORD:-discvoice_local}@db:5432/discvoice
+      DATABASE_URL: postgres://noxxie:${POSTGRES_PASSWORD:-noxxie_local}@db:5432/noxxie
       API_BIND: 0.0.0.0:3001
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3001}
       WEB_DIST: /app/web

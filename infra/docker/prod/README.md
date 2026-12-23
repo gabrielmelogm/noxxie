@@ -26,13 +26,13 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 
 | Serviço (`noxxie_*`) | Réplicas | Função |
 | --- | --- | --- |
-| `api` | 2 | HTTP e WebSocket (`disc-api serve`) |
-| `worker` | 1, nunca mais | gateway do Discord e importações (`disc-api worker`) |
+| `api` | 2 | HTTP e WebSocket (`noxxie-api serve`) |
+| `worker` | 1, nunca mais | gateway do Discord e importações (`noxxie-api worker`) |
 | `redis` | 1 | estado do tempo real entre as réplicas, contagem dos limites e logins em andamento; nada vai para o disco |
 | `db` | 1 | PostgreSQL |
 | `caddy` | 1 | TLS, nas portas 80 e 443 da própria máquina, para enxergar o IP de quem acessa |
 
-1. As migrações rodam num container à parte (`disc-api migrate`), com a versão antiga ainda atendendo.
+1. As migrações rodam num container à parte (`noxxie-api migrate`), com a versão antiga ainda atendendo.
 2. O Swarm sobe uma réplica nova, espera o healthcheck (`/api/health` só responde 200 depois de a réplica copiar o estado das outras) e só então para uma antiga. Depois repete com a outra.
 3. A réplica antiga recebe SIGTERM, fecha os WebSockets com o código 1012 (Service Restart), sem avisar ninguém que as pessoas saíram das chamadas ou ficaram offline, e termina as requisições em andamento. O app reconecta em outra réplica em até 1 s (sem o backoff) e retoma a chamada com o mesmo id de conexão, comprovado por um HMAC da sessão. Áudio e vídeo vão direto entre os participantes, então a chamada não cai.
 4. Se a versão nova não ficar saudável, o Swarm volta a anterior sozinho e o deploy termina com erro. Se `/api/health` público falhar depois da troca, o workflow roda `deploy.sh rollback`.
@@ -52,7 +52,7 @@ docker stack services noxxie                          # réplicas e imagens
 docker service ps noxxie_api                          # histórico das trocas
 docker service logs --since 1h noxxie_api             # logs das duas réplicas
 docker service update --force noxxie_api              # reinicia uma de cada vez
-bash /opt/disc-voice/deploy.sh rollback               # volta à versão anterior
+bash /opt/noxxie/deploy.sh rollback               # volta à versão anterior
 ```
 
 ## Erros (Sentry)
@@ -63,9 +63,21 @@ Para ligar, crie um projeto Rust no Sentry e copie o DSN para o secret `SENTRY_D
 
 A porta 22 não fica aberta para a internet. Antes de enviar a imagem, o deploy assume a role `disc-voice-github-deploy`, que só pode ler e regravar o firewall da instância, e abre a porta 22 para o IP do próprio runner. No fim, mesmo se algo falhar, ele restaura as regras de antes. Para entrar no servidor, use o SSH pelo navegador no console do Lightsail ou acrescente o seu IP na variável `SSH_ALLOWED_CIDRS` do repositório `noxxie-infra` e rode o workflow **Terraform** de lá.
 
+## Usuários do banco
+
+| Usuário | Quem usa | O que pode |
+| --- | --- | --- |
+| `noxxie_app` | API e worker | ler e gravar dados |
+| `noxxie_migrate` | as migrações do deploy | dono das tabelas: mudar a estrutura |
+| `noxxie` | backup e manutenção | superusuário |
+
+O `roles.sql`, que o `deploy.sh` roda antes das migrações, cria os usuários e ajusta as permissões. As senhas ficam em `/opt/noxxie/.env.db`, criadas no próprio servidor. A API recebe só a dela. Para trocar uma senha, apague a linha do arquivo e faça um deploy.
+
+Para abrir um console no servidor: `docker exec -it "$(docker ps -q --filter label=com.docker.swarm.service.name=noxxie_db)" psql -U noxxie`.
+
 ## Backup do banco
 
-Todo dia, às 03:17 de Brasília, o cron do servidor (`/etc/cron.d/noxxie-backup`, instalado pelo deploy da API) roda `infra/docker/prod/backup.sh`. Ele faz um `pg_dump`, criptografa com [age](https://age-encryption.org) para uma chave pública e envia para `backups/` no bucket de arquivos, que guarda as 7 cópias mais recentes. A última também fica em `/opt/disc-voice/backups`. Não muda o custo: as cópias ocupam alguns MB do plano de 5 GB do bucket, e o script recusa uma cópia acima de 300 MB.
+Todo dia, às 03:17 de Brasília, o cron do servidor (`/etc/cron.d/noxxie-backup`, instalado pelo deploy da API) roda `infra/docker/prod/backup.sh`. Ele faz um `pg_dump`, criptografa com [age](https://age-encryption.org) para uma chave pública e envia para `backups/` no bucket de arquivos, que guarda as 7 cópias mais recentes. A última também fica em `/opt/noxxie/backups`. Não muda o custo: as cópias ocupam alguns MB do plano de 5 GB do bucket, e o script recusa uma cópia acima de 300 MB.
 
 A cópia é criptografada porque as duas chaves do bucket (a da API e a do site) leem tudo nele. A chave privada fica só com quem opera, fora do servidor e do repositório.
 
@@ -83,7 +95,9 @@ Copie a linha `# public key: age1...` para a variável `BACKUP_AGE_RECIPIENT` do
 aws s3 cp s3://disc-voice-files-481116707314/backups/<arquivo>.dump.age . --region sa-east-1
 age -d -i noxxie-backup.key <arquivo>.dump.age > noxxie.dump
 # no servidor, com a API parada ou num banco novo:
-docker exec -i "$(docker ps -q --filter label=com.docker.swarm.service.name=noxxie_db)" pg_restore -U discvoice -d discvoice --clean --if-exists < noxxie.dump
+docker exec -i "$(docker ps -q --filter label=com.docker.swarm.service.name=noxxie_db)" pg_restore -U noxxie -d noxxie --clean --if-exists --no-owner --no-acl < noxxie.dump
+# devolve as tabelas ao noxxie_migrate e as permissões ao noxxie_app:
+bash /opt/noxxie/deploy.sh <imagem no ar>
 ```
 
 Teste a restauração de vez em quando num banco descartável. Um backup que nunca foi restaurado não está garantido.

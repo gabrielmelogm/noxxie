@@ -2,9 +2,7 @@
 # upgrades (/api/realtime) without extra configuration.
 #
 # APP_DOMAIN serves the web client and its API. API_DOMAIN is the API the
-# desktop app calls. LEGACY_DOMAIN (the old Disc Voice address) keeps answering
-# the API for apps installed before the move; on these two, any other page goes
-# to the web client.
+# desktop app calls; any other page on it goes to the web client.
 
 (headers) {
 	encode zstd gzip
@@ -63,7 +61,7 @@
 	import api
 }
 
-{$API_DOMAIN}, {$LEGACY_DOMAIN} {
+{$API_DOMAIN} {
 	import headers
 	import access_log
 	@page not path /api/*

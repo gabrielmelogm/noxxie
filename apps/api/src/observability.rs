@@ -30,7 +30,7 @@ pub fn start(role: &str) -> Option<sentry::ClientInitGuard> {
         options.dsn = Some(dsn);
         options.release =
             Some(Cow::Owned(setting("SENTRY_RELEASE").unwrap_or_else(|| {
-                format!("disc-api@{}", env!("CARGO_PKG_VERSION"))
+                format!("noxxie-api@{}", env!("CARGO_PKG_VERSION"))
             })));
         options.environment = Some(Cow::Owned(
             setting("SENTRY_ENVIRONMENT").unwrap_or_else(|| "production".into()),
@@ -48,19 +48,19 @@ pub fn start(role: &str) -> Option<sentry::ClientInitGuard> {
         Some(guard)
     });
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "disc_api=info,tower_http=info".into());
+        .unwrap_or_else(|_| "noxxie_api=info,tower_http=info".into());
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer().with_filter(filter))
         // Only our own messages: libraries may log what they send.
         .with(guard.as_ref().map(|_| {
             ErrorLayer::new().with_filter(filter_fn(|metadata| {
-                metadata.target().starts_with("disc_api")
+                metadata.target().starts_with("noxxie_api")
                     && *metadata.level() == tracing::Level::ERROR
             }))
         }))
         .with(guard.as_ref().map(|_| {
             BreadcrumbLayer::new().with_filter(filter_fn(|metadata| {
-                metadata.target().starts_with("disc_api")
+                metadata.target().starts_with("noxxie_api")
                     && (*metadata.level() == tracing::Level::WARN
                         || *metadata.level() == tracing::Level::INFO)
             }))

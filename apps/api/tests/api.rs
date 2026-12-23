@@ -5,7 +5,8 @@ use axum::{
     Form, Json, Router,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use disc_api::{
+use futures_util::{SinkExt, StreamExt};
+use noxxie_api::{
     google::{GoogleConfig, OAuthClient},
     klipy::KlipyConfig,
     migration::Migrator,
@@ -13,7 +14,6 @@ use disc_api::{
     turn::CloudflareTurnConfig,
     AppState,
 };
-use futures_util::{SinkExt, StreamExt};
 use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;
 use serde_json::{json, Value};
@@ -1039,7 +1039,7 @@ async fn raw(
     (parts.status, parts.headers, bytes)
 }
 
-async fn fake_discord(fake: FakeDiscord) -> disc_api::discord::DiscordConfig {
+async fn fake_discord(fake: FakeDiscord) -> noxxie_api::discord::DiscordConfig {
     use axum::{
         extract::{Path, Query},
         http::HeaderMap,
@@ -1303,7 +1303,7 @@ async fn fake_discord(fake: FakeDiscord) -> disc_api::discord::DiscordConfig {
         .await
         .unwrap();
     });
-    disc_api::discord::DiscordConfig {
+    noxxie_api::discord::DiscordConfig {
         client_id: "discord-client".into(),
         client_secret: "discord-secret".into(),
         bot_token: "test-bot-token".into(),
@@ -1443,7 +1443,7 @@ async fn discord_import_and_activity() {
     )
     .with_discord(fake_discord(fake.clone()).await)
     .with_uploads(std::env::temp_dir().join(format!("noxxie-test-{}", Uuid::new_v4())));
-    disc_api::discord::spawn_worker(&state);
+    noxxie_api::discord::spawn_worker(&state);
     let app = router(state.clone(), vec![]);
     let (owner, owner_id) = register(&app, "Dona").await;
     let (member, member_id) = register(&app, "Membro").await;
@@ -1956,7 +1956,7 @@ async fn discord_import_and_activity() {
     assert_eq!(oldest["messages"][0]["author"]["id"], owner_id.as_str());
     assert_eq!(oldest["messages"][1]["author"]["name"], "Pessoa 11");
 
-    disc_api::discord::dispatch(
+    noxxie_api::discord::dispatch(
         &state,
         "PRESENCE_UPDATE",
         &json!({ "user": { "id": "10" }, "guild_id": "700", "status": "online",
@@ -1977,7 +1977,7 @@ async fn discord_import_and_activity() {
         true
     );
     // A detected game without its own images shows the app icon.
-    disc_api::discord::dispatch(
+    noxxie_api::discord::dispatch(
         &state,
         "PRESENCE_UPDATE",
         &json!({ "user": { "id": "10" }, "status": "online",
@@ -1989,7 +1989,7 @@ async fn discord_import_and_activity() {
         "https://cdn.discordapp.com/app-icons/321/iconhash.png?size=160"
     );
     // Unlinked Discord users never show up.
-    disc_api::discord::dispatch(
+    noxxie_api::discord::dispatch(
         &state,
         "PRESENCE_UPDATE",
         &json!({ "user": { "id": "11" }, "status": "online", "activities": [{ "type": 0, "name": "Tetris" }] }),
@@ -2041,7 +2041,7 @@ async fn discord_import_and_activity() {
         "Minecraft"
     );
     // Going offline on Discord clears it.
-    disc_api::discord::dispatch(
+    noxxie_api::discord::dispatch(
         &state,
         "PRESENCE_UPDATE",
         &json!({ "user": { "id": "10" }, "status": "offline", "activities": [] }),
@@ -2063,7 +2063,7 @@ async fn discord_import_and_activity() {
     );
 
     // Removing the bot afterwards doesn't affect finished imports.
-    disc_api::discord::dispatch(&state, "GUILD_DELETE", &json!({ "id": "700" })).await;
+    noxxie_api::discord::dispatch(&state, "GUILD_DELETE", &json!({ "id": "700" })).await;
     let view = call(&app, "GET", &base, Some(&owner), None).await.1;
     assert_eq!(import_of(&view, "500")["error"], Value::Null);
     // Disconnecting the guild keeps the imported channels and messages.
@@ -8268,7 +8268,7 @@ async fn iphones_get_a_push_when_someone_enters_a_voice_room() {
         .unwrap();
     Migrator::up(&db, None).await.unwrap();
     let (apns_url, pushed) = fake_apns().await;
-    let apns = disc_api::push::Apns::new(disc_api::push::ApnsConfig {
+    let apns = noxxie_api::push::Apns::new(noxxie_api::push::ApnsConfig {
         key_id: "KEY1234567".into(),
         team_id: "TEAM123456".into(),
         key: apns_key(),
@@ -9324,7 +9324,7 @@ async fn androids_get_messages_arrivals_and_calls() {
         .unwrap();
     Migrator::up(&db, None).await.unwrap();
     let (firebase, delivered) = fake_firebase().await;
-    let fcm = disc_api::fcm::Fcm::new(disc_api::fcm::FcmConfig {
+    let fcm = noxxie_api::fcm::Fcm::new(noxxie_api::fcm::FcmConfig {
         service_account: service_account(format!("{firebase}/token")),
         app_id: "1:1234567890:android:abc123".into(),
         api_key: "AIza-test".into(),

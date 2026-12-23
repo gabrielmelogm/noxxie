@@ -1,4 +1,4 @@
-use disc_api::{
+use noxxie_api::{
     app_links,
     apple::{Apple, AppleConfig},
     discord::DiscordConfig,
@@ -24,13 +24,13 @@ type Failure = Box<dyn std::error::Error>;
 /// development a single process does it all.
 #[derive(Clone, Copy, PartialEq)]
 enum Role {
-    /// `disc-api`: everything, with the migrations.
+    /// `noxxie-api`: everything, with the migrations.
     All,
-    /// `disc-api serve`: requests and realtime.
+    /// `noxxie-api serve`: requests and realtime.
     Serve,
-    /// `disc-api worker`: the Discord gateway and imports; exactly one.
+    /// `noxxie-api worker`: the Discord gateway and imports; exactly one.
     Worker,
-    /// `disc-api migrate`: updates the database and exits.
+    /// `noxxie-api migrate`: updates the database and exits.
     Migrate,
 }
 
@@ -50,7 +50,7 @@ fn main() -> Result<(), Failure> {
         }
     };
     // Before the runtime, so every thread reports through it.
-    let _sentry = disc_api::observability::start(name);
+    let _sentry = noxxie_api::observability::start(name);
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
@@ -61,7 +61,7 @@ fn main() -> Result<(), Failure> {
     result
 }
 
-/// `disc-api healthcheck`: asks the instance in this container whether it is
+/// `noxxie-api healthcheck`: asks the instance in this container whether it is
 /// ready (the image has no curl).
 fn healthcheck() -> Result<(), Failure> {
     use std::io::{Read, Write};
@@ -156,12 +156,12 @@ async fn run(role: Role) -> Result<(), Failure> {
         Some(config) => {
             // Discord only accepts redirects registered exactly as sent.
             tracing::info!(
-                redirect = %format!("{}{}", state.web_url, disc_api::discord::CALLBACK_PATH),
+                redirect = %format!("{}{}", state.web_url, noxxie_api::discord::CALLBACK_PATH),
                 "Integração com o Discord ativa: cadastre este redirect em OAuth2 > Redirects no Developer Portal"
             );
             state = state.with_discord(config);
             if role != Role::Serve {
-                disc_api::discord::spawn(&state);
+                noxxie_api::discord::spawn(&state);
             }
         }
         None => tracing::warn!(
@@ -262,7 +262,7 @@ async fn run(role: Role) -> Result<(), Failure> {
     // Kept to close the realtime connections on shutdown.
     let shutdown_state = state.clone();
     let app = match role {
-        Role::Worker => disc_api::worker_router(state),
+        Role::Worker => noxxie_api::worker_router(state),
         _ => router(state, origins).fallback_service(
             ServeDir::new(&dist).not_found_service(ServeFile::new(dist.join("index.html"))),
         ),

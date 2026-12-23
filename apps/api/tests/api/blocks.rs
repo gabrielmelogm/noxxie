@@ -8,7 +8,7 @@ async fn blocking_works_in_both_directions() {
         .unwrap();
     Migrator::up(&db, None).await.unwrap();
     let (firebase, delivered) = fake_firebase().await;
-    let fcm = disc_api::fcm::Fcm::new(disc_api::fcm::FcmConfig {
+    let fcm = noxxie_api::fcm::Fcm::new(noxxie_api::fcm::FcmConfig {
         service_account: service_account(format!("{firebase}/token")),
         app_id: "1:1234567890:android:abc123".into(),
         api_key: "AIza-test".into(),

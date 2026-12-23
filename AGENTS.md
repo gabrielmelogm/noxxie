@@ -90,6 +90,8 @@ deploy troca uma réplica por vez, e a antiga fecha os WebSockets com 1012. Deta
 - **Migrações:** rodam enquanto a versão anterior ainda atende. Só adicione colunas nullable ou
   com default, e nunca renomeie nem apague no mesmo deploy o que a versão no ar usa. Para remover
   algo, faça em dois deploys: primeiro o código para de usar, depois a migração apaga.
+- **Usuário do banco:** em produção a API usa o `noxxie_app`, que só lê e grava dados. `CREATE`,
+  `ALTER`, `TRUNCATE` e afins só funcionam em migrações (`infra/docker/prod/roles.sql`).
 - **Estado em memória** (`realtime.rs`: conexões, salas de voz, status, quadros): cada réplica tem
   uma cópia. Toda mudança é um `Op` (`realtime/cluster.rs`) que passa pelo Redis e é aplicado na
   mesma ordem em todas. Um método novo que muda o `Hub` precisa do seu `Op`, e aplicar um `Op` tem
