@@ -24,6 +24,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-alpha.4",
+    date: "2026-12-23",
+    improved: [
+      {
+        "pt-BR": "O Noxxie agora continua no ar enquanto o servidor é atualizado.",
+        en: "Noxxie now stays online while the server is being updated.",
+        es: "Noxxie ahora sigue en línea mientras se actualiza el servidor.",
+      },
+    ],
+    fixed: [
+      {
+        "pt-BR": "Uma falha rápida no servidor não desconecta mais você da sua conta.",
+        en: "A brief server problem no longer signs you out of your account.",
+        es: "Una falla breve del servidor ya no cierra la sesión de tu cuenta.",
+      },
+    ],
+  },
+  {
     version: "0.2.0-alpha.3",
     date: "2026-12-22",
     added: [
