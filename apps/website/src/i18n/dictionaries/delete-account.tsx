@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ContactLink, type LegalDocument } from "@/components/LegalPage";
 import { localePath, type Locale } from "@/i18n/config";
+import { WEB_APP } from "@/lib/web-app";
 
 // How to delete a Noxxie account without the app installed. Google Play links
 // here from the store page, so the address must not change. What is deleted
@@ -8,9 +9,6 @@ import { localePath, type Locale } from "@/i18n/config";
 
 /** Date of the current version, `YYYY-MM-DD`. */
 export const DELETE_ACCOUNT_UPDATED = "2026-12-22";
-
-/** The app in the browser: the same account, so nothing to install. */
-const WEB_APP = "https://app.noxxie.io";
 
 function WebApp() {
   return <a href={WEB_APP}>app.noxxie.io</a>;

@@ -14,7 +14,7 @@ export function LanguageSwitcher({ locale, label }: { locale: Locale; label: str
   const tail = isLocale(first) ? rest.join("/") : [first, ...rest].filter(Boolean).join("/");
 
   return (
-    <label className="relative flex items-center rounded-lg text-ink-muted transition-colors focus-within:text-ink focus-within:ring-2 focus-within:ring-brand-text/60 hover:text-ink sm:focus-within:ring-0">
+    <label className="relative flex items-center rounded-lg text-ink-muted transition-colors focus-within:text-ink focus-within:ring-2 focus-within:ring-brand-text/60 hover:bg-fill hover:text-ink sm:focus-within:ring-0">
       <span className="sr-only">{label}</span>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="pointer-events-none absolute left-2.5 size-4">
         <circle cx="12" cy="12" r="9" />

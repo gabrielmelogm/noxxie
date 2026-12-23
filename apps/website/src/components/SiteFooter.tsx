@@ -13,7 +13,7 @@ export function SiteFooter({ locale }: { locale: Locale }) {
   return (
     <footer className="border-t border-line/60">
       <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-8 text-sm text-ink-subtle sm:flex-row sm:px-6">
-        <Link href={localePath(locale)} className="flex items-center gap-2 text-ink-muted">
+        <Link href={localePath(locale)} className="flex items-center gap-2 text-ink-muted transition-opacity hover:opacity-80">
           <NoxxieMark className="size-4" />
           <Wordmark />
         </Link>
