@@ -1111,7 +1111,7 @@ impl MigrationTrait for OneTimeImportAndFiles {
             ALTER TABLE channels
                 DROP CONSTRAINT channels_server_id_name_key,
                 ADD CONSTRAINT channels_server_id_type_name_key UNIQUE (server_id, type, name);
-            -- Imports run once: after the backlog the channel belongs to Disc Voice.
+            -- Imports run once: after the backlog the channel belongs to Noxxie.
             ALTER TABLE discord_imports DROP CONSTRAINT discord_imports_phase_check;
             UPDATE discord_imports SET phase = 'done', status = 'idle' WHERE phase = 'sync';
             ALTER TABLE discord_imports ADD CONSTRAINT discord_imports_phase_check
@@ -1165,7 +1165,7 @@ impl MigrationTrait for Discord {
             .get_connection()
             .execute_unprepared(
                 r#"
-            -- A Discord account linked to a Disc Voice user (OAuth2 identify).
+            -- A Discord account linked to a Noxxie user (OAuth2 identify).
             CREATE TABLE discord_accounts (
                 user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                 discord_id varchar(24) NOT NULL UNIQUE,
@@ -1175,7 +1175,7 @@ impl MigrationTrait for Discord {
                 share_activity boolean NOT NULL DEFAULT true,
                 linked_at timestamptz NOT NULL DEFAULT now()
             );
-            -- A Discord server where the bot was installed for a Disc Voice server.
+            -- A Discord server where the bot was installed for a Noxxie server.
             CREATE TABLE discord_guilds (
                 server_id uuid NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
                 guild_id varchar(24) NOT NULL,
@@ -1186,7 +1186,7 @@ impl MigrationTrait for Discord {
                 PRIMARY KEY (server_id, guild_id)
             );
             CREATE INDEX discord_guilds_guild ON discord_guilds(guild_id);
-            -- A Discord text channel mirrored into a read-only Disc Voice channel.
+            -- A Discord text channel mirrored into a read-only Noxxie channel.
             -- `history` walks the backlog oldest first; `sync` then follows new messages.
             CREATE TABLE discord_imports (
                 channel_id uuid PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,

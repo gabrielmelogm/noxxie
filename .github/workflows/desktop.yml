@@ -82,9 +82,9 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: cargo fmt --all -- --check
-      # disc-api has its own workflow (api.yml).
-      - run: cargo clippy --workspace --exclude disc-api --all-targets --locked -- -D warnings
-      - run: cargo nextest run --workspace --exclude disc-api --locked
+      # noxxie-api has its own workflow (api.yml).
+      - run: cargo clippy --workspace --exclude noxxie-api --all-targets --locked -- -D warnings
+      - run: cargo nextest run --workspace --exclude noxxie-api --locked
 
   # The Linux-only code (disc-call, the PulseAudio and GStreamer backends,
   # tray and WebKitGTK setup) is only compiled here. The TypeScript checks and
@@ -115,8 +115,8 @@ jobs:
 
       # tauri-build checks that the frontend dist folder exists.
       - run: mkdir -p apps/desktop/dist
-      - run: cargo clippy --workspace --exclude disc-api --all-targets --locked -- -D warnings
-      - run: cargo nextest run --workspace --exclude disc-api --locked
+      - run: cargo clippy --workspace --exclude noxxie-api --all-targets --locked -- -D warnings
+      - run: cargo nextest run --workspace --exclude noxxie-api --locked
 
   # Run native checks and packaging on the same Apple Silicon runner so the
   # DMG does not have to wait for a second macOS allocation.
@@ -140,8 +140,8 @@ jobs:
 
       # tauri-build checks that the frontend dist folder exists.
       - run: mkdir -p apps/desktop/dist
-      - run: cargo clippy --workspace --exclude disc-api --all-targets --locked -- -D warnings
-      - run: cargo nextest run --workspace --exclude disc-api --locked
+      - run: cargo clippy --workspace --exclude noxxie-api --all-targets --locked -- -D warnings
+      - run: cargo nextest run --workspace --exclude noxxie-api --locked
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.BUILD_DMG == 'true'

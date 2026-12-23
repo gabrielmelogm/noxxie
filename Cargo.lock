@@ -1570,37 +1570,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "disc-api"
-version = "0.2.0-alpha.3"
-dependencies = [
- "aes-gcm",
- "aws-lc-rs",
- "axum",
- "base64 0.22.1",
- "chrono",
- "dotenvy",
- "futures-util",
- "hmac",
- "redis",
- "reqwest",
- "rustls",
- "sea-orm",
- "sea-orm-migration",
- "sentry",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.10.9",
- "tokio",
- "tokio-tungstenite",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
 name = "disc-audio"
 version = "0.2.0-alpha.3"
 dependencies = [
@@ -3970,6 +3939,37 @@ dependencies = [
  "windows-core 0.62.2",
  "winreg",
  "x11rb",
+]
+
+[[package]]
+name = "noxxie-api"
+version = "0.2.0-alpha.3"
+dependencies = [
+ "aes-gcm",
+ "aws-lc-rs",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "dotenvy",
+ "futures-util",
+ "hmac",
+ "redis",
+ "reqwest",
+ "rustls",
+ "sea-orm",
+ "sea-orm-migration",
+ "sentry",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-tungstenite",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

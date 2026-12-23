@@ -7,7 +7,7 @@ use aws_lc_rs::{
 };
 use axum::routing::get;
 use base64::engine::general_purpose::STANDARD;
-use disc_api::apple::{Apple, AppleConfig, ISSUER};
+use noxxie_api::apple::{Apple, AppleConfig, ISSUER};
 use std::sync::{Arc, Mutex};
 
 const NONCE: &str = "um-nonce-aleatorio-do-app";

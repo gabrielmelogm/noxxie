@@ -5,7 +5,7 @@
   "workspaces": ["apps/*", "packages/*"],
   "engines": { "node": ">=22.12.0" },
   "scripts": {
-    "dev:api": "npm run db:up && cargo run -p disc-api",
+    "dev:api": "npm run db:up && cargo run -p noxxie-api",
     "db:up": "docker compose up -d --wait db",
     "dev:user": "node scripts/dev-user.mjs",
     "services:up": "docker compose up --build -d",
@@ -23,7 +23,7 @@
     "typecheck": "npm run typecheck --workspace @noxxie/desktop",
     "test": "npm run test --workspace @noxxie/desktop",
     "test:rust": "cargo test --workspace",
-    "test:api": "cargo test -p disc-api --test api -- --ignored --test-threads=1",
+    "test:api": "cargo test -p noxxie-api --test api -- --ignored --test-threads=1",
     "test:audio": "cargo test -p disc-audio",
     "check": "npm run typecheck && npm test && npm run build"
   }

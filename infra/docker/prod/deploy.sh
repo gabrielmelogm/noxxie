@@ -14,7 +14,7 @@
 #   3. se a versão nova não ficar saudável, o próprio Swarm volta a anterior, e
 #      este script termina com erro.
 #
-# Roda em /opt/disc-voice, chamado por .github/workflows/api.yml. Funciona numa
+# Roda em /opt/noxxie, chamado por .github/workflows/api.yml. Funciona numa
 # máquina nova: inicia o Swarm, a rede e os volumes que faltarem.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -62,14 +62,14 @@ prepare() {
     || docker network create --driver overlay --attachable noxxie >/dev/null
   local volume
   for volume in postgres-data api-uploads caddy-data caddy-config; do
-    docker volume create "disc-voice_$volume" >/dev/null
+    docker volume create "noxxie_$volume" >/dev/null
   done
 }
 
 # O que o stack.yaml interpola. O resto do .env chega aos containers pelo env_file.
 stack() {
   local name
-  for name in APP_DOMAIN API_DOMAIN DOMAIN; do
+  for name in APP_DOMAIN API_DOMAIN; do
     export "$name=$(env_value "$name")"
   done
   for name in POSTGRES_PASSWORD APP_DB_PASSWORD; do
@@ -135,7 +135,7 @@ deploy() {
   roles
   docker run --rm --network noxxie --env-file .env \
     -e "DATABASE_URL=postgres://noxxie_migrate:$(db_value MIGRATE_DB_PASSWORD)@db:5432/noxxie" \
-    "$image" /app/disc-api migrate
+    "$image" /app/noxxie-api migrate
   stack "$image"
   local service
   for service in api worker; do

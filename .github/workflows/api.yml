@@ -63,8 +63,8 @@ jobs:
           # Only main saves the cache; PRs reuse it without writing their own.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all -- --check
-      - run: cargo clippy -p disc-api --all-targets --locked -- -D warnings
-      - run: cargo test -p disc-api --locked --test api -- --ignored --test-threads=1
+      - run: cargo clippy -p noxxie-api --all-targets --locked -- -D warnings
+      - run: cargo test -p noxxie-api --locked --test api -- --ignored --test-threads=1
 
   deploy:
     needs: postgres
@@ -83,7 +83,7 @@ jobs:
     env:
       HOST: ${{ vars.LIGHTSAIL_HOST }}
       PUBLIC_URL: ${{ vars.PUBLIC_URL }}
-      IMAGE: disc-voice-api:${{ github.sha }}
+      IMAGE: noxxie-api:${{ github.sha }}
       INSTANCE: disc-voice-api
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,7 +143,7 @@ jobs:
         run: |
           docker save "$IMAGE" | gzip -1 | ssh "ubuntu@$HOST" 'gunzip | docker load'
           scp infra/docker/prod/stack.yaml infra/docker/prod/Caddyfile infra/docker/prod/deploy.sh \
-            infra/docker/prod/roles.sql infra/docker/prod/backup.sh "ubuntu@$HOST:/opt/disc-voice/"
+            infra/docker/prod/roles.sql infra/docker/prod/backup.sh "ubuntu@$HOST:/opt/noxxie/"
       # The .env only exists on the server; secrets kept in GitHub are written
       # into it here. The value goes through stdin, never on a command line.
       - name: Sync secrets to the server .env
@@ -187,7 +187,7 @@ jobs:
               return
             fi
             # ssh joins its arguments into one command; $1 is a fixed name.
-            printf '%s' "$2" | ssh "ubuntu@$HOST" "export NAME=$1;" 'set -euo pipefail; value=$(cat); cd /opt/disc-voice; umask 077; touch .env; { grep -v "^$NAME=" .env || true; printf "%s=%s\n" "$NAME" "$value"; } > .env.tmp; mv .env.tmp .env'
+            printf '%s' "$2" | ssh "ubuntu@$HOST" "export NAME=$1;" 'set -euo pipefail; value=$(cat); cd /opt/noxxie; umask 077; touch .env; { grep -v "^$NAME=" .env || true; printf "%s=%s\n" "$NAME" "$value"; } > .env.tmp; mv .env.tmp .env'
           }
           sync KLIPY_TOKEN "$KLIPY_TOKEN"
           sync RELEASE_NOTIFY_TOKEN "$RELEASE_NOTIFY_TOKEN"
@@ -246,11 +246,11 @@ jobs:
           ssh "ubuntu@$HOST" bash -s <<'EOF'
           set -euo pipefail
           command -v age >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq age; }
-          chmod +x /opt/disc-voice/backup.sh
-          mkdir -p /opt/disc-voice/backups
+          chmod +x /opt/noxxie/backup.sh
+          mkdir -p /opt/noxxie/backups
           # The server runs in UTC: 06:17 UTC is 03:17 in Brasília.
           printf '%s\n' \
-            '17 6 * * * ubuntu /opt/disc-voice/backup.sh >> /opt/disc-voice/backups/backup.log 2>&1' \
+            '17 6 * * * ubuntu /opt/noxxie/backup.sh >> /opt/noxxie/backups/backup.log 2>&1' \
             | sudo tee /etc/cron.d/noxxie-backup > /dev/null
           sudo chmod 644 /etc/cron.d/noxxie-backup
           EOF
@@ -258,7 +258,7 @@ jobs:
       # only after a new one is healthy, and closes its WebSockets with 1012,
       # so the API never goes down. A version that fails is rolled back.
       - name: Switch to the new version
-        run: ssh "ubuntu@$HOST" "bash /opt/disc-voice/deploy.sh '$IMAGE'"
+        run: ssh "ubuntu@$HOST" "bash /opt/noxxie/deploy.sh '$IMAGE'"
       - name: Health check (rolls back on failure)
         run: |
           for i in $(seq 1 30); do
@@ -269,7 +269,7 @@ jobs:
             sleep 4
           done
           echo "::error::$PUBLIC_URL/api/health did not respond; rolling back"
-          ssh "ubuntu@$HOST" 'docker service logs --tail 50 noxxie_api; bash /opt/disc-voice/deploy.sh rollback'
+          ssh "ubuntu@$HOST" 'docker service logs --tail 50 noxxie_api; bash /opt/noxxie/deploy.sh rollback'
           exit 1
       - name: Remove old images
         if: success()
@@ -278,7 +278,7 @@ jobs:
           # The previous version stays: `deploy.sh rollback` needs it.
           previous=$(docker service inspect --format \
             '{{with .PreviousSpec}}{{.TaskTemplate.ContainerSpec.Image}}{{end}}' noxxie_api)
-          docker images --format '{{.Repository}}:{{.Tag}}' disc-voice-api \
+          docker images --format '{{.Repository}}:{{.Tag}}' noxxie-api \
             | grep -vxF -e "$IMAGE" -e "${previous:-$IMAGE}" | xargs -r docker rmi || true
           docker image prune -f
           EOF

@@ -26,7 +26,7 @@ x-api: &api
     SENTRY_RELEASE: ${API_RELEASE:-}
   networks: [noxxie]
   healthcheck:
-    test: ["CMD", "/app/disc-api", "healthcheck"]
+    test: ["CMD", "/app/noxxie-api", "healthcheck"]
     interval: 10s
     timeout: 5s
     retries: 3
@@ -40,7 +40,7 @@ x-api: &api
 services:
   api:
     <<: *api
-    command: ["/app/disc-api", "serve"]
+    command: ["/app/noxxie-api", "serve"]
     volumes:
       # Files kept before the bucket existed; must outlive the container.
       - api-uploads:/app/data/uploads
@@ -66,7 +66,7 @@ services:
   # import the same channels twice, so an update stops the old one first.
   worker:
     <<: *api
-    command: ["/app/disc-api", "worker"]
+    command: ["/app/noxxie-api", "worker"]
     volumes:
       - api-uploads:/app/data/uploads
     deploy:
@@ -142,10 +142,9 @@ services:
   caddy:
     image: caddy:2.10-alpine
     environment:
-      # Caddyfile: the web client, the API and the old Disc Voice address.
+      # Caddyfile: the web client and the API.
       APP_DOMAIN: ${APP_DOMAIN:-app.noxxie.io}
       API_DOMAIN: ${API_DOMAIN:-api.noxxie.io}
-      LEGACY_DOMAIN: ${DOMAIN:-discvoice.devgabrielmelo.shop}
     # Straight on the host, not through Swarm's routing mesh: it would hide the
     # visitors' addresses, which the request limits count by.
     ports:
@@ -174,16 +173,16 @@ networks:
     external: true
 
 volumes:
-  # Named by the Compose project that created them, before Swarm.
+  # Created by deploy.sh, so removing the stack never deletes them.
   postgres-data:
     external: true
-    name: disc-voice_postgres-data
+    name: noxxie_postgres-data
   api-uploads:
     external: true
-    name: disc-voice_api-uploads
+    name: noxxie_api-uploads
   caddy-data:
     external: true
-    name: disc-voice_caddy-data
+    name: noxxie_caddy-data
   caddy-config:
     external: true
-    name: disc-voice_caddy-config
+    name: noxxie_caddy-config

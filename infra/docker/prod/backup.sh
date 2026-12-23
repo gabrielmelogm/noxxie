@@ -5,7 +5,7 @@
 #   uma chave pública: a privada fica só com quem opera, fora do servidor, e
 #   as chaves do bucket (da API e do site) não leem o conteúdo;
 # - enviado para s3://$FILES_BUCKET/backups/, que guarda as últimas $KEEP cópias;
-# - a cópia mais recente também fica em /opt/disc-voice/backups.
+# - a cópia mais recente também fica em /opt/noxxie/backups.
 #
 # Não muda o custo: o plano do bucket tem 5 GB, e o envio para lá é tráfego de
 # entrada. O script recusa uma cópia maior que MAX_MB para não estourar o plano.

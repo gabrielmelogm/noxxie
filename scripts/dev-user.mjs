@@ -32,7 +32,7 @@ SELECT :'id';
 `;
 
 const result = spawnSync("docker", [
-  "compose", "exec", "-T", "db", "psql", "-U", "discvoice", "-d", "discvoice",
+  "compose", "exec", "-T", "db", "psql", "-U", "noxxie", "-d", "noxxie",
   "-q", "-At", "-v", "ON_ERROR_STOP=1", "-v", `name=${name}`, "-v", `email=${email}`, "-v", `hash=${hash}`,
 ], { input: sql, encoding: "utf8" });
 
