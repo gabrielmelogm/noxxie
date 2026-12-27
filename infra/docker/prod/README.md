@@ -41,6 +41,7 @@ Se uma réplica morrer, a outra segue atendendo e o Swarm recria a que faltou. S
 
 Regras para não quebrar isso:
 
+- **Plano do bucket e `FILES_BUCKET_CAPACITY_GB` mudam juntos.** O `stack.yaml` diz à API que o bucket tem 5 GB, o tamanho do plano `small_1_0` (`files_bundle_id` no terraform do `noxxie-infra`). Ao trocar o plano, troque o número: a aba **Administração** calcula o espaço usado com ele.
 - **Migrações compatíveis com a versão anterior.** A migração nova roda enquanto a versão antiga ainda atende. Adicione colunas como nullable ou com default e não renomeie nem apague colunas ou tabelas que a versão no ar usa. Para remover, faça em dois deploys: primeiro o código para de usar, depois a migração apaga.
 - **Não rode `docker stack deploy` à mão:** ele não lê o `.env`. Use `bash deploy.sh <imagem>`, com a imagem que está no ar para só reaplicar o `.env` ou o `stack.yaml`.
 - **Não aumente as réplicas de `worker` nem de `db`.** As de `api` podem mudar com a memória da máquina.
