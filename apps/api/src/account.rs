@@ -359,7 +359,7 @@ pub(crate) async fn export(
         banner: row.banner,
         banner_gif: row.banner_gif,
         avatar: row.avatar_url,
-        avatar_source: row.avatar_source,
+        avatar_source: row.avatar_source.filter(|s| s != avatar::NONE),
         language: row.language,
         google_linked: row.google_sub.is_some(),
         apple_linked: apple_account::Entity::find_by_id(row.id)

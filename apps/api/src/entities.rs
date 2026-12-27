@@ -17,7 +17,8 @@ pub mod user {
         pub avatar_url: Option<String>,
         pub created_at: DateTimeUtc,
         /// `google` or `discord`: the account the photo follows; `gif` for
-        /// a GIF from Klipy.
+        /// a GIF from Klipy; `upload` for a photo the person sent; `none`
+        /// after they removed it (see `avatar.rs`).
         pub avatar_source: Option<String>,
         /// Still frame of a GIF avatar (reduced motion).
         pub avatar_still: Option<String>,

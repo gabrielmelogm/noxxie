@@ -154,7 +154,16 @@ pub(crate) async fn update(
     if !changed && !private {
         return Ok(Json(OwnUserView::load(&state, current).await?));
     }
-    let view = UserView::from(row.update(&state.db).await?);
+    let tx = state.db.begin().await?;
+    // A GIF takes the place of a photo the person sent.
+    let released = if row.avatar_url.is_set() {
+        avatar::release(&tx, current.id).await?
+    } else {
+        None
+    };
+    let view = UserView::from(row.update(&tx).await?);
+    tx.commit().await?;
+    avatar::erase(&state, released).await;
     if changed {
         broadcast(&state, &view).await?;
     }

@@ -96,6 +96,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("GET", "/voice/config") => per(30, 60),
         // These reach every member of a server (or everyone who sees the user).
         ("PATCH", "/me" | "/servers/{id}") => per(10, 60),
+        // Decodes an image, writes to the bucket and reaches everyone who sees the user.
+        ("PUT" | "DELETE", "/me/avatar") => per(10, 60),
         // Deleting the account erases stored files and reaches every server
         // and friend; the export reads everything the person ever wrote.
         ("DELETE", "/me") | ("GET", "/me/export") => per(3, 60),
@@ -389,6 +391,8 @@ mod tests {
             (Method::POST, "/api/servers/{id}/invites"),
             (Method::DELETE, "/api/servers/{id}/invites/{code}"),
             (Method::PATCH, "/api/me"),
+            (Method::PUT, "/api/me/avatar"),
+            (Method::DELETE, "/api/me/avatar"),
             (Method::DELETE, "/api/me"),
             (Method::GET, "/api/me/export"),
             (Method::POST, "/api/servers/{id}/roles"),

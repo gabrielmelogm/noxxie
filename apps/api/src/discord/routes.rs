@@ -17,8 +17,8 @@ use axum::{
 };
 use chrono::Utc;
 use sea_orm::{
-    sea_query::OnConflict, ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set,
-    TransactionTrait,
+    sea_query::OnConflict, ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect,
+    Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -248,8 +248,10 @@ async fn apply_choices(
         super::reshare(state, discord, &discord_id, user, share).await?;
     }
     if let Some(use_avatar) = use_avatar {
+        let tx = state.db.begin().await?;
         let row = user::Entity::find_by_id(user)
-            .one(&state.db)
+            .lock_exclusive()
+            .one(&tx)
             .await?
             .ok_or_else(ApiError::unauthorized)?;
         let follows = row.avatar_source.as_deref() == Some("discord");
@@ -265,9 +267,12 @@ async fn apply_choices(
             let mut active: user::ActiveModel = row.into();
             active.avatar_url = Set(url);
             active.avatar_source = Set(source);
-            // Replaces a GIF avatar, if there was one.
+            // Replaces a GIF or a photo the person sent, if there was one.
             active.avatar_still = Set(None);
-            let view = UserView::from(active.update(&state.db).await?);
+            let released = crate::avatar::release(&tx, user).await?;
+            let view = UserView::from(active.update(&tx).await?);
+            tx.commit().await?;
+            crate::avatar::erase(state, released).await;
             crate::profile::broadcast(state, &view).await?;
         }
     }
