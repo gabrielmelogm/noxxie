@@ -11,6 +11,7 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 - Secret `LIGHTSAIL_SSH_KEY`: chave privada de deploy, cuja chave pública está em `~ubuntu/.ssh/authorized_keys` no servidor.
 - Secret `KLIPY_TOKEN`: chave da API do Klipy (GIFs). O deploy grava o valor no `.env` do servidor.
 - Secrets `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`: chave do bucket de arquivos (veja "Arquivos" no README do `noxxie-infra`).
+- Secrets `LIGHTSAIL_ACCESS_KEY_ID` e `LIGHTSAIL_SECRET_ACCESS_KEY` (opcionais): chave só de leitura do usuário `disc-voice-api-bucket-plan`, com que a API lê o tamanho do plano do bucket para a aba **Administração** (também em "Arquivos" no README do `noxxie-infra`).
 - Secret `SENTRY_DSN` (opcional): endereço do projeto no Sentry que recebe os erros da API; veja "Erros (Sentry)".
 - Secret `RELEASE_NOTIFY_TOKEN` e variável opcional `BACKUP_AGE_RECIPIENT`: descritos abaixo.
 - Variável `ADMIN_EMAILS` (opcional): e-mails das contas que veem a aba **Administração** do app (limites dos planos e quem tem o Pro), separados por vírgula em uma linha. O deploy sempre sincroniza essa lista com o `.env`, inclusive quando ela está vazia ou foi removida no GitHub. A lista nova vale conforme as réplicas são trocadas.

@@ -291,7 +291,7 @@ async fn copy_pending_media(state: &AppState, discord: &Discord) -> ApiResult<us
             .db
             .execute(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "UPDATE messages SET attachments = $2::jsonb WHERE id = $1",
+                "UPDATE messages SET attachments = $2::jsonb WHERE id = $1 AND moderated IS NULL",
                 [id.into(), json!(attachments).into()],
             ))
             .await?;

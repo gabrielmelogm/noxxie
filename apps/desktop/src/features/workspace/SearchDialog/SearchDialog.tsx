@@ -4,6 +4,7 @@ import type { Channel, ChannelHit, MessageHit, SearchResults, Server, User } fro
 import { api, message } from "@/lib/api";
 import { messageTime } from "@/lib/display";
 import { mentionText } from "@/lib/mentions";
+import { moderatedText } from "@/lib/moderation";
 import { Avatar } from "@/shared/ui";
 import { glidePill } from "@/shared/GlideMenu";
 import { lower, useT } from "@/i18n";
@@ -362,7 +363,8 @@ export function SearchDialog({ onClose, onPick, servers = [], serverId = null, c
 
       {section("message", t("messages"), (item, index) => {
         if (item.kind !== "message") return null;
-        const text = snippet(mentionText(item.message.content, item.message.mentions), q);
+        const text = item.message.moderated ? moderatedText(item.message.moderated)
+          : snippet(mentionText(item.message.content, item.message.mentions), q);
         return option(index, <>
         <Avatar name={item.message.author.name} src={item.message.author.avatar} still={item.message.author.avatarStill} size="sm" />
         <div>

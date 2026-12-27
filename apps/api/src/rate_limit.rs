@@ -119,12 +119,14 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         // Admin tab (see `admin.rs`): saving the plans or the price reaches every open
         // app; granting or taking Pro reaches the person's servers.
         ("PUT", "/admin/config/plans" | "/admin/config/pricing") => per(10, 60),
-        ("GET", "/admin/users") => per(30, 60),
+        // The overview and the lists scan whole tables.
+        ("GET", "/admin/overview" | "/admin/users" | "/admin/reports") => per(30, 60),
         ("PUT" | "DELETE", "/admin/users/{id}/pro") => per(20, 60),
         // A report waits for a person to read it.
         ("POST", "/users/{id}/report" | "/channels/{id}/messages/{message}/report") => per(10, 60),
-        // Answering one may delete a message for everyone or end sessions.
-        ("POST", "/admin/reports/{id}/resolve")
+        // Answering one may remove a message for everyone, ban from servers or
+        // end sessions.
+        ("POST", "/admin/reports/{id}/resolve" | "/admin/reports/{id}/reopen")
         | ("PUT" | "DELETE", "/admin/users/{id}/suspension") => per(30, 60),
         // A guessed bearer token would publish a fake update notice.
         ("POST", "/releases/notify") => per(5, 60),
@@ -417,7 +419,10 @@ mod tests {
             (Method::POST, "/api/me/terms"),
             (Method::POST, "/api/users/{id}/report"),
             (Method::POST, "/api/channels/{id}/messages/{message}/report"),
+            (Method::GET, "/api/admin/overview"),
+            (Method::GET, "/api/admin/reports"),
             (Method::POST, "/api/admin/reports/{id}/resolve"),
+            (Method::POST, "/api/admin/reports/{id}/reopen"),
             (Method::PUT, "/api/admin/users/{id}/suspension"),
         ] {
             assert!(rule(&method, path).is_some(), "{method} {path}");

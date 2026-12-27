@@ -50,6 +50,10 @@ describe("direct conversations", () => {
     live.emit({ type: "message.created", message: message("60", "levi", "2026-12-03T10:00:00Z") });
     expect(order(result.current.conversations)).toEqual(["levi", "judah", "rafa"]);
 
+    // Removed by the moderation: the preview becomes the notice.
+    live.emit({ type: "message.updated", message: { ...message("60", "levi", "2026-12-03T10:00:00Z"), moderated: "media" } });
+    expect(result.current.conversations[0].lastMessage?.moderated).toBe("media");
+
     // A conversation opened now goes first, until another one has newer activity.
     live.emit({ type: "dm.created", conversation: empty("bia", "2026-12-03T11:00:00Z") });
     expect(order(result.current.conversations)).toEqual(["bia", "levi", "judah", "rafa"]);

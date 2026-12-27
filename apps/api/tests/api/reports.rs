@@ -181,16 +181,19 @@ async fn reporting_and_suspending() {
         .await
         .1;
     let list = list.as_array().unwrap();
-    assert_eq!(list.len(), 3, "{list:?}");
+    // The two reports of the message come as one.
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert_eq!(list[0]["count"], 2);
+    assert_eq!(list[1]["count"], 1);
     assert_eq!(list[0]["snapshot"]["content"], "algo ofensivo");
     assert_eq!(list[0]["details"], "Veja isso");
     assert_eq!(list[0]["messageId"], message);
     assert_eq!(list[0]["reportedId"], bia_id);
     assert_eq!(list[0]["reporterName"], "Ana");
     assert_eq!(list[0]["serverName"], "Clube");
-    assert_eq!(list[2]["messageId"], Value::Null);
+    assert_eq!(list[1]["messageId"], Value::Null);
     let first = format!("/admin/reports/{}/resolve", list[0]["id"].as_str().unwrap());
-    let third = format!("/admin/reports/{}/resolve", list[2]["id"].as_str().unwrap());
+    let third = format!("/admin/reports/{}/resolve", list[1]["id"].as_str().unwrap());
     for (method, path, body) in [
         ("GET", "/admin/reports", None),
         ("POST", first.as_str(), Some(json!({}))),
@@ -227,7 +230,7 @@ async fn reporting_and_suspending() {
     .await;
     assert_eq!(done.0, StatusCode::NO_CONTENT, "{}", done.1);
     assert_eq!(
-        event(&mut bia_ws, "message.deleted").await["messageId"],
+        event(&mut bia_ws, "message.updated").await["message"]["id"],
         message
     );
     let url_path = file["url"].as_str().unwrap().trim_start_matches("/api");
@@ -288,7 +291,7 @@ async fn reporting_and_suspending() {
     .await
     .1;
     let resolved = resolved.as_array().unwrap();
-    assert_eq!(resolved.len(), 3);
+    assert_eq!(resolved.len(), 2);
     assert_eq!(resolved[0]["suspended"], true);
     assert_eq!(resolved[0]["reportedSuspended"], true);
 

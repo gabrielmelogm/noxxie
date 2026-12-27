@@ -947,6 +947,19 @@ impl Hub {
         self.draining.load(Ordering::SeqCst)
     }
 
+    /// How many people are connected, and how many of them are in a voice
+    /// room, in every instance. Someone with two apps open counts once.
+    pub(crate) fn people(&self) -> (usize, usize) {
+        let clients = self.clients.lock().unwrap();
+        let online: HashSet<Uuid> = clients.values().map(|c| c.user.id).collect();
+        let in_voice: HashSet<Uuid> = clients
+            .values()
+            .filter(|c| c.voice.is_some())
+            .map(|c| c.user.id)
+            .collect();
+        (online.len(), in_voice.len())
+    }
+
     /// Open connections.
     pub(crate) fn connections(&self) -> usize {
         self.clients.lock().unwrap().len()
@@ -2469,6 +2482,24 @@ mod tests {
         assert_eq!(hub.presence(user), Status::Dnd);
         assert_eq!(hub.set_status(user, Status::Online).ok(), Some(true));
         assert_eq!(hub.presence(user), Status::Online);
+    }
+
+    #[test]
+    fn people_count_once_whatever_their_connections() {
+        let hub = Hub::new();
+        assert_eq!(hub.people(), (0, 0));
+        let (ana, bia) = (Uuid::new_v4(), Uuid::new_v4());
+        let desktop = client(&hub, ana);
+        client(&hub, ana);
+        client(&hub, bia);
+        assert_eq!(hub.people(), (2, 0));
+        let room = room(Uuid::new_v4());
+        hub.join(desktop, room, false, false, false, ROOM)
+            .ok()
+            .unwrap();
+        assert_eq!(hub.people(), (2, 1));
+        hub.disconnect(desktop);
+        assert_eq!(hub.people(), (2, 0));
     }
 
     #[test]
