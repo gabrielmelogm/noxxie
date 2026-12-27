@@ -24,6 +24,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-alpha.5",
+    date: "2026-12-27",
+    added: [
+      {
+        "pt-BR": "Agora você pode usar uma foto sua no perfil: escolha a imagem, ajuste o recorte e salve. Também dá para remover a foto e voltar para a inicial do seu nome.",
+        en: "You can now use your own photo on your profile: choose an image, adjust the crop, and save. You can also remove the photo and go back to the initial of your name.",
+        es: "Ahora puedes usar una foto tuya en el perfil: elige la imagen, ajusta el recorte y guarda. También puedes quitar la foto y volver a la inicial de tu nombre.",
+      },
+    ],
+    improved: [
+      {
+        "pt-BR": "Quando a moderação remove uma mensagem, a conversa mostra um aviso no lugar dela.",
+        en: "When moderation removes a message, the conversation shows a notice in its place.",
+        es: "Cuando la moderación elimina un mensaje, la conversación muestra un aviso en su lugar.",
+      },
+    ],
+  },
+  {
     version: "0.2.0-alpha.4",
     date: "2026-12-23",
     improved: [
