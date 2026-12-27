@@ -4,6 +4,7 @@ mod admin;
 pub mod app_links;
 pub mod apple;
 mod blocks;
+pub mod bucket_plan;
 mod content_filter;
 pub mod discord;
 mod dms;
@@ -82,8 +83,9 @@ pub struct AppState {
     uploads: std::path::PathBuf,
     /// Present when the S3 bucket for files is configured.
     bucket: Option<Arc<storage::Bucket>>,
-    /// Bytes the bucket's plan holds, when known (see [`overview`]).
-    bucket_capacity: Option<u64>,
+    /// Present when the size of the bucket's plan can be read (see
+    /// [`bucket_plan`]).
+    bucket_plan: Option<Arc<bucket_plan::BucketPlan>>,
     /// Present when the release workflow may announce new app versions
     /// (see [`releases`]).
     release_token: Option<Arc<str>>,
@@ -126,7 +128,7 @@ impl AppState {
             klipy: None,
             uploads: std::env::temp_dir().join("noxxie-files"),
             bucket: None,
-            bucket_capacity: None,
+            bucket_plan: None,
             release_token: None,
             limits: None,
             apns: None,
@@ -250,10 +252,9 @@ impl AppState {
         self
     }
 
-    /// The size of the bucket's plan in GB (`FILES_BUCKET_CAPACITY_GB`), shown
-    /// in the admin tab; ignored when it is not a whole number.
-    pub fn with_bucket_capacity(mut self, gb: &str) -> Self {
-        self.bucket_capacity = overview::capacity(gb);
+    /// Shows the size of the bucket's plan in the admin tab.
+    pub fn with_bucket_plan(mut self, plan: bucket_plan::BucketPlan) -> Self {
+        self.bucket_plan = Some(Arc::new(plan));
         self
     }
 

@@ -23,9 +23,6 @@ x-api: &api
     API_BIND: 0.0.0.0:3001
     WEB_DIST: /app/web
     UPLOADS_DIR: /app/data/uploads
-    # Size of the bucket's plan (files_bundle_id in noxxie-infra, small_1_0):
-    # change both together. The admin tab shows the space used out of it.
-    FILES_BUCKET_CAPACITY_GB: "5"
     SENTRY_RELEASE: ${API_RELEASE:-}
   networks: [noxxie]
   healthcheck:

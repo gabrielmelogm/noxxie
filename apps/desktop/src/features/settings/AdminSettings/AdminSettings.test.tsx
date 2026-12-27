@@ -301,7 +301,7 @@ describe("overview", () => {
       storage: { usedBytes: 0, capacityBytes: null, attachmentsBytes: 0, avatarsBytes: 0, otherBytes: 0 } } } : undefined);
     open(admin);
     expect(await screen.findByText("Ninguém se cadastrou em novembro até este dia")).toBeInTheDocument();
-    expect(screen.getByText("Sem limite configurado")).toBeInTheDocument();
+    expect(screen.getByText("Tamanho do plano indisponível")).toBeInTheDocument();
     expect(screen.queryByText("Livre")).not.toBeInTheDocument();
     expect(screen.getByRole("tabpanel")).not.toHaveTextContent(/NaN|Infinity|∞/);
   });

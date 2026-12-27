@@ -56,7 +56,7 @@ export function Overview({ overview, error, onRetry, onReports }: {
         {storage.capacityBytes ? <>
           <SplitBar parts={[{ className: styles.partFree, value: storage.usedBytes }]} total={Math.max(storage.capacityBytes, storage.usedBytes)} />
           <small>{t("bucketOf", { used: fileSize(storage.usedBytes), capacity: fileSize(storage.capacityBytes) })} · {t("bucketFree", { free: fileSize(Math.max(0, storage.capacityBytes - storage.usedBytes)) })}</small>
-        </> : <small>{t("bucketNoLimit")}</small>}
+        </> : <small>{t("bucketUnknownSize")}</small>}
       </Kpi>
     </div>
 
@@ -113,7 +113,7 @@ function Storage({ storage }: { storage: AdminOverview["storage"] }) {
     { id: "other", label: t("storageOther"), bytes: storage.otherBytes, className: styles.storageOther },
   ];
   const free = storage.capacityBytes ? Math.max(0, storage.capacityBytes - storage.usedBytes) : null;
-  // Without a configured limit, the shares are of what is used.
+  // Without the size of the plan, the shares are of what is used.
   const total = Math.max(storage.capacityBytes ?? 0, storage.usedBytes);
   const share = (bytes: number) => percent(total ? bytes / total : 0);
   return <section className={styles.card} aria-labelledby="admin-storage-title">

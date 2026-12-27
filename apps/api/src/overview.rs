@@ -80,7 +80,8 @@ impl Signups {
 #[serde(rename_all = "camelCase")]
 struct Storage {
     used_bytes: i64,
-    /// Null when `FILES_BUCKET_CAPACITY_GB` is not set.
+    /// The size of the bucket's plan; null without a bucket, or when
+    /// Lightsail never answered (see [`bucket_plan`]).
     capacity_bytes: Option<u64>,
     attachments_bytes: i64,
     avatars_bytes: i64,
@@ -96,17 +97,6 @@ struct Reports {
     resolved: i64,
     /// When the oldest one still open arrived.
     oldest_at: Option<DateTime<Utc>>,
-}
-
-/// Bytes in `FILES_BUCKET_CAPACITY_GB`, a whole number of GB; `None` when it
-/// is missing or makes no sense.
-pub(crate) fn capacity(value: &str) -> Option<u64> {
-    value
-        .trim()
-        .parse::<u64>()
-        .ok()
-        .filter(|gb| (1..=1_000_000).contains(gb))
-        .map(|gb| gb << 30)
 }
 
 pub(crate) async fn overview(
@@ -216,9 +206,13 @@ async fn storage(state: &AppState) -> ApiResult<Storage> {
     let used: i64 = row.try_get("", "used")?;
     let avatars: i64 = row.try_get("", "avatars")?;
     let attachments: i64 = row.try_get("", "attachments")?;
+    let capacity_bytes = match &state.bucket_plan {
+        Some(plan) => plan.capacity().await,
+        None => None,
+    };
     Ok(Storage {
         used_bytes: used,
-        capacity_bytes: state.bucket_capacity,
+        capacity_bytes,
         attachments_bytes: attachments,
         avatars_bytes: avatars,
         other_bytes: used - avatars - attachments,
@@ -279,13 +273,5 @@ mod tests {
         assert_eq!(signups.current_daily.len(), 31);
         assert_eq!(signups.previous_daily.len(), 28);
         assert_eq!(signups.previous_to_date, 3);
-    }
-
-    #[test]
-    fn capacity_is_a_whole_number_of_gb() {
-        assert_eq!(capacity(" 5 "), Some(5_368_709_120));
-        for bad in ["", "0", "-5", "5.5", "5GB", "99999999999999999999"] {
-            assert_eq!(capacity(bad), None, "{bad}");
-        }
     }
 }

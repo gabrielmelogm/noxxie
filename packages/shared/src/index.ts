@@ -208,7 +208,7 @@ export interface AdminOverview {
   online: number;
   inVoice: number;
   signups: AdminSignups;
-  /** `capacityBytes` is null when no limit is configured. */
+  /** `capacityBytes` is the size of the bucket's plan; null when it could not be read. */
   storage: { usedBytes: number; capacityBytes: number | null; attachmentsBytes: number; avatarsBytes: number; otherBytes: number };
   /** `oldestAt`: the open report waiting the longest. */
   reports: { open: number; resolved: number; oldestAt: string | null };

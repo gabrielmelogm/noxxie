@@ -171,6 +171,9 @@ jobs:
           ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
           FILES_ACCESS_KEY_ID: ${{ secrets.FILES_ACCESS_KEY_ID }}
           FILES_SECRET_ACCESS_KEY: ${{ secrets.FILES_SECRET_ACCESS_KEY }}
+          # Read-only key for the size of the bucket's plan (admin tab).
+          LIGHTSAIL_ACCESS_KEY_ID: ${{ secrets.LIGHTSAIL_ACCESS_KEY_ID }}
+          LIGHTSAIL_SECRET_ACCESS_KEY: ${{ secrets.LIGHTSAIL_SECRET_ACCESS_KEY }}
           # The Lightsail bucket from noxxie-infra (aws_lightsail_bucket.files).
           FILES_BUCKET: disc-voice-files-481116707314
           FILES_REGION: sa-east-1
@@ -236,6 +239,12 @@ jobs:
             sync FILES_REGION "$FILES_REGION"
           else
             echo "::warning::Secrets FILES_ACCESS_KEY_ID/FILES_SECRET_ACCESS_KEY are not set; files stay on the server volume."
+          fi
+          if [ -n "$LIGHTSAIL_ACCESS_KEY_ID" ] && [ -n "$LIGHTSAIL_SECRET_ACCESS_KEY" ]; then
+            sync LIGHTSAIL_ACCESS_KEY_ID "$LIGHTSAIL_ACCESS_KEY_ID"
+            sync LIGHTSAIL_SECRET_ACCESS_KEY "$LIGHTSAIL_SECRET_ACCESS_KEY"
+          else
+            echo "::warning::Secrets LIGHTSAIL_ACCESS_KEY_ID/LIGHTSAIL_SECRET_ACCESS_KEY are not set; the admin tab does not show the size of the bucket."
           fi
       # Daily encrypted copy of PostgreSQL in the bucket (backup.sh), at 03:17
       # in Brasília. Idempotent: installs age once and rewrites the cron entry.

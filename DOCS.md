@@ -370,7 +370,7 @@ O **+** do campo de mensagem (canais de texto, mensagens diretas e chat das sala
 - Quem recebe vê a prévia das imagens (e dos links que apontam para imagens), assiste vídeos e áudios no chat e baixa qualquer arquivo pelo botão **Baixar**.
 - O botão de nuvem na barra do app abre **Seus arquivos**: tudo o que a pessoa enviou, o espaço usado e os botões para baixar e apagar. Apagar libera o espaço e deixa só o nome do arquivo nas conversas.
 - Com `FILES_BUCKET`, `FILES_REGION`, `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`, os arquivos novos vão para o bucket S3 (em produção, o bucket do Lightsail do repositório `noxxie-infra`), e o link do arquivo redireciona para um link assinado que vale por pelo menos uma hora. Sem elas, ficam em `UPLOADS_DIR`.
-- `FILES_BUCKET_CAPACITY_GB` (número inteiro de GB) diz o tamanho do plano do bucket, só para a aba **Administração** mostrar quanto está em uso. Em produção é 5, definido em `infra/docker/prod/stack.yaml`: é o plano `small_1_0` do terraform (`files_bundle_id`), e os dois mudam juntos.
+- A aba **Administração** mostra o tamanho do plano do bucket, que a API lê do Lightsail pelo SDK da AWS (`bucket_plan.rs`) e guarda por 10 minutos: ao trocar o plano no terraform, o número muda sozinho. Usa `LIGHTSAIL_ACCESS_KEY_ID` e `LIGHTSAIL_SECRET_ACCESS_KEY`, uma chave só de leitura, porque a do bucket só acessa o S3. Sem ela, ou se o Lightsail nunca respondeu, o painel mostra o espaço usado e avisa que o tamanho está indisponível.
 
 Canais de texto e de voz podem ter o mesmo nome (ex.: `geral` de texto e `geral` de voz); dois canais do mesmo tipo, não.
 

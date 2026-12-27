@@ -7,6 +7,29 @@ struct Panel {
     admin_id: String,
 }
 
+/// The plan of a 5 GB bucket, from a fake Lightsail.
+async fn bucket_plan() -> noxxie_api::bucket_plan::BucketPlan {
+    let app = Router::new().route(
+        "/",
+        axum::routing::post(|| async {
+            axum::Json(json!({
+                "buckets": [{ "name": "files", "bundleId": "small_1_0" }],
+                "bundles": [{ "bundleId": "small_1_0", "storagePerMonthInGb": 5 }],
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    noxxie_api::bucket_plan::BucketPlan::new(
+        "files".into(),
+        "sa-east-1".into(),
+        "AKID".into(),
+        "secret".into(),
+        Some(url),
+    )
+}
+
 /// An API with one administrator and 5 GB of storage.
 async fn panel() -> Panel {
     let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
@@ -23,7 +46,7 @@ async fn panel() -> Panel {
             fake_google().await,
         )
         .with_uploads(std::env::temp_dir().join(format!("noxxie-test-{}", Uuid::new_v4())))
-        .with_bucket_capacity("5")
+        .with_bucket_plan(bucket_plan().await)
         .with_admins(&email),
         vec![],
     );

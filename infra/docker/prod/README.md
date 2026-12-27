@@ -11,6 +11,7 @@ O deploy (`.github/workflows/api.yml`) e as releases (`.github/workflows/desktop
 - Secret `LIGHTSAIL_SSH_KEY`: chave privada de deploy, cuja chave pública está em `~ubuntu/.ssh/authorized_keys` no servidor.
 - Secret `KLIPY_TOKEN`: chave da API do Klipy (GIFs). O deploy grava o valor no `.env` do servidor.
 - Secrets `FILES_ACCESS_KEY_ID` e `FILES_SECRET_ACCESS_KEY`: chave do bucket de arquivos (veja "Arquivos" no README do `noxxie-infra`).
+- Secrets `LIGHTSAIL_ACCESS_KEY_ID` e `LIGHTSAIL_SECRET_ACCESS_KEY` (opcionais): chave só de leitura do usuário `disc-voice-api-bucket-plan`, com que a API lê o tamanho do plano do bucket para a aba **Administração** (também em "Arquivos" no README do `noxxie-infra`).
 - Secret `SENTRY_DSN` (opcional): endereço do projeto no Sentry que recebe os erros da API; veja "Erros (Sentry)".
 - Secret `RELEASE_NOTIFY_TOKEN` e variável opcional `BACKUP_AGE_RECIPIENT`: descritos abaixo.
 - Variável `ADMIN_EMAILS` (opcional): e-mails das contas que veem a aba **Administração** do app (limites dos planos e quem tem o Pro), separados por vírgula em uma linha. O deploy sempre sincroniza essa lista com o `.env`, inclusive quando ela está vazia ou foi removida no GitHub. A lista nova vale conforme as réplicas são trocadas.
@@ -41,7 +42,6 @@ Se uma réplica morrer, a outra segue atendendo e o Swarm recria a que faltou. S
 
 Regras para não quebrar isso:
 
-- **Plano do bucket e `FILES_BUCKET_CAPACITY_GB` mudam juntos.** O `stack.yaml` diz à API que o bucket tem 5 GB, o tamanho do plano `small_1_0` (`files_bundle_id` no terraform do `noxxie-infra`). Ao trocar o plano, troque o número: a aba **Administração** calcula o espaço usado com ele.
 - **Migrações compatíveis com a versão anterior.** A migração nova roda enquanto a versão antiga ainda atende. Adicione colunas como nullable ou com default e não renomeie nem apague colunas ou tabelas que a versão no ar usa. Para remover, faça em dois deploys: primeiro o código para de usar, depois a migração apaga.
 - **Não rode `docker stack deploy` à mão:** ele não lê o `.env`. Use `bash deploy.sh <imagem>`, com a imagem que está no ar para só reaplicar o `.env` ou o `stack.yaml`.
 - **Não aumente as réplicas de `worker` nem de `db`.** As de `api` podem mudar com a memória da máquina.

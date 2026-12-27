@@ -28,7 +28,7 @@ export default {
   bucketSpace: "Bucket space",
   bucketOf: "{used} of {capacity}",
   bucketFree: "{free} free",
-  bucketNoLimit: "No limit configured",
+  bucketUnknownSize: "Plan size unavailable",
   bucketUsedPercent: "{percent} of the space used",
   chartTitle: "New users: {current} and {previous}",
   chartHelp: "Running total, day by day",
