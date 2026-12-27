@@ -40,6 +40,8 @@ pub mod user {
         pub pro_badge_in: Vec<String>,
         /// `beta` or `admin`: how the Pro plan was granted; null without it.
         pub pro_source: Option<String>,
+        /// The admin's note about the grant; only the admin tab shows it.
+        pub pro_reason: Option<String>,
         /// The version of the terms the person accepted (see `terms.rs`).
         pub terms_version: Option<String>,
         pub terms_accepted_at: Option<DateTimeUtc>,
@@ -344,6 +346,9 @@ pub mod message {
         /// `text` for what people write; `member_left` for the notice posted
         /// when the author leaves the server.
         pub kind: String,
+        /// Removed by the moderation (see `messages::moderate`): `message` or
+        /// `media`, what it was. The content is then only a notice.
+        pub moderated: Option<String>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}

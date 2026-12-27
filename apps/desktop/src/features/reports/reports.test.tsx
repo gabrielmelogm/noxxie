@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage, Report, User } from "@noxxie/shared";
@@ -11,6 +11,8 @@ const message: ChatMessage = { id: "7", channelId: "geral", clientId: "c", autho
 const report: Report = {
   id: "r1", reason: "hate", details: "Veja isso", snapshot: { name: "Bia", content: "algo ofensivo", attachments: [] }, messageId: "7", messageExists: true,
   serverName: "Clube", reportedId: "bia", reportedName: "Bia", reportedSuspended: false, reporterName: "Ana", createdAt: "2026-12-20T10:00:00Z", resolvedAt: null, removed: false, suspended: false,
+  count: 3, reasons: [{ reason: "hate", count: 2 }, { reason: "spam", count: 1 }], allDetails: ["Veja isso", "De novo"], channelName: "geral", reportedCreatedAt: "2026-11-03T12:00:00Z",
+  previousReports: 1, reportedServers: [{ id: "s1", name: "Clube", members: 12 }, { id: "s2", name: "Jogos", members: 1 }], resolvedByName: null, bannedServers: 0,
 };
 
 beforeEach(() => {
@@ -45,16 +47,117 @@ describe("reporting", () => {
 });
 
 describe("answering reports", () => {
-  it("suspends only after confirming, and removes the message with it", async () => {
-    vi.spyOn(api, "adminReports").mockResolvedValueOnce([report]).mockResolvedValue([]);
+  function open(first: Report[], then: Report[] = []) {
+    const list = vi.spyOn(api, "adminReports").mockResolvedValueOnce(first).mockResolvedValue(then);
     const resolve = vi.spyOn(api, "resolveReport").mockResolvedValue();
-    const user = userEvent.setup();
-    render(<AdminReports />);
-    expect(await screen.findByText("algo ofensivo")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Suspender conta" }));
+    const onChange = vi.fn();
+    render(<AdminReports counts={{ open: first.length, resolved: 4, oldestAt: null }} onChange={onChange} />);
+    return { list, resolve, onChange, user: userEvent.setup() };
+  }
+  const detail = () => screen.findByRole("article", { name: "Discurso de ódio" });
+
+  it("shows everything said about the same message at once", async () => {
+    open([report]);
+    const article = await detail();
+    expect(article).toHaveTextContent("3 denúncias");
+    expect(article).toHaveTextContent("Clube · #geral");
+    expect(within(article).getByText("Discurso de ódio · 2")).toBeInTheDocument();
+    expect(within(article).getByText("Spam ou golpe · 1")).toBeInTheDocument();
+    expect(within(article).getByText("De novo")).toBeInTheDocument();
+    expect(within(article).getByText("Conta criada em 3 de novembro de 2026")).toBeInTheDocument();
+    expect(within(article).getByText("1 outro conteúdo desta conta já foi denunciado")).toBeInTheDocument();
+  });
+
+  it("deletes a message after showing the notice that stays", async () => {
+    const { resolve, onChange, user } = open([report]);
+    await user.click(within(await detail()).getByRole("button", { name: "Excluir mensagem" }));
+    const panel = screen.getByRole("group", { name: "Excluir a mensagem?" });
+    expect(panel).toHaveTextContent("Mensagem excluída por burlar as regras.");
     expect(resolve).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Confirmar suspensão" }));
+    await user.click(within(panel).getByRole("button", { name: "Excluir mensagem" }));
+    expect(resolve).toHaveBeenCalledWith("r1", { removeMessage: true });
+    expect(await screen.findByText("Nenhuma denúncia aberta")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Denúncia resolvida.");
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  it("bans from the chosen servers, deleting the message too unless told not to", async () => {
+    const { resolve, user } = open([report]);
+    await user.click(within(await detail()).getByRole("button", { name: "Banir dos servidores" }));
+    const panel = screen.getByRole("group", { name: "Banir Bia de quais servidores?" });
+    expect(within(panel).getByRole("button", { name: "Banir de todos (2)" })).toBeEnabled();
+    const [clube, jogos] = [/Clube/, /Jogos/].map(name => within(panel).getByRole("checkbox", { name }));
+    await user.click(clube);
+    await user.click(jogos);
+    expect(within(panel).getByRole("button", { name: "Escolha um servidor" })).toBeDisabled();
+    await user.click(clube);
+    await user.click(within(panel).getByRole("button", { name: "Banir de Clube" }));
+    expect(resolve).toHaveBeenLastCalledWith("r1", { banServerIds: ["s1"], removeMessage: true });
+  });
+
+  it("leaves the message out of the ban when unchecked", async () => {
+    const { resolve, user } = open([report]);
+    await user.click(within(await detail()).getByRole("button", { name: "Banir dos servidores" }));
+    await user.click(screen.getByRole("checkbox", { name: "Excluir também a mensagem denunciada" }));
+    await user.click(screen.getByRole("button", { name: "Banir de todos (2)" }));
+    expect(resolve).toHaveBeenCalledWith("r1", { banServerIds: ["s1", "s2"] });
+  });
+
+  it("suspends only after confirming, and removes the message with it", async () => {
+    const { resolve, user } = open([report]);
+    await user.click(within(await detail()).getByRole("button", { name: "Suspender conta" }));
+    expect(resolve).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole("group", { name: "Suspender a conta de Bia?" })).getByRole("button", { name: "Suspender conta" }));
     expect(resolve).toHaveBeenCalledWith("r1", { suspend: true, removeMessage: true });
-    await waitFor(() => expect(screen.getByText("Nenhuma denúncia por aqui.")).toBeInTheDocument());
+  });
+
+  it("archives with no action, and keeps the report when the API refuses", async () => {
+    const { resolve, user } = open([report], [report]);
+    resolve.mockRejectedValueOnce(new Error("Sem conexão"));
+    const archive = within(await detail()).getByRole("button", { name: "Arquivar sem ação" });
+    await user.click(archive);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sem conexão");
+    await user.click(archive);
+    expect(resolve).toHaveBeenLastCalledWith("r1", {});
+    expect(await screen.findByRole("status")).toHaveTextContent("Denúncia resolvida.");
+  });
+
+  it("offers neither deleting nor banning when there is nothing to act on", async () => {
+    open([{ ...report, messageExists: false, reportedServers: [] }]);
+    const article = await detail();
+    expect(within(article).queryByRole("button", { name: "Excluir mensagem" })).not.toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Banir dos servidores" })).toBeDisabled();
+    expect(article).toHaveTextContent("Essa pessoa não está em nenhum servidor de onde possa ser banida.");
+    expect(article).toHaveTextContent("Esta mensagem já não existe no app.");
+  });
+
+  it("keeps a reported image blurred until asked, and opens only http(s) links", async () => {
+    const image = { id: "f1", filename: "foto.png", url: "https://files.example/foto.png", contentType: "image/png" };
+    const { user } = open([{ ...report, snapshot: { name: "Bia", content: "", attachments: [image, { id: "f2", filename: "ruim.txt", url: "javascript:alert(1)", contentType: "text/plain" }] } }]);
+    const article = await detail();
+    expect(within(article).getByRole("button", { name: "Excluir mídia" })).toBeInTheDocument();
+    expect(within(article).queryByRole("img", { name: /foto\.png/ })).not.toBeInTheDocument();
+    expect(within(article).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(article).getByText("ruim.txt")).toBeInTheDocument();
+    await user.click(within(article).getByRole("button", { name: "Ver imagem" }));
+    expect(within(article).getByRole("img", { name: "Imagem denunciada: foto.png" })).toBeInTheDocument();
+    await user.click(within(article).getByRole("button", { name: "Ocultar de novo" }));
+    expect(within(article).queryByRole("img", { name: /foto\.png/ })).not.toBeInTheDocument();
+  });
+
+  it("reopens a resolved one, warning that nothing is undone", async () => {
+    const reopen = vi.spyOn(api, "reopenReport").mockResolvedValue();
+    const { list, user } = open([], [{ ...report, resolvedAt: "2026-12-21T10:00:00Z", resolvedByName: "Ana", removed: true, bannedServers: 2 }]);
+    await screen.findByText("Nenhuma denúncia aberta");
+    await user.click(screen.getByRole("button", { name: /Resolvidas/ }));
+    const article = await detail();
+    expect(list).toHaveBeenLastCalledWith(true, expect.anything());
+    expect(article).toHaveTextContent("Mensagem excluída · Pessoa banida de 2 servidores");
+    expect(article).toHaveTextContent(/Por Ana em 21 de dez/);
+    const button = within(article).getByRole("button", { name: "Reabrir" });
+    expect(button).toHaveAccessibleDescription("Reabrir não desfaz a exclusão nem o banimento.");
+    await user.click(button);
+    expect(reopen).toHaveBeenCalledWith("r1");
+    expect(await screen.findByRole("status")).toHaveTextContent("Denúncia reaberta.");
   });
 });

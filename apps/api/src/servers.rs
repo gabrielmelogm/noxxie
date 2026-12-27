@@ -218,10 +218,29 @@ pub(crate) async fn ban(
         ));
     }
     let tx = state.db.begin().await?;
+    let removed = store_ban(&tx, id, target, user.id, reason).await?;
+    tx.commit().await?;
+    if removed {
+        announce_ban(&state, &server, target);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Writes a ban, already checked, and takes the person out of the server.
+/// Returns whether they were in it: then [`announce_ban`] follows the commit.
+/// The caller holds `realtime.access` for writing from before the checks to
+/// the announcement.
+pub(crate) async fn store_ban(
+    tx: &sea_orm::DatabaseTransaction,
+    id: Uuid,
+    target: Uuid,
+    by: Uuid,
+    reason: String,
+) -> ApiResult<bool> {
     ban::Entity::insert(ban::ActiveModel {
         server_id: Set(id),
         user_id: Set(target),
-        banned_by: Set(Some(user.id)),
+        banned_by: Set(Some(by)),
         reason: Set(reason),
         created_at: Set(Utc::now()),
     })
@@ -230,25 +249,27 @@ pub(crate) async fn ban(
             .update_columns([ban::Column::BannedBy, ban::Column::Reason])
             .to_owned(),
     )
-    .exec_without_returning(&tx)
+    .exec_without_returning(tx)
     .await?;
     let removed = member::Entity::delete_by_id((id, target))
-        .exec(&tx)
+        .exec(tx)
         .await?
         .rows_affected;
-    tx.commit().await?;
-    if removed > 0 {
-        state.realtime.publish_server(
-            id,
-            serde_json::json!({ "type": "member.left", "serverId": id, "userId": target }),
-        );
-        state.realtime.publish_users(
-            &HashSet::from([target]),
-            serde_json::json!({ "type": "server.banned", "serverId": id, "serverName": server.name }),
-        );
-        state.realtime.remove_from_server(id, Some(target));
-    }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(removed > 0)
+}
+
+/// Tells the server and the banned person, who leaves its calls at once.
+pub(crate) fn announce_ban(state: &AppState, server: &server::Model, target: Uuid) {
+    let id = server.id;
+    state.realtime.publish_server(
+        id,
+        serde_json::json!({ "type": "member.left", "serverId": id, "userId": target }),
+    );
+    state.realtime.publish_users(
+        &HashSet::from([target]),
+        serde_json::json!({ "type": "server.banned", "serverId": id, "serverName": server.name }),
+    );
+    state.realtime.remove_from_server(id, Some(target));
 }
 
 pub(crate) async fn unban(

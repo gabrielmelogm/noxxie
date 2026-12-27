@@ -1,6 +1,7 @@
 use noxxie_api::{
     app_links,
     apple::{Apple, AppleConfig},
+    bucket_plan::BucketPlan,
     discord::DiscordConfig,
     fcm::{Fcm, FcmConfig},
     google::GoogleConfig,
@@ -183,6 +184,12 @@ async fn run(role: Role) -> Result<(), Failure> {
         Some(config) => {
             tracing::info!(bucket = %config.bucket, "Arquivos dos chats no bucket S3");
             state = state.with_bucket(config);
+            match BucketPlan::from_env() {
+                Some(plan) => state = state.with_bucket_plan(plan),
+                None => tracing::warn!(
+                    "O painel não mostra o tamanho do bucket: defina LIGHTSAIL_ACCESS_KEY_ID e LIGHTSAIL_SECRET_ACCESS_KEY."
+                ),
+            }
         }
         None => tracing::warn!(
             "Arquivos dos chats no disco da API: defina FILES_BUCKET, FILES_REGION, FILES_ACCESS_KEY_ID e FILES_SECRET_ACCESS_KEY para usar o bucket."

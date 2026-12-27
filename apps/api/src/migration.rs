@@ -8,6 +8,8 @@ mod blocks;
 
 mod reports;
 
+mod admin_panel;
+
 mod avatar_upload;
 
 pub struct Migrator;
@@ -49,6 +51,7 @@ impl MigratorTrait for Migrator {
             Box::new(blocks::Blocks),
             Box::new(BetaProBonus),
             Box::new(reports::Reports),
+            Box::new(admin_panel::AdminPanel),
             Box::new(avatar_upload::AvatarUpload),
         ]
     }

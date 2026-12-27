@@ -192,11 +192,38 @@ export interface AdminConfig {
   updatedAt: string | null;
 }
 
-/** An account as the administration page lists it. */
+/** People signing up, per calendar month, for the administration page. */
+export interface AdminSignups {
+  /** The current month ("2026-12"). */
+  month: string;
+  current: number;
+  /** The whole month before. */
+  previous: number;
+  /** The month before, up to the same day as today. */
+  previousToDate: number;
+  /** New accounts per day, from day 1 to today. */
+  currentDaily: number[];
+  /** New accounts per day of the whole month before. */
+  previousDaily: number[];
+}
+
+/** The numbers of the app (`GET /admin/overview`): only counts, nothing about anyone. */
+export interface AdminOverview {
+  users: { total: number; free: number; pro: number; proBeta: number; proAdmin: number };
+  online: number;
+  inVoice: number;
+  signups: AdminSignups;
+  /** `capacityBytes` is the size of the bucket's plan; null when it could not be read. */
+  storage: { usedBytes: number; capacityBytes: number | null; attachmentsBytes: number; avatarsBytes: number; otherBytes: number };
+  /** `oldestAt`: the open report waiting the longest. */
+  reports: { open: number; resolved: number; oldestAt: string | null };
+  updatedAt: string;
+}
+
+/** An account as the administration page lists it: never with the e-mail. */
 export interface ProUser {
   id: string;
   name: string;
-  email: string;
   avatar: string | null;
   /** The plan in effect, the end date considered. */
   plan: PlanName;
@@ -207,6 +234,10 @@ export interface ProUser {
   proSince: string | null;
   /** How Pro was given, or null without Pro. Absent from older servers. */
   proSource?: ProSource | null;
+  /** Why an administrator gave it; only administrators see it. */
+  proReason?: string | null;
+  /** When the account was created: tells apart people with the same name. */
+  createdAt: string;
 }
 
 /** Languages the app is translated into. */
@@ -407,6 +438,7 @@ export interface MessageHit {
   createdAt: string;
   /** People mentioned as `<@id>` in the text. */
   mentions?: User[];
+  moderated?: Moderated | null;
 }
 
 export interface SearchResults {
@@ -432,7 +464,22 @@ export interface GoogleLogin {
 
 export type ReportReason = "spam" | "harassment" | "hate" | "sexual" | "minors" | "violence" | "impersonation" | "other";
 
-/** A report as administrators see it. */
+/** A server as administrators see it in a report. */
+export interface ReportServer {
+  id: string;
+  name: string;
+  members: number;
+}
+
+/** What to do about a report; with nothing, it is archived. */
+export interface ReportActions {
+  removeMessage?: boolean;
+  /** Servers the reported person is banned from. */
+  banServerIds?: string[];
+  suspend?: boolean;
+}
+
+/** The reports about one message or person, as administrators see them. */
 export interface Report {
   id: string;
   reason: ReportReason;
@@ -460,6 +507,22 @@ export interface Report {
   resolvedAt: string | null;
   removed: boolean;
   suspended: boolean;
+  /** How many people reported it. */
+  count: number;
+  /** Every reason given, with how many people gave it. */
+  reasons: { reason: ReportReason; count: number }[];
+  /** What the people who reported it wrote. */
+  allDetails: string[];
+  channelName: string | null;
+  /** When the reported account was created; null when it no longer exists. */
+  reportedCreatedAt: string | null;
+  /** Other things reported about the same person. */
+  previousReports: number;
+  /** Servers the reported person is in and can be banned from. */
+  reportedServers: ReportServer[];
+  resolvedByName: string | null;
+  /** How many servers the person was banned from because of it. */
+  bannedServers: number;
 }
 
 export interface AuthSession {
@@ -618,7 +681,12 @@ export interface ChatMessage {
    * posted when the author leaves the server. Absent on regular messages.
    */
   kind?: "member_left";
+  /** Removed by an administrator for breaking the rules: a notice stays in its place. */
+  moderated?: Moderated | null;
 }
+
+/** What was removed by an administrator: a message, or one that was only media. */
+export type Moderated = "message" | "media";
 
 /** The message a reply answers, shown above it. */
 export interface ReplyPreview {
@@ -630,6 +698,7 @@ export interface ReplyPreview {
   mentions?: User[];
   /** It has files or a GIF, which the preview names when there is no text. */
   attachments?: boolean;
+  moderated?: Moderated | null;
 }
 
 /** An emoji on a message, in the order of the first reaction. */
@@ -663,6 +732,7 @@ export interface MessagePreview {
   authorId: string | null;
   content: string;
   createdAt: string;
+  moderated?: Moderated | null;
 }
 
 /** `offline` without the app open; otherwise the status the person chose. */

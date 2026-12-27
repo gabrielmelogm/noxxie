@@ -69,6 +69,8 @@ export default {
   attachment: "Attachment",
   noText: "Message without text",
   replyDeleted: "Original message deleted",
+  moderatedMessage: "Message deleted for breaking the rules.",
+  moderatedMedia: "Media deleted for breaking the rules.",
   replyTo: "Reply to {name}: {text}",
   replyToJump: "Reply to {name}: {text}. Go to the message",
   reactionMore: "{names} and {count} more",

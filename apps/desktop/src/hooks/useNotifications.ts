@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Channel, ChosenStatus, RealtimeEvent, User } from "@noxxie/shared";
 import { mentionText } from "@/lib/mentions";
 import { mentionsUser } from "@/lib/mutes";
+import { moderatedText } from "@/lib/moderation";
 import type { Realtime } from "@/lib/realtime";
 import type { VoiceState } from "@/lib/voice";
 import { notifications } from "@/locales/notifications";
@@ -74,12 +75,12 @@ export function useNotifications({ realtime, user, status, voiceState, viewingCh
       // A voice room's chat only concerns who is in that call.
       if (event.channelType === "voice" && voiceState.channel?.id !== message.channelId) return;
       // Silenced: only a message naming the user gets through (@everyone does not).
-      if (muted?.has(message.channelId) && !mentionsUser(message.content, user.id)) return;
+      if (muted?.has(message.channelId) && (message.moderated || !mentionsUser(message.content, user.id))) return;
       const background = !focused();
       if (!background && message.channelId === viewingChannelId) return;
       if (prefs.messageSounds) playNotificationSound();
       if (background && prefs.desktop) {
-        void showDesktopNotification(messageTitle(event, channels), preview(mentionText(message.content, message.mentions)), message.author.name, messageTarget(event));
+        void showDesktopNotification(messageTitle(event, channels), preview(message.moderated ? moderatedText(message.moderated) : mentionText(message.content, message.mentions)), message.author.name, messageTarget(event));
       }
       return;
     }

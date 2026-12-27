@@ -7,6 +7,7 @@ import { BlockButton, BlockedNotice } from "@/features/blocks";
 import { useIsBlocked } from "@/lib/blocks";
 import { api, message } from "@/lib/api";
 import { mentionText } from "@/lib/mentions";
+import { moderatedText } from "@/lib/moderation";
 import type { Realtime } from "@/lib/realtime";
 import { common } from "@/locales/common";
 import { dms } from "@/locales/dms";
@@ -21,7 +22,8 @@ export function previewText(conversation: DirectConversation, selfId: string) {
   const last = conversation.lastMessage;
   if (!last) return dms.t("noMessagesYet");
   // Only the two people of the conversation can be mentioned in it.
-  const text = mentionText(last.content, [conversation.user, { id: selfId, name: dms.t("mentionYou") }]).replace(/\s+/g, " ").trim() || dms.t("attachment");
+  const text = last.moderated ? moderatedText(last.moderated)
+    : mentionText(last.content, [conversation.user, { id: selfId, name: dms.t("mentionYou") }]).replace(/\s+/g, " ").trim() || dms.t("attachment");
   return last.authorId === selfId ? dms.t("youSaid", { text }) : text;
 }
 

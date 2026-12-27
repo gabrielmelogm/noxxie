@@ -28,6 +28,8 @@ pub(crate) struct LastMessage {
     author_id: Option<Uuid>,
     content: String,
     created_at: chrono::DateTime<Utc>,
+    /// What the moderation removed (`message` or `media`), or null.
+    moderated: Option<String>,
 }
 
 impl From<crate::entities::message::Model> for LastMessage {
@@ -37,6 +39,7 @@ impl From<crate::entities::message::Model> for LastMessage {
             author_id: m.author_id,
             content: m.content,
             created_at: m.created_at,
+            moderated: m.moderated,
         }
     }
 }
@@ -123,11 +126,11 @@ pub(crate) async fn list(
             DbBackend::Postgres,
             r#"SELECT d.channel_id, d.user_a, d.user_b, latest.id AS last_id,
                       latest.author_id AS last_author, latest.content AS last_content,
-                      latest.created_at AS last_at
+                      latest.created_at AS last_at, latest.moderated AS last_moderated
                FROM dm_channels d
                JOIN channels c ON c.id = d.channel_id
                LEFT JOIN LATERAL (
-                   SELECT id, author_id, content, created_at FROM messages
+                   SELECT id, author_id, content, created_at, moderated FROM messages
                    WHERE channel_id = d.channel_id ORDER BY id DESC LIMIT 1
                ) latest ON true
                WHERE d.user_a = $1 OR d.user_b = $1
@@ -149,6 +152,7 @@ pub(crate) async fn list(
                 author_id: row.try_get("", "last_author")?,
                 content: row.try_get("", "last_content")?,
                 created_at: row.try_get("", "last_at")?,
+                moderated: row.try_get("", "last_moderated")?,
             }),
             None => None,
         };

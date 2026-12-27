@@ -5,6 +5,7 @@ pub mod app_links;
 pub mod apple;
 mod avatar;
 mod blocks;
+pub mod bucket_plan;
 mod content_filter;
 pub mod discord;
 mod dms;
@@ -20,6 +21,7 @@ mod messages;
 pub mod migration;
 mod mutes;
 pub mod observability;
+mod overview;
 pub mod plans;
 mod presence;
 mod privacy;
@@ -82,6 +84,9 @@ pub struct AppState {
     uploads: std::path::PathBuf,
     /// Present when the S3 bucket for files is configured.
     bucket: Option<Arc<storage::Bucket>>,
+    /// Present when the size of the bucket's plan can be read (see
+    /// [`bucket_plan`]).
+    bucket_plan: Option<Arc<bucket_plan::BucketPlan>>,
     /// Present when the release workflow may announce new app versions
     /// (see [`releases`]).
     release_token: Option<Arc<str>>,
@@ -124,6 +129,7 @@ impl AppState {
             klipy: None,
             uploads: std::env::temp_dir().join("noxxie-files"),
             bucket: None,
+            bucket_plan: None,
             release_token: None,
             limits: None,
             apns: None,
@@ -247,6 +253,12 @@ impl AppState {
         self
     }
 
+    /// Shows the size of the bucket's plan in the admin tab.
+    pub fn with_bucket_plan(mut self, plan: bucket_plan::BucketPlan) -> Self {
+        self.bucket_plan = Some(Arc::new(plan));
+        self
+    }
+
     /// Directory for stored files; it must persist across restarts.
     pub fn with_uploads(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.uploads = dir.into();
@@ -324,6 +336,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route("/me/export", get(account::export))
         .route("/me/pro/trial", post(admin::start_trial))
         .route("/config", get(admin::config))
+        .route("/admin/overview", get(overview::overview))
         .route("/admin/config", get(admin::get_config))
         .route("/admin/config/plans", axum::routing::put(admin::save_plans))
         .route(
@@ -341,6 +354,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         )
         .route("/admin/reports", get(reports::list))
         .route("/admin/reports/{id}/resolve", post(reports::resolve))
+        .route("/admin/reports/{id}/reopen", post(reports::reopen))
         .route("/users/{id}/report", post(reports::report_user))
         .route(
             "/channels/{id}/messages/{message}/report",
@@ -1606,6 +1620,7 @@ mod tests {
             pro_since: None,
             pro_badge_in: vec!["profile".into(), "messages".into()],
             pro_source: None,
+            pro_reason: None,
             terms_version: None,
             terms_accepted_at: None,
             suspended_at: None,

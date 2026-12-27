@@ -69,6 +69,8 @@ export default {
   attachment: "Archivo adjunto",
   noText: "Mensaje sin texto",
   replyDeleted: "Mensaje original eliminado",
+  moderatedMessage: "Mensaje eliminado por incumplir las reglas.",
+  moderatedMedia: "Contenido multimedia eliminado por incumplir las reglas.",
   replyTo: "Respuesta a {name}: {text}",
   replyToJump: "Respuesta a {name}: {text}. Ir al mensaje",
   reactionMore: "{names} y {count} más",

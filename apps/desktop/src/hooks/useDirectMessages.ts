@@ -53,7 +53,7 @@ export function useDirectMessages(realtime: Realtime, revision: number) {
         const known = current.find(c => c.channel.id === message.channelId);
         // Unknown, or older than the preview (a replay after reconnecting).
         if (!known || (known.lastMessageId && BigInt(known.lastMessageId) >= BigInt(message.id))) return current;
-        const preview = { id: message.id, authorId: message.author.id, content: message.content, createdAt: message.createdAt };
+        const preview = { id: message.id, authorId: message.author.id, content: message.content, createdAt: message.createdAt, moderated: message.moderated };
         return current.map(c => c.channel.id === message.channelId ? { ...c, lastMessageId: message.id, lastMessage: preview } : c).sort(newest);
       });
     }
@@ -61,7 +61,7 @@ export function useDirectMessages(realtime: Realtime, revision: number) {
     if (event.type === "message.updated") {
       const { message } = event;
       setConversations(current => current.some(c => c.lastMessage?.id === message.id)
-        ? current.map(c => c.lastMessage?.id === message.id ? { ...c, lastMessage: { ...c.lastMessage, content: message.content } } : c) : current);
+        ? current.map(c => c.lastMessage?.id === message.id ? { ...c, lastMessage: { ...c.lastMessage, content: message.content, moderated: message.moderated } } : c) : current);
     }
     // Keep the other person's name and photo current.
     if (event.type === "user.updated") {

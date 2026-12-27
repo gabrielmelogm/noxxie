@@ -34,6 +34,7 @@ import { BANNER_COLORS, ProfileBanner, ProfileSummary } from "@/features/profile
 import { getLanguagePreference, isLocale, LOCALE_NAMES, LOCALES, lower, setLanguagePreference, systemLocale, useT, type LanguagePreference, type MessageKey } from "@/i18n";
 import { nativeErrorMessage } from "@/lib/nativeError";
 import { common } from "@/locales/common";
+import { admin } from "@/locales/admin";
 import { plans } from "@/locales/plans";
 import { settings } from "@/locales/settings";
 import { LegalLinks } from "@/features/auth/TermsScreen";
@@ -163,7 +164,7 @@ export function Settings({ user, page, onPage, onClose, onLogout, onDeleteAccoun
             {page === "connections" && <p className="lede">{t("connectionsLede")}</p>}
             {page === "overlay" && <p className="lede">{t("overlayLede")}</p>}
             {page === "whatsnew" && <p className="lede">{t("whatsNewLede")}</p>}
-            {page === "admin" && user.admin && <p className="lede">{plans.t("adminLede")}</p>}
+            {page === "admin" && user.admin && <p className="lede">{admin.t("lede")}</p>}
             {page === "proBadge" && pro && <p className="lede">{plans.t("badgeLede")}</p>}
           </header>
           {page === "overview" && <Overview user={user} onUserChange={onUserChange} onEditProfile={() => onPage("profile")} onThemes={() => onPage("themes")}

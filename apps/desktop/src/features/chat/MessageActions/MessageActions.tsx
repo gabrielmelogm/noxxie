@@ -4,6 +4,7 @@ import type { ChatMessage, Reaction, ReplyPreview, User } from "@noxxie/shared";
 import { useT } from "@/i18n";
 import { QUICK_REACTIONS } from "@/lib/emoji";
 import { EVERYONE_NAME, mentionText } from "@/lib/mentions";
+import { moderatedText } from "@/lib/moderation";
 import { Avatar } from "@/shared/ui";
 import { sparkFrom } from "@/shared/ClickSpark";
 import { useIsBlocked } from "@/lib/blocks";
@@ -29,11 +30,13 @@ export function applyReaction(reactions: Reaction[] = [], emoji: string, userId:
 
 /** How a message shows above a reply to it. */
 export function previewOf(message: ChatMessage): ReplyPreview {
-  return { id: message.id, author: message.author, content: message.content, mentions: message.mentions, attachments: !!message.attachments?.length };
+  return { id: message.id, author: message.author, content: message.content, mentions: message.mentions, attachments: !!message.attachments?.length,
+    ...(message.moderated ? { moderated: message.moderated } : {}) };
 }
 
 /** One line of the answered message's text, mentions as names. */
 export function replySnippet(reply: ReplyPreview) {
+  if (reply.moderated) return moderatedText(reply.moderated);
   const text = mentionText(reply.content || "", reply.mentions).replace(/\s+/g, " ").trim();
   return text || (reply.attachments ? chat.t("attachment") : chat.t("noText"));
 }
@@ -50,7 +53,7 @@ export function ReplyQuote({ reply, onJump }: { reply: ReplyPreview; onJump?: ()
   const content = <>
     <CornerUpLeft size={14} aria-hidden="true" />
     <Avatar name={reply.author.name} src={reply.author.avatar} still={reply.author.avatarStill} size="xs" />
-    <strong>{reply.author.name}</strong><span className={styles.messageReplyText}>{text}</span>
+    <strong>{reply.author.name}</strong><span className={styles.messageReplyText}>{reply.moderated && !blocked ? <em>{text}</em> : text}</span>
   </>;
   return onJump
     ? <button type="button" className="message-reply" aria-label={t("replyToJump", { name: reply.author.name, text })} onClick={onJump}>{content}</button>

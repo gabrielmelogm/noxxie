@@ -41,6 +41,9 @@ mod cluster;
 #[path = "api/reports.rs"]
 mod reports;
 
+#[path = "api/admin_panel.rs"]
+mod admin_panel;
+
 #[path = "api/avatar.rs"]
 mod avatar;
 
@@ -9004,13 +9007,29 @@ async fn pro_plan_and_remote_configuration() {
     participant_until(&mut caio_ws, &bia_id, |p| p["screen"] == true).await;
 
     // The admin finds people and lists who has Pro.
-    let (status, found) = call(&app, "GET", "/admin/users?q=ana-", Some(&admin), None).await;
+    // The e-mail address finds someone only when it is whole, and never comes
+    // in the answer.
+    let (_, me) = call(&app, "GET", "/me", Some(&ana), None).await;
+    let email = me["email"].as_str().unwrap().to_uppercase();
+    let (status, found) = call(
+        &app,
+        "GET",
+        &format!("/admin/users?q={}", urlencode(&email)),
+        Some(&admin),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(found
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|u| u["id"] == ana_id && u["plan"] == "pro" && u["email"].is_string()));
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found[0]["id"], ana_id);
+    assert_eq!(found[0]["plan"], "pro");
+    assert!(found[0].get("email").is_none(), "{found}");
+    assert_eq!(
+        call(&app, "GET", "/admin/users?q=ana-", Some(&admin), None)
+            .await
+            .1,
+        json!([])
+    );
     // Wildcards match only themselves.
     assert_eq!(
         call(&app, "GET", "/admin/users?q=%25%25%25", Some(&admin), None)
