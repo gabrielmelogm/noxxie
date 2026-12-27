@@ -29,6 +29,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 aes-gcm = "0.10"
+# Profile photos: decoded here and kept as lossy WebP (libwebp, built with cc).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+webp = { version = "0.3", default-features = false }
 # Reads the size of the bucket's plan; files use the signer in storage.rs.
 aws-sdk-lightsail = "1"
 redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager", "streams", "script", "aio"] }

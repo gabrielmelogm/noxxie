@@ -44,6 +44,9 @@ mod reports;
 #[path = "api/admin_panel.rs"]
 mod admin_panel;
 
+#[path = "api/avatar.rs"]
+mod avatar;
+
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn event(socket: &mut Socket, kind: &str) -> Value {
@@ -2993,6 +2996,7 @@ async fn profile_editing_and_global_search() {
         "limits",
         "termsPending",
         "termsVersion",
+        "avatarBytes",
     ] {
         public.as_object_mut().unwrap().remove(private);
     }

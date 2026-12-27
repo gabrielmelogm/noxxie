@@ -94,10 +94,15 @@ export interface User {
   pronouns?: string;
   bio?: string;
   banner?: BannerColor;
-  /** Profile photo URL (from Google or Discord, or a GIF from Klipy), or null for initials. */
+  /**
+   * Profile photo URL (from Google or Discord, or a GIF from Klipy), or null for
+   * initials. A photo the person sent is a path of the API (`/api/files/...`).
+   */
   avatar?: string | null;
-  /** The account the photo follows, or `gif` for a GIF from Klipy. */
-  avatarSource?: "google" | "discord" | "gif" | null;
+  /** The account the photo follows, `gif` for a GIF from Klipy or `upload` for a photo the person sent. */
+  avatarSource?: "google" | "discord" | "gif" | "upload" | null;
+  /** Only on your own account: the cloud space your sent photo takes, or null for any other photo. */
+  avatarBytes?: number | null;
   /** Still frame of a GIF avatar, shown when the user prefers reduced motion. */
   avatarStill?: string | null;
   /** A GIF from Klipy shown as the banner, over the banner color. */

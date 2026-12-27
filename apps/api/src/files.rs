@@ -263,7 +263,7 @@ fn extension(name: &str) -> String {
 }
 
 /// What a sent file is stored as, or why it is refused.
-fn check(name: &str, bytes: &[u8]) -> ApiResult<(&'static str, Option<(i32, i32)>)> {
+pub(crate) fn check(name: &str, bytes: &[u8]) -> ApiResult<(&'static str, Option<(i32, i32)>)> {
     let blocked = || {
         ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -370,7 +370,12 @@ fn content_type(value: Option<&str>) -> String {
 }
 
 /// Writes the bytes where new files go: the bucket, or the uploads directory.
-async fn write(state: &AppState, id: Uuid, kind: &str, bytes: Vec<u8>) -> ApiResult<&'static str> {
+pub(crate) async fn write(
+    state: &AppState,
+    id: Uuid,
+    kind: &str,
+    bytes: Vec<u8>,
+) -> ApiResult<&'static str> {
     if let Some(bucket) = &state.bucket {
         bucket
             .put(id, kind, bytes)
@@ -464,7 +469,7 @@ struct Used {
     used: Option<i64>,
 }
 
-async fn used(db: &impl ConnectionTrait, owner: Uuid) -> ApiResult<u64> {
+pub(crate) async fn used(db: &impl ConnectionTrait, owner: Uuid) -> ApiResult<u64> {
     // SUM of bigint is numeric in PostgreSQL: cast it back.
     let row = Used::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -474,6 +479,36 @@ async fn used(db: &impl ConnectionTrait, owner: Uuid) -> ApiResult<u64> {
     .one(db)
     .await?;
     Ok(row.and_then(|r| r.used).unwrap_or(0).max(0) as u64)
+}
+
+/// The space of the person's plan. Someone over a smaller quota keeps their
+/// files; they just can't send more.
+pub(crate) async fn quota(state: &AppState, user: &UserView) -> ApiResult<u64> {
+    Ok(crate::plans::limits_of(&state.db, user)
+        .await?
+        .storage_bytes
+        .max(0) as u64)
+}
+
+/// One upload at a time per person, so two can't both fit in the last bit of space.
+pub(crate) async fn lock_space(tx: &impl ConnectionTrait, owner: Uuid) -> ApiResult<()> {
+    tx.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [format!("files:{owner}").into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+pub(crate) fn no_space(quota: u64) -> ApiError {
+    ApiError(
+        StatusCode::INSUFFICIENT_STORAGE,
+        format!(
+            "Seu espaço de {} na nuvem está cheio. Apague arquivos na galeria para liberar espaço.",
+            crate::plans::format_bytes(quota)
+        ),
+    )
 }
 
 #[derive(Deserialize)]
@@ -517,29 +552,12 @@ pub(crate) async fn upload(
     }
     let name = file_name(&input.name)?;
     let (kind, size) = check(&name, &bytes)?;
-    // The space comes from the sender's plan. Someone over a smaller quota
-    // keeps their files; they just can't send more.
-    let quota = crate::plans::limits_of(&state.db, &user)
-        .await?
-        .storage_bytes
-        .max(0) as u64;
+    let quota = quota(&state, &user).await?;
     let id = Uuid::new_v4();
     let tx = state.db.begin().await?;
-    // One upload at a time per person, so two can't both fit in the last bit of space.
-    tx.execute(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-        [format!("files:{}", user.id).into()],
-    ))
-    .await?;
+    lock_space(&tx, user.id).await?;
     if used(&tx, user.id).await? + bytes.len() as u64 > quota {
-        return Err(ApiError(
-            StatusCode::INSUFFICIENT_STORAGE,
-            format!(
-                "Seu espaço de {} na nuvem está cheio. Apague arquivos na galeria para liberar espaço.",
-                crate::plans::format_bytes(quota)
-            ),
-        ));
+        return Err(no_space(quota));
     }
     let len = bytes.len() as i64;
     let storage = write(&state, id, kind, bytes.into()).await?;
@@ -581,10 +599,7 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Extension(user): Extension<UserView>,
 ) -> ApiResult<Json<Gallery>> {
-    let quota = crate::plans::limits_of(&state.db, &user)
-        .await?
-        .storage_bytes
-        .max(0) as u64;
+    let quota = quota(&state, &user).await?;
     let files = file::Entity::find()
         .filter(file::Column::OwnerId.eq(user.id))
         .order_by_desc(file::Column::CreatedAt)
@@ -616,12 +631,41 @@ pub(crate) async fn remove(
 }
 
 /// Deletes a stored file, whoever sent it, from storage and from every
-/// message that had it.
+/// message that had it. The photo of a profile goes back to the initials.
 pub(crate) async fn withdraw(state: &AppState, id: Uuid) -> ApiResult<()> {
-    let Some(file) = file::Entity::find_by_id(id).one(&state.db).await? else {
+    let tx = state.db.begin().await?;
+    // The account before the file, the order every photo change locks them in.
+    let owner = user::Entity::update_many()
+        .col_expr(
+            user::Column::AvatarUrl,
+            sea_orm::sea_query::Expr::value(Option::<String>::None),
+        )
+        .col_expr(
+            user::Column::AvatarSource,
+            sea_orm::sea_query::Expr::value(avatar::NONE),
+        )
+        .filter(user::Column::AvatarSource.eq(avatar::UPLOAD))
+        .filter(user::Column::AvatarUrl.starts_with(format!("/api/files/{id}/")))
+        .exec_with_returning(&tx)
+        .await?
+        .pop();
+    let Some(file) = detach(&tx, id).await? else {
         return Ok(());
     };
-    let tx = state.db.begin().await?;
+    tx.commit().await?;
+    erase(state, file.id, &file.storage).await;
+    if let Some(owner) = owner {
+        profile::broadcast(state, &owner.into()).await?;
+    }
+    Ok(())
+}
+
+/// Takes a file out of the database and out of every message that had it.
+/// Its bytes must be erased (see [`erase`]) once the transaction goes through.
+pub(crate) async fn detach(tx: &impl ConnectionTrait, id: Uuid) -> ApiResult<Option<file::Model>> {
+    let Some(file) = file::Entity::find_by_id(id).one(tx).await? else {
+        return Ok(None);
+    };
     tx.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
         r#"UPDATE messages SET attachments = (
@@ -635,10 +679,8 @@ pub(crate) async fn withdraw(state: &AppState, id: Uuid) -> ApiResult<()> {
         ],
     ))
     .await?;
-    file::Entity::delete_by_id(id).exec(&tx).await?;
-    tx.commit().await?;
-    erase(state, file.id, &file.storage).await;
-    Ok(())
+    file::Entity::delete_by_id(id).exec(tx).await?;
+    Ok(Some(file))
 }
 
 /// The user's own files with these ids, in that order.

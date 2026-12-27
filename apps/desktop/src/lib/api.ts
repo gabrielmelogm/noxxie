@@ -110,19 +110,21 @@ export function parseInvite(value: string): string {
 }
 
 async function request<T>(path: string, options: {
-  method?: "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal; public?: boolean;
+  method?: "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; /** Sent as it is, instead of `body`. */ file?: Blob; signal?: AbortSignal; public?: boolean;
 } = {}): Promise<T> {
   const token = options.public ? null : sessionToken.get();
+  const timeout = AbortSignal.timeout(options.file ? 60_000 : 20_000);
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
       method: options.method || "GET",
       headers: {
         ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(options.file ? { "Content-Type": options.file.type } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
+      body: options.file ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined),
+      signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     });
   } catch (error) {
     if (options.signal?.aborted) throw error;
@@ -152,6 +154,10 @@ export const api = {
     request<AuthSession>("/auth/discord", { method: "POST", body: { ticket, verifier }, public: true }),
   me: (signal?: AbortSignal) => request<User>("/me", { signal }),
   updateProfile: (changes: ProfileUpdate) => request<User>("/me", { method: "PATCH", body: changes }),
+  /** The profile photo, already cropped in a square. */
+  uploadAvatar: (photo: Blob) => request<User>("/me/avatar", { method: "PUT", file: photo }),
+  /** Back to the initials, wherever the photo came from. */
+  removeAvatar: () => request<User>("/me/avatar", { method: "DELETE" }),
   /** Turns Pro on for free while the app is in beta; answers with the account. */
   startProTrial: () => request<User>("/me/pro/trial", { method: "POST" }),
   /** The remote configuration: the limits of each plan and the price of Pro. */

@@ -3,6 +3,7 @@ mod activity;
 mod admin;
 pub mod app_links;
 pub mod apple;
+mod avatar;
 mod blocks;
 pub mod bucket_plan;
 mod content_filter;
@@ -324,6 +325,12 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route(
             "/me",
             get(me).patch(profile::update).delete(account::remove),
+        )
+        .route(
+            "/me/avatar",
+            axum::routing::put(avatar::upload)
+                .delete(avatar::remove)
+                .layer(DefaultBodyLimit::max(avatar::MAX_BYTES)),
         )
         .route("/me/terms", post(terms::accept))
         .route("/me/export", get(account::export))
@@ -653,7 +660,7 @@ pub struct UserView {
     /// Profile photo URL (from Google or Discord), or null to show initials.
     pub avatar: Option<String>,
     /// `google` or `discord`: the account the photo follows; `gif` for a GIF
-    /// from Klipy.
+    /// from Klipy; `upload` for a photo the person sent (see [`avatar`]).
     pub avatar_source: Option<String>,
     /// Still frame of a GIF avatar, for people who prefer reduced motion.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -730,7 +737,7 @@ impl From<user::Model> for UserView {
             bio: user.bio,
             banner: user.banner,
             avatar: user.avatar_url,
-            avatar_source: user.avatar_source,
+            avatar_source: user.avatar_source.filter(|s| s != avatar::NONE),
             avatar_still: user.avatar_still,
             banner_gif: user.banner_gif,
             banner_still: user.banner_still,
@@ -757,6 +764,8 @@ pub(crate) struct OwnUserView {
     #[serde(flatten)]
     user: UserView,
     email: String,
+    /// The space the photo the person sent takes; null for any other photo.
+    avatar_bytes: Option<i64>,
     /// Interface language, or null to follow the operating system.
     language: Option<String>,
     plan: plans::PlanName,
@@ -787,6 +796,7 @@ impl OwnUserView {
         user.pro_badge_in = None;
         Self {
             email: user.email.clone(),
+            avatar_bytes: None,
             language: user.language.clone(),
             plan: user.plan,
             pro_until: user.pro_until.filter(|_| user.plan == plans::PlanName::Pro),
@@ -808,7 +818,11 @@ impl OwnUserView {
     pub(crate) async fn load(state: &AppState, user: UserView) -> ApiResult<Self> {
         let plans = plans::plans(&state.db).await?;
         let admin = state.is_admin(&user.email);
-        Ok(Self::new(user, admin, &plans))
+        let avatar_bytes = avatar::bytes(&state.db, &user).await?;
+        Ok(Self {
+            avatar_bytes,
+            ..Self::new(user, admin, &plans)
+        })
     }
 }
 
@@ -941,9 +955,9 @@ async fn google_login(
         .one(&state.db)
         .await?;
     // The photo follows the Google account (refreshed on every sign-in)
-    // unless the user chose their Discord photo or a GIF.
+    // unless the user chose another photo, or none.
     let follows_google =
-        |user: &user::Model| !matches!(user.avatar_source.as_deref(), Some("discord" | "gif"));
+        |user: &user::Model| matches!(user.avatar_source.as_deref(), None | Some("google"));
     let google_source = claims.picture.as_ref().map(|_| "google".to_owned());
     let user = match existing {
         Some(user) if follows_google(&user) && user.avatar_url != claims.picture => {
