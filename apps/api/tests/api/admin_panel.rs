@@ -130,6 +130,23 @@ impl Panel {
     }
 }
 
+/// The fields of an answer are exactly these, the ones of its type in
+/// `packages/shared/src/index.ts`.
+fn has_fields(value: &Value, fields: &str) {
+    let mut found: Vec<&str> = value
+        .as_object()
+        .unwrap_or_else(|| panic!("{value}"))
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut expected: Vec<&str> = fields.split_whitespace().collect();
+    found.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(found, expected, "{value}");
+}
+
+const PRO_USER: &str = "id name avatar plan pro proUntil proSince proSource proReason createdAt";
+
 fn number(value: &Value) -> i64 {
     value.as_i64().unwrap_or_else(|| panic!("{value}"))
 }
@@ -251,6 +268,33 @@ async fn the_overview_only_counts() {
     assert!(after["updatedAt"].is_string());
     assert_eq!(before["reports"]["oldestAt"], Value::Null);
 
+    has_fields(
+        &after,
+        "users online inVoice signups storage reports updatedAt",
+    );
+    has_fields(&after["users"], "total free pro proBeta proAdmin");
+    has_fields(
+        &after["signups"],
+        "month current previous previousToDate currentDaily previousDaily",
+    );
+    has_fields(
+        &after["storage"],
+        "usedBytes capacityBytes attachmentsBytes avatarsBytes otherBytes",
+    );
+    has_fields(&after["reports"], "open resolved oldestAt");
+    let config = panel.get("/admin/config").await;
+    has_fields(&config, "plans pricing updatedAt");
+    has_fields(
+        &config["pricing"],
+        "priceCents currency periodDays checkoutAvailable betaFree",
+    );
+    for plan in ["free", "pro"] {
+        has_fields(
+            &config["plans"][plan],
+            "screenMaxHeight screenMaxFps storageBytes roomCapacity roomScreens",
+        );
+    }
+
     // Signups follow the month and the day of São Paulo.
     let signups = &after["signups"];
     let today = (chrono::Utc::now() - chrono::Duration::hours(3)).date_naive();
@@ -322,6 +366,7 @@ async fn moderation_leaves_a_notice_in_place_of_the_message() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["replyTo"]["moderated"], Value::Null);
     let path = format!("{messages}/{text}");
     let emoji = urlencode("👍");
     for (method, path) in [
@@ -392,6 +437,7 @@ async fn moderation_leaves_a_notice_in_place_of_the_message() {
         history["messages"][2]["replyTo"]["content"],
         "Mensagem excluída por burlar as regras."
     );
+    assert_eq!(history["messages"][2]["replyTo"]["moderated"], "message");
     assert!(!history.to_string().contains(&word), "{history}");
     let channel = messages.trim_end_matches("/messages");
     assert_eq!(
@@ -475,6 +521,13 @@ async fn reports_are_answered_by_target() {
     let open = panel.get("/admin/reports").await;
     assert_eq!(open.as_array().unwrap().len(), 2, "{open}");
     let group = &open[0];
+    has_fields(
+        group,
+        "id reason details snapshot messageId messageExists serverName reportedId \
+         reportedName reportedSuspended reporterName createdAt resolvedAt removed suspended \
+         count reasons allDetails channelName reportedCreatedAt previousReports \
+         reportedServers resolvedByName bannedServers",
+    );
     assert_eq!(group["count"], 3);
     assert_eq!(group["reason"], "spam");
     assert_eq!(group["reporterName"], "Ana");
@@ -691,6 +744,7 @@ async fn finding_people_and_noting_why_they_have_pro() {
     let search = |q: &str| format!("/admin/users?q={}", urlencode(q));
     let found = panel.get(&search(&name[4..20].to_uppercase())).await;
     assert_eq!(found[0]["id"], ze_id, "{found}");
+    has_fields(&found[0], PRO_USER);
     assert!(found[0]["createdAt"].is_string());
     assert_eq!(found[0]["proReason"], Value::Null);
     assert!(!found.to_string().contains('@'), "{found}");
@@ -710,6 +764,7 @@ async fn finding_people_and_noting_why_they_have_pro() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, granted) = grant(json!({ "until": null, "reason": " Ajudou  no beta " })).await;
     assert_eq!(status, StatusCode::OK, "{granted}");
+    has_fields(&granted, PRO_USER);
     assert_eq!(granted["proReason"], "Ajudou no beta");
     assert!(granted.get("email").is_none(), "{granted}");
     // Only the administrators read the note.
@@ -754,5 +809,59 @@ async fn finding_people_and_noting_why_they_have_pro() {
         StatusCode::FORBIDDEN
     );
     let (_, revoked) = call(app, "DELETE", &pro, Some(&panel.admin), None).await;
+    has_fields(&revoked, PRO_USER);
     assert_eq!(revoked["proReason"], Value::Null);
+}
+
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn the_preview_of_a_conversation_shows_the_notice() {
+    let panel = panel().await;
+    let app = &panel.app;
+    let (ana, _) = register(app, "Ana").await;
+    let (bia, bia_id) = register(app, "Bia").await;
+    panel.server(&ana, "Clube", &[&bia]).await;
+    let open = json!({ "userId": bia_id });
+    let (status, dm) = call(app, "POST", "/dms", Some(&ana), Some(open.clone())).await;
+    assert!(status.is_success(), "{dm}");
+    let messages = format!(
+        "/channels/{}/messages",
+        dm["channel"]["id"].as_str().unwrap()
+    );
+    for (kind, content, notice) in [
+        (
+            "message",
+            "algo ofensivo",
+            "Mensagem excluída por burlar as regras.",
+        ),
+        ("media", "", "Mídia excluída por burlar as regras."),
+    ] {
+        let (_, file) = upload(app, &bia, "nota.txt", b"ofensa".to_vec()).await;
+        let id = panel
+            .send(&messages, &bia, content, json!([file["id"]]))
+            .await;
+        let before = call(app, "GET", "/dms", Some(&ana), None).await.1;
+        assert_eq!(before[0]["lastMessage"]["id"], id, "{before}");
+        assert_eq!(before[0]["lastMessage"]["moderated"], Value::Null);
+        panel
+            .report(&format!("{messages}/{id}"), &ana, "hate", "")
+            .await;
+        let report = panel.get("/admin/reports").await[0].clone();
+        // There is no channel to name in a direct conversation.
+        assert_eq!(report["channelName"], Value::Null);
+        let path = format!("/admin/reports/{}/resolve", report["id"].as_str().unwrap());
+        let (status, body) = panel.post(&path, json!({ "removeMessage": true })).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        // In the list, and when the conversation is opened again.
+        let list = call(app, "GET", "/dms", Some(&ana), None).await.1;
+        let again = call(app, "POST", "/dms", Some(&ana), Some(open.clone()))
+            .await
+            .1;
+        for conversation in [&list[0], &again] {
+            let last = &conversation["lastMessage"];
+            has_fields(last, "id authorId content createdAt moderated");
+            assert_eq!(last["moderated"], kind, "{last}");
+            assert_eq!(last["content"], notice);
+        }
+    }
 }

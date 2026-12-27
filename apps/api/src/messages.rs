@@ -197,6 +197,9 @@ pub(crate) struct ReplyView {
     /// It has files or a GIF, which the preview names when there is no text.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     attachments: bool,
+    /// What the moderation removed (`message` or `media`), if it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    moderated: Option<String>,
 }
 
 /// An emoji on a message and who reacted with it, in the order of the first
@@ -324,6 +327,7 @@ impl Views {
                 content: r.content.clone(),
                 mentions: self.authors.mentions(&r.content),
                 attachments: r.attachments.as_array().is_some_and(|a| !a.is_empty()),
+                moderated: r.moderated.clone(),
             },
             None => ReplyView {
                 id: id.to_string(),
@@ -332,6 +336,7 @@ impl Views {
                 content: String::new(),
                 mentions: Vec::new(),
                 attachments: false,
+                moderated: None,
             },
         }
     }
