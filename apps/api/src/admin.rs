@@ -6,13 +6,15 @@ use super::*;
 use crate::plans::{self, PlanName, Plans, Pricing};
 use axum::extract::Query;
 use chrono::DateTime;
-use sea_orm::QuerySelect;
+use sea_orm::{sea_query::Expr, QuerySelect};
 use serde_json::json;
 
 /// Results of a search for people.
 const SEARCH_LIMIT: u64 = 20;
 /// People listed as Pro without a search.
 const PRO_LIST_LIMIT: u64 = 100;
+/// Longest note about a Pro grant.
+const MAX_REASON: usize = 200;
 /// Furthest end date of a Pro grant.
 const MAX_GRANT: Duration = Duration::days(3653);
 
@@ -111,7 +113,6 @@ pub(crate) async fn save_pricing(
 pub(crate) struct ProUser {
     id: Uuid,
     name: String,
-    email: String,
     avatar: Option<String>,
     /// The plan in effect, counting the end date.
     plan: PlanName,
@@ -122,6 +123,9 @@ pub(crate) struct ProUser {
     pro_since: Option<DateTime<Utc>>,
     /// `beta` or `admin`; null without the plan.
     pro_source: Option<plans::ProSource>,
+    /// The admin's note about the grant.
+    pro_reason: Option<String>,
+    created_at: DateTime<Utc>,
 }
 
 impl From<user::Model> for ProUser {
@@ -130,12 +134,13 @@ impl From<user::Model> for ProUser {
             plan: plans::plan_of(&user),
             id: user.id,
             name: user.name,
-            email: user.email,
             avatar: user.avatar_url,
             pro: user.pro,
             pro_until: user.pro_until,
             pro_since: user.pro_since,
             pro_source: plans::ProSource::from_stored(user.pro_source.as_deref()),
+            pro_reason: user.pro_reason,
+            created_at: user.created_at,
         }
     }
 }
@@ -143,6 +148,8 @@ impl From<user::Model> for ProUser {
 #[derive(Deserialize)]
 pub(crate) struct UsersQuery {
     q: Option<String>,
+    /// Only who has Pro from this source.
+    source: Option<plans::ProSource>,
 }
 
 /// `%` and `_` stand for themselves in a search, not for wildcards.
@@ -158,30 +165,39 @@ fn like_pattern(query: &str) -> String {
     pattern
 }
 
-/// Finds people by e-mail or name; without a search, lists who has Pro.
+/// Finds people by part of the name or by the whole e-mail address; without a
+/// search, lists who has Pro. The answer never has e-mail addresses, and part
+/// of one finds nothing: the search can't be used to discover them.
 pub(crate) async fn users(
     State(state): State<AppState>,
     Extension(user): Extension<UserView>,
     Query(input): Query<UsersQuery>,
 ) -> ApiResult<Json<Vec<ProUser>>> {
     require_admin(&state, &user)?;
+    let source = |query: sea_orm::Select<user::Entity>| match input.source {
+        None => query,
+        Some(source) => query
+            .filter(user::Column::Pro.eq(true))
+            .filter(user::Column::ProSource.eq(source.as_str())),
+    };
     let rows = match input.q.as_deref().map(str::trim) {
         Some(query) if !query.is_empty() => {
             if query.chars().count() > 100 {
                 return Err(ApiError::bad("A busca deve ter até 100 caracteres."));
             }
-            user::Entity::find()
-                .from_raw_sql(sea_orm::Statement::from_sql_and_values(
-                    sea_orm::DbBackend::Postgres,
-                    "SELECT * FROM users WHERE email ILIKE $1 OR name ILIKE $1 \
-                     ORDER BY name, id LIMIT $2",
-                    [like_pattern(query).into(), (SEARCH_LIMIT as i64).into()],
+            source(user::Entity::find())
+                .filter(Expr::cust_with_values(
+                    "(name ILIKE $1 OR lower(email) = lower($2))",
+                    [like_pattern(query), query.to_owned()],
                 ))
+                .order_by_asc(user::Column::Name)
+                .order_by_asc(user::Column::Id)
+                .limit(SEARCH_LIMIT)
                 .all(&state.db)
                 .await?
         }
         _ => {
-            user::Entity::find()
+            source(user::Entity::find())
                 .filter(user::Column::Pro.eq(true))
                 .order_by_asc(user::Column::Name)
                 .order_by_asc(user::Column::Id)
@@ -197,6 +213,18 @@ pub(crate) async fn users(
 pub(crate) struct GrantInput {
     /// When the plan ends; null for no end date.
     until: Option<DateTime<Utc>>,
+    /// Why, for the other admins. Left out, a renewal keeps the note there
+    /// was; null or empty erases it.
+    #[serde(default, deserialize_with = "profile::present")]
+    reason: Option<Option<String>>,
+}
+
+fn grant_reason(value: &str) -> ApiResult<Option<String>> {
+    let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if value.chars().count() > MAX_REASON || value.chars().any(char::is_control) {
+        return Err(ApiError::bad("O motivo deve ter até 200 caracteres."));
+    }
+    Ok((!value.is_empty()).then_some(value))
 }
 
 pub(crate) async fn grant_pro(
@@ -214,7 +242,12 @@ pub(crate) async fn grant_pro(
             ));
         }
     }
-    let user = set_pro(&state, id, Some(plans::ProSource::Admin), input.until)
+    let reason = match input.reason {
+        None => None,
+        Some(reason) => Some(grant_reason(reason.as_deref().unwrap_or_default())?),
+    };
+    let source = Some(plans::ProSource::Admin);
+    let user = set_pro(&state, id, source, input.until, reason)
         .await?
         .into();
     tracing::info!(admin = %admin.id, user = %id, until = ?input.until, "Plano Pro concedido");
@@ -237,7 +270,14 @@ pub(crate) async fn start_trial(
             "O Pro grátis da versão beta terminou.".into(),
         ));
     }
-    let row = set_pro(&state, user.id, Some(plans::ProSource::Beta), None).await?;
+    let row = set_pro(
+        &state,
+        user.id,
+        Some(plans::ProSource::Beta),
+        None,
+        Some(None),
+    )
+    .await?;
     tracing::info!(user = %user.id, "Plano Pro grátis do beta ativado");
     Ok(Json(OwnUserView::load(&state, row.into()).await?))
 }
@@ -248,19 +288,21 @@ pub(crate) async fn revoke_pro(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<ProUser>> {
     require_admin(&state, &admin)?;
-    let user = set_pro(&state, id, None, None).await?.into();
+    let user = set_pro(&state, id, None, None, Some(None)).await?.into();
     tracing::info!(admin = %admin.id, user = %id, "Plano Pro retirado");
     Ok(Json(user))
 }
 
 /// Stores the grant and tells the person's apps (their limits change) and
 /// their servers (the badge may appear or go away).
-/// `source` is how the plan comes (`None` takes it away).
+/// `source` is how the plan comes (`None` takes it away); `reason` is the
+/// admin's note (`None` keeps the one of the current grant).
 pub(crate) async fn set_pro(
     state: &AppState,
     id: Uuid,
     source: Option<plans::ProSource>,
     until: Option<DateTime<Utc>>,
+    reason: Option<Option<String>>,
 ) -> ApiResult<user::Model> {
     let pro = source.is_some();
     let Some(current) = user::Entity::find_by_id(id).one(&state.db).await? else {
@@ -281,6 +323,7 @@ pub(crate) async fn set_pro(
         pro_until: Set(until),
         pro_since: Set(since),
         pro_source: Set(source.map(|s| s.as_str().to_owned())),
+        pro_reason: Set(reason.unwrap_or(current.pro_reason)),
         ..Default::default()
     }
     .update(&state.db)
@@ -301,5 +344,18 @@ mod tests {
     fn search_escapes_wildcards() {
         assert_eq!(like_pattern("ana"), "%ana%");
         assert_eq!(like_pattern("50%_a\\b"), "%50\\%\\_a\\\\b%");
+    }
+
+    #[test]
+    fn grant_reasons_are_one_short_line() {
+        let reason = |text: &str| grant_reason(text).ok().unwrap();
+        assert_eq!(
+            reason(" Ajudou \n no  beta "),
+            Some("Ajudou no beta".into())
+        );
+        assert_eq!(reason("  "), None);
+        assert!(grant_reason(&"ç".repeat(200)).is_ok());
+        assert!(grant_reason(&"ç".repeat(201)).is_err());
+        assert!(grant_reason("a\0b").is_err());
     }
 }

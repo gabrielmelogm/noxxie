@@ -148,6 +148,20 @@ async fn calls_and_events_cross_instances() {
     let joined = event(&mut bia_ws, "voice.joined").await;
     assert_eq!(joined["participants"].as_array().unwrap().len(), 2);
     people(&mut ana_ws, 2).await;
+    // Whichever instance answers, the admin tab counts everyone.
+    let me = call(&a.app, "GET", "/me", Some(&ana), None).await.1;
+    for instance in [&a, &b] {
+        let state = instance.state.clone();
+        let app = router(state.with_admins(me["email"].as_str().unwrap()), vec![]);
+        let overview = call(&app, "GET", "/admin/overview", Some(&ana), None)
+            .await
+            .1;
+        assert_eq!(
+            (&overview["online"], &overview["inVoice"]),
+            (&json!(2), &json!(2)),
+            "{overview}"
+        );
+    }
     emit(
         &mut ana_ws,
         json!({ "type": "voice.signal", "peerId": bia_peer, "data": { "sdp": "oferta" } }),

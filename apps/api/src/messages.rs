@@ -148,14 +148,30 @@ pub(crate) struct MessageView {
     /// A system notice (`member_left`) instead of something someone wrote.
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<String>,
+    /// What the moderation removed (`message` or `media`): the content is
+    /// then only the notice about it. Null on every other message.
+    moderated: Option<String>,
 }
+
+/// What stays in place of a message the moderation removed.
+const MODERATED_MESSAGE: &str = "Mensagem excluída por burlar as regras.";
+const MODERATED_MEDIA: &str = "Mídia excluída por burlar as regras.";
 
 /// Messages of this kind are written by people; others are system notices.
 pub(crate) const TEXT: &str = "text";
 /// Notice posted in the server's first text channel when someone leaves.
 pub(crate) const MEMBER_LEFT: &str = "member_left";
 
+fn moderated() -> ApiError {
+    ApiError::bad("Esta mensagem foi excluída pela moderação.")
+}
+
+/// Refuses what only applies to messages people wrote and that are still
+/// there: not to system notices nor to what the moderation removed.
 pub(crate) fn reject_system(message: &message::Model) -> ApiResult<()> {
+    if message.moderated.is_some() {
+        return Err(moderated());
+    }
     if message.kind != TEXT {
         return Err(ApiError::bad(
             "Mensagens do sistema não podem ser alteradas.",
@@ -341,6 +357,7 @@ impl Views {
             reply_to,
             pinned_at: m.pinned_at,
             kind: (m.kind != TEXT).then_some(m.kind),
+            moderated: m.moderated,
         })
     }
 }
@@ -760,7 +777,7 @@ pub(crate) async fn edit(
     let mut active: message::ActiveModel = message.into();
     active.content = Set(content.into());
     active.edited_at = Set(Some(Utc::now()));
-    let view = view_one(&state.db, active.update(&state.db).await?).await?;
+    let view = view_one(&state.db, save(&state.db, active).await?).await?;
     dms::publish(
         &state,
         &channel,
@@ -768,6 +785,69 @@ pub(crate) async fn edit(
     )
     .await?;
     Ok(Json(view))
+}
+
+/// Saves a change to a message, unless the moderation removed it meanwhile:
+/// the change would bring back what was removed.
+async fn save(db: &DatabaseConnection, active: message::ActiveModel) -> ApiResult<message::Model> {
+    match message::Entity::update(active)
+        .filter(message::Column::Moderated.is_null())
+        .exec(db)
+        .await
+    {
+        Err(DbErr::RecordNotUpdated) => Err(moderated()),
+        other => Ok(other?),
+    }
+}
+
+/// The moderation removes a message: a notice stays in its place, without
+/// the text, files, reactions and pin. The files themselves are up to the
+/// caller. Does nothing when the message is gone or was already removed.
+pub(crate) async fn moderate(state: &AppState, id: i64) -> ApiResult<()> {
+    let tx = state.db.begin().await?;
+    // Waits for an edit or reaction in progress; the next ones see the mark.
+    let Some(message) = message::Entity::find_by_id(id)
+        .filter(message::Column::Moderated.is_null())
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    let media = message.content.trim().is_empty()
+        && message
+            .attachments
+            .as_array()
+            .is_some_and(|a| !a.is_empty());
+    let (kind, notice) = if media {
+        ("media", MODERATED_MEDIA)
+    } else {
+        ("message", MODERATED_MESSAGE)
+    };
+    let mut active: message::ActiveModel = message.into();
+    active.moderated = Set(Some(kind.into()));
+    active.content = Set(notice.into());
+    active.attachments = Set(serde_json::json!([]));
+    active.edited_at = Set(None);
+    active.pinned_at = Set(None);
+    active.pinned_by = Set(None);
+    let message = active.update(&tx).await?;
+    reaction::Entity::delete_many()
+        .filter(reaction::Column::MessageId.eq(id))
+        .exec(&tx)
+        .await?;
+    tx.commit().await?;
+    let channel = channel::Entity::find_by_id(message.channel_id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::internal("mensagem sem canal"))?;
+    let view = view_one(&state.db, message).await?;
+    dms::publish(
+        state,
+        &channel,
+        serde_json::json!({ "type": "message.updated", "message": view }),
+    )
+    .await
 }
 
 /// The author, or in a server whoever can manage messages, deletes the
@@ -800,7 +880,7 @@ pub(crate) async fn remove(
 }
 
 /// Deletes a message, already checked, and tells who sees the channel.
-pub(crate) async fn delete(state: &AppState, channel: &channel::Model, id: i64) -> ApiResult<()> {
+async fn delete(state: &AppState, channel: &channel::Model, id: i64) -> ApiResult<()> {
     message::Entity::delete_by_id(id).exec(&state.db).await?;
     dms::publish(
         state,
@@ -849,23 +929,18 @@ pub(crate) async fn react(
                 "Esta mensagem já tem o máximo de 20 emojis diferentes.",
             ));
         }
-        reaction::Entity::insert(reaction::ActiveModel {
-            message_id: Set(message.id),
-            emoji: Set(emoji),
-            user_id: Set(user.id),
-            created_at: Set(Utc::now()),
-        })
-        .on_conflict(
-            OnConflict::columns([
-                reaction::Column::MessageId,
-                reaction::Column::Emoji,
-                reaction::Column::UserId,
-            ])
-            .do_nothing()
-            .to_owned(),
-        )
-        .exec_without_returning(&state.db)
-        .await?;
+        // Not on a message the moderation removes at the same time.
+        state
+            .db
+            .execute(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                r#"INSERT INTO message_reactions (message_id, emoji, user_id, created_at)
+                   SELECT m.id, $2, $3, now() FROM messages m
+                   WHERE m.id = $1 AND m.moderated IS NULL FOR SHARE
+                   ON CONFLICT DO NOTHING"#,
+                [message.id.into(), emoji.into(), user.id.into()],
+            ))
+            .await?;
     } else {
         reaction::Entity::delete_by_id((message.id, emoji, user.id))
             .exec(&state.db)
@@ -934,7 +1009,7 @@ pub(crate) async fn pin(
     let mut active: message::ActiveModel = message.into();
     active.pinned_at = Set(pinning.then(Utc::now));
     active.pinned_by = Set(pinning.then_some(user.id));
-    let view = view_one(&state.db, active.update(&state.db).await?).await?;
+    let view = view_one(&state.db, save(&state.db, active).await?).await?;
     dms::publish(
         &state,
         &channel,

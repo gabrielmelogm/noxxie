@@ -152,6 +152,7 @@ pub(crate) async fn search(
                    JOIN servers s ON s.id = c.server_id
                    WHERE to_tsvector('simple', msg.content) @@ to_tsquery('simple', $2)
                      AND c.type = 'text'
+                     AND msg.moderated IS NULL
                      AND ($3::bigint IS NULL OR msg.id < $3)
                      AND "#, crate::privacy::sees!(), r#"
                    ORDER BY msg.id DESC

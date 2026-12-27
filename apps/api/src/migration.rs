@@ -8,6 +8,8 @@ mod blocks;
 
 mod reports;
 
+mod admin_panel;
+
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -47,6 +49,7 @@ impl MigratorTrait for Migrator {
             Box::new(blocks::Blocks),
             Box::new(BetaProBonus),
             Box::new(reports::Reports),
+            Box::new(admin_panel::AdminPanel),
         ]
     }
 }
