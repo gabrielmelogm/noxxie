@@ -14,6 +14,8 @@ export function mergeOwnProfile(current: User, update: User): User {
   }
   // Broadcasts leave the places out while the badge is hidden: keep the account's own.
   if (next.proBadgeIn === undefined && current.proBadgeIn !== undefined) next.proBadgeIn = current.proBadgeIn;
+  // The space of a photo is only known for that photo.
+  if (current.avatarBytes !== undefined && next.avatar === current.avatar) next.avatarBytes = current.avatarBytes;
   return next;
 }
 

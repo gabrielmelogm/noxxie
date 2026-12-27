@@ -39,6 +39,17 @@ describe("account sync", () => {
     expect(onUserChange).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the space of the photo only while the photo is the same", () => {
+    const sent: User = { ...account, avatar: "/api/files/a/avatar.webp", avatarSource: "upload", avatarBytes: 2048 };
+    const onUserChange = vi.fn();
+    const live = realtime();
+    renderHook(() => useAccountSync(live.client, sent, onUserChange));
+    live.emit({ type: "user.updated", user: { id: "ana", name: "Ana", avatar: sent.avatar, avatarSource: "upload" } });
+    expect(onUserChange).toHaveBeenLastCalledWith({ ...sent, name: "Ana" });
+    live.emit({ type: "user.updated", user: { id: "ana", name: "Ana", avatar: "/api/files/b/avatar.webp", avatarSource: "upload" } });
+    expect(onUserChange.mock.lastCall![0]).not.toHaveProperty("avatarBytes");
+  });
+
   it("keeps where the badge shows while the broadcast hides it, and takes new places", () => {
     const pro: User = { ...account, plan: "pro", proSince: "2026-12-17T12:00:00Z", proBadgeIn: ["profile", "messages"] };
     const onUserChange = vi.fn();

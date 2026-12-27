@@ -225,26 +225,37 @@ describe("profile editing", () => {
     expect(select).toHaveValue("ela/elu");
   });
 
-  it("sets GIFs from Klipy as the avatar and the banner", async () => {
+  it("saves a GIF avatar right away, keeping what the form has not saved, and a banner GIF with the form", async () => {
     const gif = {
       id: "1", slug: "oi-1", title: "Oi", width: 320, height: 240,
       url: "https://static.klipy.com/ii/1/md.webp", thumbnail: "https://static.klipy.com/ii/1/sm.webp", still: "https://static.klipy.com/ii/1/md.jpg",
     };
+    let saved: Record<string, unknown> = account;
     const fetch = mockApi((path, init) => {
       if (path.startsWith("/api/gifs?")) return { body: { results: [gif], page: 1, hasNext: false } };
       if (path.endsWith("/me") && init?.method === "PATCH") {
         const changes = JSON.parse(String(init.body));
-        return { body: { ...account, avatar: changes.avatarGif.url, avatarSource: "gif", avatarStill: changes.avatarGif.still, bannerGif: changes.bannerGif.url } };
+        saved = {
+          ...saved, ...changes.name ? { name: changes.name } : {},
+          ...changes.avatarGif ? { avatar: changes.avatarGif.url, avatarSource: "gif", avatarStill: changes.avatarGif.still } : {},
+          ...changes.bannerGif ? { bannerGif: changes.bannerGif.url } : {},
+        };
+        return { body: saved };
       }
     });
     const user = await openSettings("Perfil");
-    await user.click(screen.getAllByRole("button", { name: "Escolher GIF" })[0]);
+    await user.type(screen.getByLabelText("Nome de exibição"), " Novo");
+    await user.click(screen.getByRole("button", { name: "Avatar: Avatar padrão. Trocar" }));
+    await user.click(screen.getByRole("menuitem", { name: /^Usar GIF/ }));
     await user.click(await screen.findByRole("button", { name: "GIF: Oi" }));
     // Escape only goes back from the preview: the settings stay open.
     await user.keyboard("{Escape}");
     expect(settings()).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "GIF: Oi" }));
     await user.click(screen.getByRole("button", { name: "Usar como avatar" }));
+    expect(await screen.findByText("GIF salvo como avatar.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Avatar: GIF do Klipy. Trocar" })).toBeVisible();
+    expect(screen.getByLabelText("Nome de exibição")).toHaveValue("Amigo Novo");
     await user.click(screen.getByRole("button", { name: "Escolher GIF" }));
     await user.click(await screen.findByRole("button", { name: "GIF: Oi" }));
     await user.click(screen.getByRole("button", { name: "Usar no banner" }));
@@ -253,11 +264,13 @@ describe("profile editing", () => {
     expect(preview.querySelector(".profile-banner-gif")).toHaveAttribute("src", gif.url);
     expect(preview.querySelector(".avatar-photo")).toHaveAttribute("src", gif.url);
     await user.click(screen.getByRole("button", { name: "Salvar alterações" }));
-    expect(await within(settings()).findByRole("status")).toHaveTextContent("Perfil salvo.");
+    expect(await within(settings()).findByText("Perfil salvo.")).toBeVisible();
     const choice = { slug: "oi-1", title: "Oi", url: gif.url, still: gif.still, width: 320, height: 240 };
-    const patch = fetch.mock.calls.find(([, init]) => init?.method === "PATCH")!;
-    expect(JSON.parse(String(patch[1]!.body))).toMatchObject({ avatarGif: choice, bannerGif: choice });
-    expect(screen.getAllByRole("button", { name: "Remover GIF" })).toHaveLength(2);
+    const patches = fetch.mock.calls.filter(([, init]) => init?.method === "PATCH").map(([, init]) => JSON.parse(String(init!.body)));
+    expect(patches[0]).toEqual({ avatarGif: choice });
+    expect(patches[1]).toMatchObject({ name: "Amigo Novo", bannerGif: choice });
+    expect(patches[1]).not.toHaveProperty("avatarGif");
+    expect(screen.getByRole("button", { name: "Remover GIF" })).toBeVisible();
   });
 });
 

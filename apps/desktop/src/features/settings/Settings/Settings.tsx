@@ -29,6 +29,7 @@ import {
 } from "@/lib/theme";
 import { themes as themeMessages } from "@/locales/themes";
 import { GifPicker } from "@/features/chat/GifPicker";
+import { AvatarField } from "@/features/settings/AvatarField";
 import { BANNER_COLORS, ProfileBanner, ProfileSummary } from "@/features/profile/ProfileCard";
 import { getLanguagePreference, isLocale, LOCALE_NAMES, LOCALES, lower, setLanguagePreference, systemLocale, useT, type LanguagePreference, type MessageKey } from "@/i18n";
 import { nativeErrorMessage } from "@/lib/nativeError";
@@ -472,11 +473,10 @@ function Profile({ user, onUserChange }: { user: User; onUserChange: (user: User
   const [pronouns, setPronouns] = useState(saved.pronouns);
   const [bio, setBio] = useState(saved.bio);
   const [banner, setBanner] = useState<BannerColor>(saved.banner);
-  // A GIF chosen for the avatar or banner; null removes it, undefined keeps it.
-  const [avatarGif, setAvatarGif] = useState<GifChoice | null | undefined>(undefined);
+  // A GIF chosen for the banner; null removes it, undefined keeps it.
   const [bannerGif, setBannerGif] = useState<GifChoice | null | undefined>(undefined);
-  const [picking, setPicking] = useState<"avatar" | "banner" | null>(null);
-  const closePicker = useCallback(() => setPicking(null), []);
+  const [picking, setPicking] = useState(false);
+  const closePicker = useCallback(() => setPicking(false), []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
@@ -484,16 +484,15 @@ function Profile({ user, onUserChange }: { user: User; onUserChange: (user: User
   const errors = profileErrors(name, pronouns, bio);
   const invalid = Object.keys(errors).length > 0;
   const changed = collapse(name) !== saved.name || collapse(pronouns) !== saved.pronouns || bio.trim() !== saved.bio || banner !== saved.banner
-    || avatarGif !== undefined || bannerGif !== undefined;
+    || bannerGif !== undefined;
   const discard = () => {
     setName(saved.name); setPronouns(saved.pronouns); setBio(saved.bio); setBanner(saved.banner);
-    setAvatarGif(undefined); setBannerGif(undefined); setPicking(null);
+    setBannerGif(undefined); setPicking(false);
     setError(""); setTouched(false);
   };
-  const gifAvatar = avatarGif !== undefined ? !!avatarGif : user.avatarSource === "gif";
   const gifBanner = bannerGif !== undefined ? !!bannerGif : !!user.bannerGif;
   // Clicking the button of the open picker closes it instead of reopening it.
-  const keepOpen = (which: "avatar" | "banner") => (event: { stopPropagation: () => void }) => { if (picking === which) event.stopPropagation(); };
+  const keepOpen = (event: { stopPropagation: () => void }) => { if (picking) event.stopPropagation(); };
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -502,12 +501,11 @@ function Profile({ user, onUserChange }: { user: User; onUserChange: (user: User
     setSaving(true); setError(""); setDone(false);
     try {
       const changes: ProfileUpdate = { name: collapse(name), pronouns: collapse(pronouns), bio: bio.trim(), banner };
-      if (avatarGif !== undefined) changes.avatarGif = avatarGif;
       if (bannerGif !== undefined) changes.bannerGif = bannerGif;
       const next = await api.updateProfile(changes);
       onUserChange(next);
       setName(next.name); setPronouns(next.pronouns || ""); setBio(next.bio || ""); setBanner(next.banner || "brand");
-      setAvatarGif(undefined); setBannerGif(undefined);
+      setBannerGif(undefined);
       setTouched(false); setDone(true);
     } catch (cause) { setError(message(cause)); }
     finally { setSaving(false); }
@@ -516,8 +514,6 @@ function Profile({ user, onUserChange }: { user: User; onUserChange: (user: User
   const show = (field: keyof typeof errors) => (touched || field !== "name") && errors[field];
   // The badge follows the account's own choices (`showsProBadge`).
   const preview: User = { ...user, name: collapse(name) || user.name, pronouns: collapse(pronouns), bio: bio.trim(), banner };
-  if (avatarGif) Object.assign(preview, { avatar: avatarGif.url, avatarStill: avatarGif.still, avatarSource: "gif" });
-  else if (avatarGif === null && user.avatarSource === "gif") Object.assign(preview, { avatar: null, avatarStill: null, avatarSource: null });
   if (bannerGif !== undefined) Object.assign(preview, { bannerGif: bannerGif?.url ?? null, bannerStill: bannerGif?.still ?? null });
   return <div className={styles.profileLayout}>
     <form className="stack-form" noValidate onSubmit={save} onChange={() => setDone(false)}>
@@ -534,17 +530,7 @@ function Profile({ user, onUserChange }: { user: User; onUserChange: (user: User
         </select>
         {show("pronouns") && <small className="field-error">{errors.pronouns}</small>}
       </div>
-      {/* Uploading a photo and the unique username: issue #7. */}
-      <div className={`field ${styles.gifField}`}><span className="field-label">{t("avatar")}</span>
-        <div className="button-row">
-          <button type="button" className="button primary small" aria-haspopup="dialog" aria-expanded={picking === "avatar"} onPointerDown={keepOpen("avatar")}
-            onClick={() => setPicking(picking === "avatar" ? null : "avatar")}>{gifAvatar ? t("changeGif") : t("chooseGif")}</button>
-          {gifAvatar && <button type="button" className="link-button" onClick={() => { setAvatarGif(null); setDone(false); }}>{t("removeGif")}</button>}
-        </div>
-        {picking === "avatar" && <GifPicker label={t("avatarGif")} confirmLabel={t("useAsAvatar")} onClose={closePicker}
-          onPick={gif => { setAvatarGif(gif); setPicking(null); setDone(false); }} />}
-        <small>{t("avatarHelp")}</small>
-      </div>
+      <AvatarField user={user} onUserChange={onUserChange} />
       <fieldset className={`field ${styles.colorField}`}><legend className="field-label">{t("bannerColor")}</legend>
         <div className={styles.colorSwatches}>{BANNER_COLORS.map(color => <label key={color.id} title={color.name} style={{ background: color.value }} className={banner === color.id ? "checked" : ""}>
           <input type="radio" name="banner" className="sr-only" checked={banner === color.id} onChange={() => setBanner(color.id)} /><span className="sr-only">{color.name}</span>
@@ -552,12 +538,12 @@ function Profile({ user, onUserChange }: { user: User; onUserChange: (user: User
       </fieldset>
       <div className={`field ${styles.gifField}`}><span className="field-label">{t("bannerGif")}</span>
         <div className="button-row">
-          <button type="button" className="button secondary small" aria-haspopup="dialog" aria-expanded={picking === "banner"} onPointerDown={keepOpen("banner")}
-            onClick={() => setPicking(picking === "banner" ? null : "banner")}>{gifBanner ? t("changeGif") : t("chooseGif")}</button>
+          <button type="button" className="button secondary small" aria-haspopup="dialog" aria-expanded={picking} onPointerDown={keepOpen}
+            onClick={() => setPicking(!picking)}>{gifBanner ? t("changeGif") : t("chooseGif")}</button>
           {gifBanner && <button type="button" className="link-button" onClick={() => { setBannerGif(null); setDone(false); }}>{t("removeGif")}</button>}
         </div>
-        {picking === "banner" && <GifPicker label={t("bannerGif")} confirmLabel={t("useOnBanner")} onClose={closePicker}
-          onPick={gif => { setBannerGif(gif); setPicking(null); setDone(false); }} />}
+        {picking && <GifPicker label={t("bannerGif")} confirmLabel={t("useOnBanner")} onClose={closePicker}
+          onPick={gif => { setBannerGif(gif); setPicking(false); setDone(false); }} />}
         <small>{t("bannerGifHelp")}</small>
       </div>
       <div className="field"><label htmlFor="profile-bio">{t("aboutMe")}</label>
