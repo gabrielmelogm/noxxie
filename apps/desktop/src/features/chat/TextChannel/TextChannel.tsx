@@ -19,7 +19,7 @@ import { SEPARATOR, useContextMenu } from "@/shared/ContextMenu";
 import { ReportDialog } from "@/features/reports";
 import { reports } from "@/locales/reports";
 import { applyReaction, DeleteMessageDialog, MentionSuggestions, MessageToolbar, previewOf, Reactions, ReplyQuote } from "@/features/chat/MessageActions";
-import { Attachments, fileSize, ImageThumb, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, type Media } from "@/features/chat/MessageContent";
+import { Attachments, fileSize, ImageThumb, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, ModeratedNotice, type Media } from "@/features/chat/MessageContent";
 import { ProfileButton } from "@/features/profile/ProfileCard";
 import { TopRoleBadge, useCan, useServerRoles } from "@/features/servers/ServerRoles";
 import { Avatar, ProTag } from "@/shared/ui";
@@ -172,8 +172,8 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
   const tb = useT(blocks);
   const blocked = useIsBlocked(item.author.id);
   const [revealed, setRevealed] = useState(false);
-  const images = useMemo(() => item.content ? imageLinks(item.content) : [], [item.content]);
-  const invites = useMemo(() => item.content && onJoined ? inviteLinks(item.content) : [], [item.content, onJoined]);
+  const images = useMemo(() => item.content && !item.moderated ? imageLinks(item.content) : [], [item.content, item.moderated]);
+  const invites = useMemo(() => item.content && !item.moderated && onJoined ? inviteLinks(item.content) : [], [item.content, item.moderated, onJoined]);
   const dividers = <>
     {newDay && <div className={styles.dayDivider} role="separator"><span>{dayLabel(item.createdAt)}</span></div>}
     {isDivider && <div className={styles.newDivider} role="separator" aria-label={t("newMessages")} data-new-divider=""><span>{t("newMessages")}</span></div>}
@@ -199,20 +199,23 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
       </p>
     </>;
   }
-  const mentionsMe = !!self && (!!item.mentions?.some(person => person.id === self.id)
+  // Removed by an administrator: only the notice, with nothing to do about it.
+  const moderated = item.moderated;
+  const mentionsMe = !!self && !moderated && (!!item.mentions?.some(person => person.id === self.id)
     || (item.author.id !== self.id && (mentionsEveryone(item.content) || item.replyTo?.author?.id === self.id)));
   const own = !!self && item.author.id === self.id && !item.discordId;
-  const isEditing = !!editing;
+  const isEditing = !!editing && !moderated;
   return <>
     {dividers}
     <article data-message-id={item.id} className={`${styles.chatMessage} ${grouped ? styles.grouped : ""} ${focused ? styles.isFocused : ""} ${mentionsMe ? styles.mentionsMe : ""} ${isEditing ? styles.isEditing : ""} ${item.replyTo ? styles.hasReply : ""} ${replied ? styles.isReplied : ""}`}
-      onContextMenu={isEditing ? undefined : event => actions.menu(event, item, own)}>
+      onContextMenu={isEditing || moderated ? undefined : event => actions.menu(event, item, own)}>
       {item.replyTo && <ReplyQuote reply={item.replyTo} onJump={replyKnown ? () => actions.jumpTo(item.replyTo!.id) : undefined} />}
       {grouped ? <span className={styles.messageGutter} /> : <ProfileButton user={item.author} className="avatar-trigger" title={t("profileOf", { name: item.author.name })}><Avatar name={item.author.name} src={item.author.avatar} still={item.author.avatarStill} /></ProfileButton>}
       <div className={styles.messageBody}>
         {!grouped && <div className={styles.messageMeta}><strong style={{ color: nameColor(badge) }}><ProfileButton user={item.author} /></strong>{showsProBadge(own && self ? self : item.author, "messages") && <ProTag />}<TopRoleBadge badge={badge} />{item.discordId && <span className={styles.sourceTag} title={t("importedFromDiscord")}>Discord</span>}<time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{messageTime(item.createdAt)}</time>{item.pinnedAt && <PinnedTag at={item.pinnedAt} />}</div>}
         {grouped && item.pinnedAt && <div className={styles.messageMeta}><PinnedTag at={item.pinnedAt} /></div>}
-        {editing ? <form className={styles.messageEdit} onSubmit={event => { event.preventDefault(); actions.saveEdit(item); }}>
+        {moderated ? <ModeratedNotice moderated={moderated} />
+         : editing ? <form className={styles.messageEdit} onSubmit={event => { event.preventDefault(); actions.saveEdit(item); }}>
           <label className="sr-only" htmlFor={`edit-${item.id}`}>{t("editMessage")}</label>
           <textarea id={`edit-${item.id}`} autoFocus maxLength={4000} rows={Math.min(8, editing.text.split("\n").length)} value={editing.text} disabled={editing.saving}
             onFocus={event => { const end = event.currentTarget.value.length; event.currentTarget.setSelectionRange(end, end); }}
@@ -234,15 +237,15 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
          {images.map(url => <ImageThumb key={url} url={url} name={url.split("/").pop() || t("imageFallback")} onView={actions.view} />)}
          {onJoined && invites.map(code =>
            <InviteCard key={code} code={code} servers={servers} onJoined={onJoined} />)}
-        {!!item.attachments?.length && <Attachments files={item.attachments} onView={actions.view} />}
-        {!!item.reactions?.length && <Reactions reactions={item.reactions} names={names} selfId={self?.id}
+        {!moderated && !!item.attachments?.length && <Attachments files={item.attachments} onView={actions.view} />}
+        {!moderated && !!item.reactions?.length && <Reactions reactions={item.reactions} names={names} selfId={self?.id}
           onToggle={(emoji, add) => actions.react(item, emoji, add)} onAdd={() => actions.openReactions(item.id)} />}
       </div>
-      {self && !isEditing && <MessageToolbar own={own} canDelete={own || canDeleteAny}
+      {self && !isEditing && !moderated && <MessageToolbar own={own} canDelete={own || canDeleteAny}
         onReact={emoji => actions.react(item, emoji, !item.reactions?.some(r => r.emoji === emoji && r.users.includes(self.id)))}
         onPicker={() => actions.openReactions(item.id)} onEdit={() => actions.edit(item)}
         onDelete={immediately => actions.remove(item, immediately)} onReport={() => actions.report(item)} />}
-      {reacting && <EmojiPicker className={`reaction-picker ${reacting.up ? "up" : ""}`} label={t("reactToMessage")} onClose={actions.closeReactions}
+      {reacting && !moderated && <EmojiPicker className={`reaction-picker ${reacting.up ? "up" : ""}`} label={t("reactToMessage")} onClose={actions.closeReactions}
         onPick={emoji => { actions.closeReactions(); if (!item.reactions?.some(r => r.emoji === emoji && r.users.includes(self?.id || ""))) actions.react(item, emoji, true); }} />}
     </article>
   </>;
@@ -642,7 +645,11 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       // Replies to it show the new text too.
       setMessages(current => current.map(item => item.id === updated.id ? updated
         : item.replyTo?.id === updated.id && !item.replyTo.deleted ? { ...item, replyTo: previewOf(updated) } : item));
-      setReplying(current => current?.id === updated.id ? updated : current);
+      setReplying(current => current?.id !== updated.id ? current : updated.moderated ? null : updated);
+      if (updated.moderated) {
+        setEditing(current => current?.id === updated.id ? null : current);
+        setDeleting(current => current?.message.id === updated.id ? null : current);
+      }
     }
     if (event.type === "message.deleted" && event.channelId === channel.id) {
       setMessages(current => current.filter(item => item.id !== event.messageId)
@@ -917,7 +924,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     const files = clipboardFiles(event.clipboardData);
     if (files.length) { event.preventDefault(); addFiles(files); }
   };
-  const lastOwn = [...messages].reverse().find(item => item.author.id === self?.id && !item.discordId);
+  const lastOwn = [...messages].reverse().find(item => item.author.id === self?.id && !item.discordId && !item.moderated);
   const enterToSend = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (options.length) {

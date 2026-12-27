@@ -696,3 +696,41 @@ describe("text chat, Pro badge", () => {
     expect(within(meta("Amigo")).queryByTitle("Plano Pro")).toBeNull();
   });
 });
+
+describe("text chat, removed by the moderation", () => {
+  const me = { ...author, name: "Amigo" };
+  const ana = { id: "ana", name: "Ana" };
+  // The API keeps the Portuguese notice in the text, for older apps.
+  const removed = (id: string, moderated: "message" | "media", by = ana) => ({
+    ...chat(id, "Texto da API"), author: by, moderated, reactions: [], attachments: [],
+  });
+
+  it("shows only a notice, in the app's language, with nothing to do about it", async () => {
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [removed("1", "message"), removed("2", "media", me)], hasMore: false });
+    render(<TextChannel channel={channel} realtime={realtime().client} revision={1} self={me} />);
+    const notice = (await screen.findByText("Mensagem excluída por burlar as regras.")).closest("article")!;
+    expect(screen.getByText("Mídia excluída por burlar as regras.")).toBeVisible();
+    expect(screen.queryByText("Texto da API")).not.toBeInTheDocument();
+    expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+    fireEvent.contextMenu(notice);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    // ↑ edits the last message sent, but there is none left to edit.
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "ArrowUp" });
+    expect(screen.queryByRole("textbox", { name: "Editar mensagem" })).not.toBeInTheDocument();
+  });
+
+  it("replaces an open message, the quotes of it and the reply being written", async () => {
+    const bad = { ...chat("1", "ofensa"), author: ana };
+    vi.spyOn(api, "messages").mockResolvedValue({ messages: [bad, { ...chat("2", "resposta"), replyTo: { id: "1", author: ana, content: "ofensa" } }], hasMore: false });
+    const live = realtime();
+    const user = userEvent.setup();
+    render(<TextChannel channel={channel} realtime={live.client} revision={1} self={me} />);
+    fireEvent.contextMenu((await screen.findByText("ofensa", { selector: "article .message-text" })).closest("article")!);
+    await user.click(screen.getByRole("menuitem", { name: "Responder" }));
+    expect(screen.getByRole("button", { name: "Cancelar resposta" })).toBeInTheDocument();
+    live.emit({ type: "message.updated", message: removed("1", "message") });
+    expect(screen.queryByText("ofensa")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Mensagem excluída por burlar as regras.")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Cancelar resposta" })).not.toBeInTheDocument();
+  });
+});

@@ -1,8 +1,8 @@
 import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
-  Activity, AdminConfig, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
+  Activity, AdminConfig, AdminOverview, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
-  Friends, MessagePage, Plans, Pricing, ProfileUpdate, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Report, ReportReason, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
+  Friends, MessagePage, Plans, Pricing, ProfileUpdate, ProSource, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Report, ReportActions, ReportReason, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
 import { errors } from "@/locales/errors";
 
@@ -160,21 +160,27 @@ export const api = {
   adminConfig: (signal?: AbortSignal) => request<AdminConfig>("/admin/config", { signal }),
   saveAdminPlans: (plans: Plans) => request<AdminConfig>("/admin/config/plans", { method: "PUT", body: plans }),
   saveAdminPricing: (pricing: Pricing) => request<AdminConfig>("/admin/config/pricing", { method: "PUT", body: pricing }),
-  /** Accounts whose e-mail or name has `q`; without it, everyone granted Pro. */
-  adminUsers: (q?: string, signal?: AbortSignal) =>
-    request<ProUser[]>(`/admin/users${q ? `?${new URLSearchParams({ q })}` : ""}`, { signal }),
-  /** Grants Pro until `until` (ISO), or with no end date. */
-  grantPro: (userId: string, until: string | null) =>
-    request<ProUser>(`/admin/users/${encodeURIComponent(userId)}/pro`, { method: "PUT", body: { until } }),
+  /** The app's numbers. */
+  adminOverview: (signal?: AbortSignal) => request<AdminOverview>("/admin/overview", { signal }),
+  /** Accounts with `q` in the name or as the whole e-mail; without it, everyone granted Pro. `source` keeps those who got Pro that way. */
+  adminUsers: ({ q, source }: { q?: string; source?: ProSource } = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ ...(q ? { q } : {}), ...(source ? { source } : {}) }).toString();
+    return request<ProUser[]>(`/admin/users${params ? `?${params}` : ""}`, { signal });
+  },
+  /** Grants Pro until `until` (ISO), or with no end date. Only administrators see `reason`; null leaves none. */
+  grantPro: (userId: string, until: string | null, reason: string | null) =>
+    request<ProUser>(`/admin/users/${encodeURIComponent(userId)}/pro`, { method: "PUT", body: { until, reason } }),
   revokePro: (userId: string) => request<ProUser>(`/admin/users/${encodeURIComponent(userId)}/pro`, { method: "DELETE" }),
   /** Records that the person accepted this version of the terms; answers with the account. */
   acceptTerms: (version: string) => request<User>("/me/terms", { method: "POST", body: { version } }),
   /** Reports waiting for an answer, oldest first, or the answered ones. */
   adminReports: (resolved: boolean, signal?: AbortSignal) =>
     request<Report[]>(`/admin/reports${resolved ? "?resolved=true" : ""}`, { signal }),
-  /** With neither action, dismisses the report. */
-  resolveReport: (id: string, actions: { removeMessage?: boolean; suspend?: boolean }) =>
+  /** With no action, archives the report. */
+  resolveReport: (id: string, actions: ReportActions) =>
     request<void>(`/admin/reports/${id}/resolve`, { method: "POST", body: actions }),
+  /** Back to the open ones; what was removed or banned stays so. */
+  reopenReport: (id: string) => request<void>(`/admin/reports/${id}/reopen`, { method: "POST" }),
   /** Lets a suspended account sign in again. */
   unsuspend: (userId: string) => request<void>(`/admin/users/${encodeURIComponent(userId)}/suspension`, { method: "DELETE" }),
   /** Everything kept about the account, to save as a JSON file. */

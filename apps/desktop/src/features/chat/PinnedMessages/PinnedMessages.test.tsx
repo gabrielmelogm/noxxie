@@ -44,6 +44,13 @@ describe("pinned messages", () => {
     expect(result.current.pins).toEqual([]);
   });
 
+  it("shows the notice of a message removed by the moderation", () => {
+    const pins = { pins: [{ ...chat("1", "Texto da API", "2026-11-30T10:00:00Z"), moderated: "message" as const }], loading: false, error: "", retry: () => {}, apply: () => {} };
+    render(<PinnedMessages channel={channel} pins={pins} self={me} onJump={() => {}} />);
+    expect(screen.getByText("Mensagem excluída por burlar as regras.")).toBeVisible();
+    expect(screen.queryByText("Texto da API")).not.toBeInTheDocument();
+  });
+
   it("shows the counter on the Fixadas tab and switches sections", async () => {
     const user = userEvent.setup();
     const onTab = vi.fn();

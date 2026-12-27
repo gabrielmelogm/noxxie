@@ -86,6 +86,12 @@ describe("useNotifications", () => {
       { kind: "channel", serverId: "server-1", channelId: text.id, messageId: "m1" });
   });
 
+  it("shows the notice instead of a message removed by the moderation", () => {
+    focus(false);
+    setup()({ type: "message.created", message: { ...chat(friend), moderated: "message" }, serverId: "server-1" });
+    expect(lib.showDesktopNotification).toHaveBeenCalledWith("Amigo em #geral", "Mensagem excluída por burlar as regras.", "Amigo", expect.anything());
+  });
+
   it("notifies direct messages in the background, titled with the sender only", () => {
     focus(false);
     setup()({ type: "message.created", message: chat(friend, dm) });

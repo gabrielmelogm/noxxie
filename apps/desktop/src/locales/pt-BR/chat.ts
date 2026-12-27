@@ -73,6 +73,8 @@ export default {
   attachment: "Anexo",
   noText: "Mensagem sem texto",
   replyDeleted: "Mensagem original excluída",
+  moderatedMessage: "Mensagem excluída por burlar as regras.",
+  moderatedMedia: "Mídia excluída por burlar as regras.",
   replyTo: "Resposta a {name}: {text}",
   replyToJump: "Resposta a {name}: {text}. Ir para a mensagem",
   reactionMore: "{names} e mais {count}",

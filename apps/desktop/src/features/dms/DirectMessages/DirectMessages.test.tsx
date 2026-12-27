@@ -32,6 +32,12 @@ describe("direct messages sidebar", () => {
     expect(screen.getByText("Você: Anexo")).toBeVisible();
   });
 
+  it("shows the notice of a message removed by the moderation", () => {
+    render(<DirectMessagesSidebar {...props} conversations={[{ ...conversation(elisa),
+      lastMessage: { id: "9", authorId: "elisa", content: "Texto da API", createdAt: "2026-11-23T10:00:00Z", moderated: "media" } }]} />);
+    expect(screen.getByText("Mídia excluída por burlar as regras.")).toBeVisible();
+  });
+
   it("opens the friends page, showing pending requests", async () => {
     const user = userEvent.setup();
     const onFriends = vi.fn();
