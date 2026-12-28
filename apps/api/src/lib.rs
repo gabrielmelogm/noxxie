@@ -16,6 +16,7 @@ mod friends;
 pub mod google;
 mod invites;
 pub mod klipy;
+pub mod link_preview;
 mod members;
 mod messages;
 pub mod migration;
@@ -79,6 +80,8 @@ pub struct AppState {
     apple: Option<Arc<apple::Apple>>,
     /// Present when GIFs from Klipy are configured.
     klipy: Option<Arc<klipy::Klipy>>,
+    /// Asks the sites for the previews of links (see [`link_preview`]).
+    link_previews: Arc<link_preview::LinkPreviews>,
     /// Where stored files live (see [`files`]) without a bucket, and files
     /// kept before it existed.
     uploads: std::path::PathBuf,
@@ -127,6 +130,7 @@ impl AppState {
             turn: None,
             apple: None,
             klipy: None,
+            link_previews: Arc::default(),
             uploads: std::env::temp_dir().join("noxxie-files"),
             bucket: None,
             bucket_plan: None,
@@ -303,6 +307,12 @@ impl AppState {
         self
     }
 
+    /// Asks for link previews through another client; for the tests.
+    pub fn with_link_previews(mut self, previews: link_preview::LinkPreviews) -> Self {
+        self.link_previews = Arc::new(previews);
+        self
+    }
+
     /// Serves GIF search and trending from Klipy on `/gifs`.
     pub fn with_klipy(mut self, config: klipy::KlipyConfig) -> Self {
         self.klipy = Some(Arc::new(klipy::Klipy::new(config, self.http.clone())));
@@ -312,6 +322,7 @@ impl AppState {
 
 pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
     let ws_origins = Arc::new(origins.clone());
+    let ancestors: Arc<str> = link_preview::frame_ancestors(&origins).into();
     // Applied inside each router's `route_layer`, so it sees the matched route
     // and, on protected routes, the signed-in user.
     let limited = |router: Router<AppState>| match &state.limits {
@@ -468,6 +479,7 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route("/files/{id}", axum::routing::delete(files::remove))
         .route("/voice/config", get(realtime::ice_config))
         .route("/gifs", get(klipy::list))
+        .route("/link-preview", get(link_preview::draft))
         .route("/activities", get(activity::list))
         .route("/discord", get(discord::routes::status))
         .route("/discord/link", post(discord::routes::link_account))
@@ -527,6 +539,11 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             .route("/plans", get(admin::config))
             // The bytes of an image instead of the redirect to the bucket, which has no CORS.
             .route("/files/{id}/{name}/raw", get(files::serve_raw))
+            // The player of a link preview, shown inside the apps.
+            .route(
+                "/embed/{provider}/{id}",
+                get(move |path| link_preview::embed(path, ancestors.clone())),
+            )
             .route(
                 "/realtime",
                 get(move |state, headers, ws| {

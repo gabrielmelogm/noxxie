@@ -349,6 +349,34 @@ pub mod message {
         /// Removed by the moderation (see `messages::moderate`): `message` or
         /// `media`, what it was. The content is then only a notice.
         pub moderated: Option<String>,
+        /// The link shown as a preview; null when there is none, or the
+        /// author sent the message without it.
+        pub link_url: Option<String>,
+        /// Null while the preview is not ready.
+        pub link_preview_id: Option<Uuid>,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// What a site said about a link (see `link_preview`).
+pub mod link_preview {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "link_previews")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        /// Without the `#part`.
+        pub url: String,
+        /// A `LinkPreview`, as the apps get it.
+        pub data: Json,
+        /// Files of the images in `data`, erased with the preview.
+        pub image_id: Option<Uuid>,
+        pub icon_id: Option<Uuid>,
+        pub fetched_at: DateTimeUtc,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}

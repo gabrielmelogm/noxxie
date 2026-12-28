@@ -44,6 +44,9 @@ mod reports;
 #[path = "api/admin_panel.rs"]
 mod admin_panel;
 
+#[path = "api/link_preview.rs"]
+mod link_preview;
+
 #[path = "api/avatar.rs"]
 mod avatar;
 

@@ -65,6 +65,10 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         // Each search spends the paid Klipy quota.
         ("GET", "/gifs") => per(30, 60),
         ("GET", "/search") => per(30, 60),
+        // Each one may ask another site and keep its images.
+        ("GET", "/link-preview") => per(30, 60),
+        // Public: the page with the player of a link preview.
+        ("GET", "/embed/{provider}/{id}") => per(60, 60),
         ("POST", "/me/terms") => per(10, 60),
         // Chat cards fetch previews automatically; also prevents invite enumeration.
         ("GET", "/invites/{code}") => per(60, 60),
@@ -388,6 +392,9 @@ mod tests {
             (Method::GET, "/api/voice/config"),
             (Method::GET, "/api/files/{id}/{name}/raw"),
             (Method::GET, "/api/plans"),
+            (Method::GET, "/api/link-preview"),
+            (Method::GET, "/api/embed/{provider}/{id}"),
+            (Method::PATCH, "/api/channels/{id}/messages/{message}"),
             (Method::GET, "/api/invites/{code}"),
             (Method::GET, "/api/servers/{id}/invite"),
             (Method::POST, "/api/servers/{id}/invites"),

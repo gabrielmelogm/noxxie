@@ -12,6 +12,8 @@ mod admin_panel;
 
 mod avatar_upload;
 
+mod link_previews;
+
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -53,6 +55,7 @@ impl MigratorTrait for Migrator {
             Box::new(reports::Reports),
             Box::new(admin_panel::AdminPanel),
             Box::new(avatar_upload::AvatarUpload),
+            Box::new(link_previews::LinkPreviews),
         ]
     }
 }

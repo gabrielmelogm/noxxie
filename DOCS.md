@@ -89,6 +89,7 @@ Sem TURN da Cloudflare nem `TURN_URLS`, o cliente usa apenas STUN/conexões dire
 - `GET /api/channels/:id/messages?before=<id>&limit=50`: histórico anterior. Para recuperar mensagens novas, use `after=<id>`, sem `before`. Limite máximo: 100.
 - `POST /api/channels/:id/messages`: `{ "clientId": "<uuid>", "content": "Olá!" }`. De 1 a 4000 caracteres; repetir o mesmo envio retorna a mesma mensagem. Com `"gif": { "slug", "title", "url", "still", "width", "height" }` (um resultado de `/api/gifs`), o texto é opcional e o GIF vira um anexo com `provider: "klipy"`.
 - `GET /api/gifs?q=<texto>&page=1`: GIFs do Klipy (busca; sem `q`, os mais populares), 24 por página, com `hasNext`. Veja [GIFs do Klipy](#gifs-do-klipy).
+- `GET /api/link-preview?url=<link>`: a prévia de um link ainda no rascunho, no mesmo formato do `linkPreview` das mensagens. Para enviar sem prévia, mande `"linkPreview": false` no `POST` da mensagem. Veja [Prévia de links](#prévia-de-links).
 - `GET /api/voice/config`: configuração ICE autorizada para a sessão.
 - `PATCH /api/me`: `{ "name": "Ana", "pronouns": "ela/dela", "bio": "Sobre mim", "banner": "brand" }`. Todos os campos são opcionais; só os enviados mudam. Nome de 1 a 32 caracteres (mesma regra do cadastro), pronomes até 40, “Sobre mim” até 190 (aceita quebras de linha) e `banner` entre `brand`, `green`, `amber`, `red` e `graphite`. `avatarGif` e `bannerGif` recebem um GIF do Klipy (mesmo formato do envio de mensagem) para a foto e o banner, ou `null` para removê-lo. A mudança é enviada como `user.updated` pelo tempo real para os membros dos mesmos servidores e para os outros dispositivos da conta; as salas de voz recebem um novo `voice.participants` com o nome atualizado.
 - `PUT /api/me/avatar`: a foto de perfil, com a imagem já recortada em quadrado como corpo (PNG, JPEG ou WebP, até 2 MB) e o `Content-Type` dela. A API confere os bytes, reduz para 256 × 256 e recodifica em WebP, sem os metadados. Responde o mesmo JSON do `PATCH /api/me`, com `avatarSource: "upload"`, `avatar` relativo (`/api/files/<id>/avatar.webp`) e `avatarBytes` (o espaço que a foto ocupa; `null` para as outras fotos). A foto é um arquivo da pessoa: conta na cota e aparece em **Seus arquivos**. Trocá-la por outra foto, um GIF ou a do Discord apaga o arquivo anterior, e apagá-la em **Seus arquivos** remove a foto do perfil. Erros: `413` (tamanho), `415` (formato), `400` (imagem ilegível) e `507` (sem espaço).
@@ -375,6 +376,17 @@ O **+** do campo de mensagem (canais de texto, mensagens diretas e chat das sala
 - A aba **Administração** mostra o tamanho do plano do bucket, que a API lê do Lightsail pelo SDK da AWS (`bucket_plan.rs`) e guarda por 10 minutos: ao trocar o plano no terraform, o número muda sozinho. Usa `LIGHTSAIL_ACCESS_KEY_ID` e `LIGHTSAIL_SECRET_ACCESS_KEY`, uma chave só de leitura, porque a do bucket só acessa o S3. Sem ela, ou se o Lightsail nunca respondeu, o painel mostra o espaço usado e avisa que o tamanho está indisponível.
 
 Canais de texto e de voz podem ter o mesmo nome (ex.: `geral` de texto e `geral` de voz); dois canais do mesmo tipo, não.
+
+### Prévia de links
+
+A mensagem com link mostra um cartão do primeiro link do texto, fora de blocos de código e de convites do noxxie. Quem escreve vê a prévia antes de enviar e pode tirá-la.
+
+- A mensagem sai na hora com `linkPreview.kind: "loading"`. A API busca a página em até 3 s e avisa o canal com `message.updated`. Um `loading` com mais de 15 s vale como `none`. Os outros tipos são `article`, `video`, `reel` e `post`.
+- YouTube e X usam oEmbed; os outros sites, as tags Open Graph. O Instagram costuma pedir login a servidores: o cartão pode vir só com o ícone e o domínio, mas o reel ainda toca.
+- Quem busca é a API, nunca o app: quem lê não mostra o IP ao site. As imagens são copiadas em WebP para o armazenamento de arquivos, sem contar na cota de ninguém.
+- A API só acessa endereços públicos, nas portas 80 e 443, e confere o IP também nos redirecionamentos (`link_preview/net.rs`).
+- As prévias ficam em `link_previews` e valem por 24 h para o mesmo link (10 minutos quando o site não deu nada ou não deu imagem). O `worker` apaga as que nenhuma mensagem usa.
+- `GET /api/embed/youtube/<id>` e `/api/embed/instagram/<id>` são páginas públicas só com o player, porque o YouTube não toca dentro de `tauri://`. É a única rota sem `X-Frame-Options: DENY`; o CSP dela limita quem pode mostrá-la. Em desenvolvimento, abra o app web por `localhost`: o YouTube pode recusar `127.0.0.1`.
 
 ### Planos e configuração remota
 
