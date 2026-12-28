@@ -333,5 +333,7 @@ async fn reads_say_where_the_unread_messages_start() {
     )
     .await;
     assert_eq!(marked.0, StatusCode::OK, "{}", marked.1);
+    // Halfway: the other devices keep a badge for what is left.
+    assert_eq!(marked.1["unread"], 1);
     assert_eq!(read(&bruno).await["firstUnreadId"], json!(second));
 }
