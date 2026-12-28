@@ -447,6 +447,22 @@ export interface SearchResults {
   messages: MessageHit[];
   /** Pass as `before` for older messages; null on the last page. */
   nextCursor: string | null;
+  /** Messages of the user's own conversations. Absent on older servers. */
+  directMessages?: DirectMessageHit[];
+  /** Pass as `beforeDirect` for older direct messages; null on the last page. */
+  nextDirectCursor?: string | null;
+}
+
+/** A message found in a direct conversation. */
+export interface DirectMessageHit {
+  id: string;
+  channelId: string;
+  /** The other person of the conversation, whoever wrote the message. */
+  user: User;
+  author: User;
+  content: string;
+  createdAt: string;
+  mentions?: User[];
 }
 
 /** OAuth client IDs; null when that platform isn't configured on the server. */
@@ -837,6 +853,8 @@ export interface ReadState {
   lastReadId: string;
   /** Messages from other people after it, capped at 100. */
   unread: number;
+  /** The oldest unread message, or null. Absent on older servers and once the marker moves here. */
+  firstUnreadId?: string | null;
 }
 
 export interface VoiceParticipant {
