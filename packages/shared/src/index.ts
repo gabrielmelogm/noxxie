@@ -1005,7 +1005,7 @@ export type RealtimeEvent =
   /** Someone is typing; repeated every few seconds while they keep typing. */
   | { type: "typing"; channelId: string; user: User }
   /** The user read a channel, possibly on another device. */
-  | { type: "read.updated"; channelId: string; lastReadId: string }
+  | { type: "read.updated"; channelId: string; lastReadId: string; /** What is still unread after it; absent on older servers. */ unread?: number }
   /** A conversation with the user was started. */
   | { type: "dm.created"; conversation: DirectConversation }
   /** A friend request was sent, answered or removed: reload the friends list. */
