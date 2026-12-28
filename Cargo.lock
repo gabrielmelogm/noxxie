@@ -1872,7 +1872,7 @@ dependencies = [
 
 [[package]]
 name = "disc-audio"
-version = "0.2.0-alpha.6"
+version = "0.2.0-alpha.7"
 dependencies = [
  "block2",
  "cpal 0.15.3",
@@ -1894,7 +1894,7 @@ dependencies = [
 
 [[package]]
 name = "disc-call"
-version = "0.2.0-alpha.6"
+version = "0.2.0-alpha.7"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1916,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "disc-video"
-version = "0.2.0-alpha.6"
+version = "0.2.0-alpha.7"
 dependencies = [
  "block2",
  "dispatch2",
@@ -4246,7 +4246,7 @@ dependencies = [
 
 [[package]]
 name = "noxxie"
-version = "0.2.0-alpha.6"
+version = "0.2.0-alpha.7"
 dependencies = [
  "block2",
  "disc-audio",
@@ -4289,7 +4289,7 @@ dependencies = [
 
 [[package]]
 name = "noxxie-api"
-version = "0.2.0-alpha.6"
+version = "0.2.0-alpha.7"
 dependencies = [
  "aes-gcm",
  "aws-lc-rs",
