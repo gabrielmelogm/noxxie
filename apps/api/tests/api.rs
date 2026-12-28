@@ -52,6 +52,8 @@ mod avatar;
 
 #[path = "api/categorias.rs"]
 mod categorias;
+#[path = "api/navegacao.rs"]
+mod navegacao;
 
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -3345,7 +3347,7 @@ async fn direct_messages_read_state_and_typing() {
         event(&mut guest_laptop, "message.created").await["message"]["id"],
         private["id"]
     );
-    // Private messages never show up in search, not even for the participants.
+    // Private messages stay out of the servers' results (see `navegacao.rs`).
     let found = call(
         &app,
         "GET",

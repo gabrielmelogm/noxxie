@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Channel, Server, User } from "@noxxie/shared";
@@ -95,6 +95,66 @@ describe("destinations", () => {
     // Bia has a conversation: she comes before Caio even though the API listed him first.
     expect(optionNames()).toEqual(["Conversar com Bia", "Conversar com Caio", "Servidor Noxxie Dev", "Servidor Clube do Livro", "Canal resenhas em Clube do Livro"]);
     expect(screen.getByRole("option", { name: "Conversar com Bia" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  describe("direct messages", () => {
+    const ana: User = { id: "me", email: "", name: "Ana", pronouns: "", bio: "", banner: "brand" };
+    const direct = (id: string, author: User, content: string) => ({ id, channelId: "dm-1", user: bia, author, content, createdAt: "2026-12-12T15:07:00Z" });
+    const inServer = (id: string, content: string) => ({ id, channelId: "c1", channelName: "geral", serverId: "s1", serverName: "Noxxie Dev", author: caio, content, createdAt: "2026-12-10T10:00:00Z" });
+    const found = { channels: [], people: [], messages: [inServer("5", "orçamento das cadeiras")], nextCursor: "5",
+      directMessages: [direct("9", bia, "orçamento revisado"), direct("8", ana, "cadê o orçamento?")], nextDirectCursor: "8" };
+
+    it("shows them apart from the servers' ones, saying who they were with, and opens at the message", async () => {
+      vi.mocked(api.search).mockResolvedValue(found);
+      const { input, user, onPick } = open();
+      await user.type(input, "orçamento");
+      const group = await screen.findByRole("group", { name: "Conversas diretas" });
+      expect(within(group).getAllByRole("option").map(o => o.getAttribute("aria-label"))).toEqual([
+        "Conversa direta com Bia, Bia: orçamento revisado", "Conversa direta com Bia, Você: cadê o orçamento?"]);
+      expect(within(group).getByText(/em conversa direta com Bia/)).toBeVisible();
+      expect(within(screen.getByRole("group", { name: "Mensagens" })).getAllByRole("option")).toHaveLength(1);
+      await user.click(within(group).getAllByRole("option")[0]);
+      expect(onPick).toHaveBeenCalledWith({ kind: "direct", message: found.directMessages[0] });
+    });
+
+    it("filters by where the results are", async () => {
+      vi.mocked(api.search).mockResolvedValue(found);
+      const { input, user } = open();
+      await user.type(input, "orçamento");
+      await screen.findByRole("group", { name: "Conversas diretas" });
+      await user.click(screen.getByRole("button", { name: "Servidores" }));
+      expect(optionNames()).toEqual(["Mensagem de Caio em geral: orçamento das cadeiras"]);
+      expect(screen.queryByRole("button", { name: "Mais conversas diretas" })).not.toBeInTheDocument();
+      expect(input).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Conversas diretas" }));
+      expect(optionNames()).toHaveLength(2);
+      expect(screen.queryByRole("button", { name: "Mais mensagens" })).not.toBeInTheDocument();
+    });
+
+    it("loads more of one group without repeating the other", async () => {
+      const search = vi.mocked(api.search).mockResolvedValue(found);
+      const more = vi.spyOn(api, "searchDirect").mockResolvedValue({ channels: [], people: [], messages: [], nextCursor: null,
+        directMessages: [direct("3", bia, "primeiro orçamento")], nextDirectCursor: null });
+      const { input, user } = open();
+      await user.type(input, "orçamento");
+      await user.click(await screen.findByRole("button", { name: "Mais conversas diretas" }));
+      await waitFor(() => expect(optionNames()).toHaveLength(4));
+      expect(more).toHaveBeenCalledWith("orçamento", "8");
+      expect(screen.queryByRole("button", { name: "Mais conversas diretas" })).not.toBeInTheDocument();
+      // The servers' cursor is still the same.
+      search.mockResolvedValue({ channels: [], people: [], messages: [inServer("2", "orçamento antigo")], nextCursor: null });
+      await user.click(screen.getByRole("button", { name: "Mais mensagens" }));
+      await waitFor(() => expect(optionNames()).toHaveLength(5));
+      expect(search).toHaveBeenLastCalledWith("orçamento", "5");
+    });
+
+    it("works with a server that does not send them", async () => {
+      vi.mocked(api.search).mockResolvedValue({ channels: [], people: [], messages: [inServer("5", "orçamento")], nextCursor: null });
+      const { input, user } = open();
+      await user.type(input, "orçamento");
+      await waitFor(() => expect(optionNames()).toHaveLength(1));
+      expect(screen.queryByRole("group", { name: "Conversas diretas" })).not.toBeInTheDocument();
+    });
   });
 
   it("glides the highlight to the chosen result, by keys or pointer", async () => {

@@ -4,6 +4,10 @@
 .search-dialog :global(.search-field) { padding: 16px; border-bottom: 1px solid var(--line); }
 .search-dialog :global(.search-field) svg { left: 30px; }
 .search-dialog kbd { position: absolute; right: 30px; padding: 2px 6px; border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--ink-subtle); font-family: var(--font-mono); font-size: 11px; }
+.search-filters { display: flex; flex: none; gap: 6px; padding: 10px 16px 2px; overflow-x: auto; }
+.search-filters button { flex: none; height: 30px; padding: 0 12px; border: 0; border-radius: var(--radius-full); background: var(--fill); color: var(--ink-muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.search-filters button:hover { background: var(--fill-hover); }
+.search-filters button[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-text); }
 .search-results { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 8px; overflow-x: hidden; overflow-y: auto; }
 /* A long query with no spaces, emoji or wide glyphs wraps instead of making the list scroll sideways. */
 .search-results > *, .search-results [role="option"] > div { min-width: 0; overflow-wrap: anywhere; }
