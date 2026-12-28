@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowLeft, LogIn, Maximize2, MessageSquareText, Minimize2, Plus, RefreshCw, WifiOff, X } from "lucide-react";
-import type { Channel, DiscordAccount, Server, User, VoiceParticipant } from "@noxxie/shared";
+import type { Channel, DirectMessageHit, DiscordAccount, Server, User, VoiceParticipant } from "@noxxie/shared";
 import { api, message } from "@/lib/api";
 import { accessOf, can, rolesOf, type Access, type MemberBadge } from "@/lib/roles";
 import { usePictureInPicture } from "@/lib/pip";
@@ -487,6 +487,18 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       setFocusMessage({ channelId: pick.message.channelId, messageId: pick.message.id, nonce: Date.now() });
       goToChannel(pick.message.serverId, pick.message.channelId);
     }
+    if (pick.kind === "direct") void openDirectMessage(pick.message).catch(cause => { setDmError(message(cause)); show("dms"); });
+  }
+
+  /** Opens a direct conversation at a message found in the search. */
+  async function openDirectMessage(hit: DirectMessageHit) {
+    // One just started on another device may not be listed yet.
+    if (!dms.conversations.some(c => c.channel.id === hit.channelId)) await dms.open(hit.user.id);
+    setDmError("");
+    setFocusMessage({ channelId: hit.channelId, messageId: hit.id, nonce: Date.now() });
+    setDmId(hit.channelId);
+    setDmPane("open");
+    show("dms");
   }
 
   /** Opens (or starts) the conversation with someone and shows it. */

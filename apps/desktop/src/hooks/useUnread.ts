@@ -59,16 +59,20 @@ export function useUnread(realtime: Realtime, revision: number, { userId, muted 
       if (!read) { setReload(n => n + 1); return; }
       if (!newer(message.id, read.lastReadId)) return;
       if (mentionsUser(message.content, userId) && !isBlocked(message.author.id)) setMentions(all => ({ ...all, [message.channelId]: (all[message.channelId] || 0) + 1 }));
-      setReads(all => ({ ...all, [message.channelId]: { ...all[message.channelId], unread: Math.min(all[message.channelId].unread + 1, 100) } }));
+      setReads(all => {
+        const known = all[message.channelId];
+        return { ...all, [message.channelId]: { ...known, unread: Math.min(known.unread + 1, 100), firstUnreadId: known.unread > 0 ? known.firstUnreadId : message.id } };
+      });
     }
     if (event.type === "read.updated") {
       setReads(all => {
         const read = all[event.channelId];
         if (!read || !newer(event.lastReadId, read.lastReadId)) return all;
         const seen = latest.current.get(event.channelId);
-        const caughtUp = !seen || !newer(seen, event.lastReadId);
+        // The server says what is left; an older one does not, and what was seen here tells.
+        const caughtUp = event.unread !== undefined ? event.unread === 0 : !seen || !newer(seen, event.lastReadId);
         if (caughtUp) setMentions(all => all[event.channelId] ? { ...all, [event.channelId]: 0 } : all);
-        return { ...all, [event.channelId]: { ...read, lastReadId: event.lastReadId, unread: caughtUp ? 0 : read.unread } };
+        return { ...all, [event.channelId]: { ...read, lastReadId: event.lastReadId, unread: caughtUp ? 0 : event.unread ?? read.unread, firstUnreadId: undefined } };
       });
     }
     if (event.type === "dm.created") {
