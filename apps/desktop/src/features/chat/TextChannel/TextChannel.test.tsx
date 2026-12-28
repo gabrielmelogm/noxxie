@@ -365,7 +365,7 @@ describe("text chat", () => {
       const user = userEvent.setup();
       vi.spyOn(api, "messages")
         .mockResolvedValueOnce({ messages: [chat("5", "Última lida")], hasMore: false })
-        .mockResolvedValueOnce({ messages: [chat("6", "Nova"), chat("7", "Outra")], hasMore: false });
+        .mockResolvedValueOnce({ messages: [chat("6", "Nova"), chat("7", "Outra"), chat("8", "Mais uma")], hasMore: false });
       const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         if (this.getAttribute("role") === "log") return rect(100, 500);
         if (this.hasAttribute("data-new-divider")) return rect(20, 21);
@@ -373,13 +373,118 @@ describe("text chat", () => {
       });
       try {
         const onRead = vi.fn();
-        render(<TextChannel channel={channel} realtime={realtime().client} revision={1} self={me} readState={unread("5", 2)} onRead={onRead} />);
-        expect(await screen.findByRole("button", { name: "2 novas mensagens" })).toBeVisible();
+        render(<TextChannel channel={channel} realtime={realtime().client} revision={1} self={me} readState={unread("5", 3)} onRead={onRead} />);
+        expect(await screen.findByRole("button", { name: "3 novas mensagens" })).toBeVisible();
         await user.click(screen.getByRole("button", { name: "Marcar como lida" }));
-        expect(onRead).toHaveBeenLastCalledWith("7", 0);
+        expect(onRead).toHaveBeenLastCalledWith("8", 0);
         expect(screen.queryByRole("separator", { name: "Novas mensagens" })).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Marcar como lida" })).not.toBeInTheDocument();
       } finally { bounds.mockRestore(); }
+    });
+
+    /** The list from 100 to 500 with this much below the view, and the divider at `line`. */
+    const geometry = (state: { below: number; line: number }) => {
+      const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("role") === "log") return rect(100, 500);
+        if (this.hasAttribute("data-new-divider")) return rect(state.line, state.line + 1);
+        return rect(0, 0);
+      });
+      const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(400);
+      const full = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) { return this.scrollTop + 400 + state.below; });
+      return () => { bounds.mockRestore(); height.mockRestore(); full.mockRestore(); };
+    };
+
+    it("leaves one or two unread messages without a guide", async () => {
+      vi.spyOn(api, "messages")
+        .mockResolvedValueOnce({ messages: [chat("5", "Última lida")], hasMore: false })
+        .mockResolvedValueOnce({ messages: [chat("6", "Nova"), chat("7", "Outra")], hasMore: false });
+      const restore = geometry({ below: 300, line: 20 });
+      try {
+        render(<TextChannel channel={channel} realtime={realtime().client} revision={1} self={me} readState={unread("5", 2)} onRead={vi.fn()} />);
+        await screen.findByText("Outra");
+        expect(screen.getByRole("separator", { name: "Novas mensagens" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /novas mensagens/ })).not.toBeInTheDocument();
+      } finally { restore(); }
+    });
+
+    it("opens a chat never read at its first unread message", async () => {
+      const history = vi.spyOn(api, "messages")
+        .mockResolvedValueOnce({ messages: [chat("3", "Antes de entrar")], hasMore: false })
+        .mockResolvedValueOnce({ messages: [chat("8", "Primeira"), chat("9", "Segunda")], hasMore: false });
+      render(<TextChannel channel={channel} realtime={realtime().client} revision={1} self={me} readState={{ ...unread("0", 2), firstUnreadId: "8" }} onRead={vi.fn()} />);
+      await screen.findByText("Segunda");
+      expect(history.mock.calls.map(call => call[1])).toEqual([{ before: "8" }, { after: "7" }]);
+      expect(screen.getByRole("separator", { name: "Novas mensagens" }).nextElementSibling).toBe(screen.getByText("Primeira").closest("article"));
+    });
+
+    it("guides to what arrives while the user reads further up, from three on", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(api, "messages").mockResolvedValue({ messages: [chat("5", "Antiga")], hasMore: false });
+      const live = realtime();
+      const state = { below: 900, line: 700 };
+      const restore = geometry(state);
+      try {
+        const onRead = vi.fn();
+        render(<TextChannel channel={channel} realtime={live.client} revision={1} self={me} readState={null} onRead={onRead} />);
+        await screen.findByText("Antiga");
+        const log = screen.getByRole("log");
+        fireEvent.scroll(log);
+        const end = await screen.findByRole("button", { name: "Ir para o final" });
+        const place = log.scrollTop;
+        live.emit({ type: "message.created", message: chat("6", "Primeira nova") });
+        live.emit({ type: "message.created", message: mine("7", "Minha, de outro aparelho") });
+        live.emit({ type: "message.created", message: chat("8", "Segunda nova") });
+        expect(screen.queryByRole("button", { name: /novas mensagens/ })).not.toBeInTheDocument();
+        live.emit({ type: "message.created", message: chat("9", "Terceira nova") });
+        expect(screen.getByRole("button", { name: "3 novas mensagens" })).toBeVisible();
+        // Nothing to mark from here: it is the way down to them.
+        expect(screen.queryByRole("button", { name: "Marcar como lida" })).not.toBeInTheDocument();
+        expect(screen.getByRole("separator", { name: "Novas mensagens" }).nextElementSibling).toBe(screen.getByText("Primeira nova").closest("article"));
+        // The chat did not move by itself.
+        expect(log.scrollTop).toBe(place);
+        expect(end).toHaveTextContent("");
+        await user.click(end);
+        expect(onRead).toHaveBeenLastCalledWith("9", 0);
+        expect(screen.queryByRole("button", { name: "3 novas mensagens" })).not.toBeInTheDocument();
+      } finally { restore(); }
+    });
+
+    it("goes to the newest message without loading everything in between", async () => {
+      const user = userEvent.setup();
+      const history = vi.spyOn(api, "messages")
+        .mockResolvedValueOnce({ messages: [chat("4", "Antes"), chat("5", "Procurada")], hasMore: true })
+        .mockResolvedValueOnce({ messages: [chat("6", "Depois")], hasMore: true });
+      const live = realtime();
+      const restore = geometry({ below: 2000, line: 0 });
+      try {
+        const onRead = vi.fn();
+        render(<TextChannel channel={channel} realtime={live.client} revision={1} self={me} focusId="5" readState={unread("5", 0)} onRead={onRead} />);
+        await screen.findByText("Depois");
+        expect(history).toHaveBeenCalledTimes(2);
+        let resolve: (page: { messages: ChatMessage[]; hasMore: boolean }) => void = () => {};
+        history.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+        await user.click(screen.getByRole("button", { name: "Ir para o final" }));
+        expect(history.mock.calls[2][1]).toEqual({});
+        // One that arrives meanwhile is not lost.
+        live.emit({ type: "message.created", message: chat("901", "Ao vivo") });
+        await act(async () => resolve({ messages: [chat("900", "Recente")], hasMore: true }));
+        expect(screen.getByText("Recente")).toBeVisible();
+        expect(screen.getByText("Ao vivo")).toBeVisible();
+        expect(screen.queryByText("Procurada")).not.toBeInTheDocument();
+        expect(onRead).toHaveBeenLastCalledWith("901", 0);
+      } finally { restore(); }
+    });
+
+    it("keeps the guide when the window had focus before the messages came", async () => {
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      vi.spyOn(api, "messages")
+        .mockResolvedValueOnce({ messages: [chat("5", "Última lida")], hasMore: false })
+        .mockResolvedValueOnce({ messages: [chat("6", "Nova"), chat("7", "Outra"), chat("8", "Mais uma")], hasMore: false });
+      const restore = geometry({ below: 900, line: 20 });
+      try {
+        render(<TextChannel channel={channel} realtime={realtime().client} revision={1} self={me} readState={unread("5")} onRead={vi.fn()} />);
+        expect(await screen.findByRole("button", { name: "3 novas mensagens" })).toBeVisible();
+      } finally { restore(); }
     });
 
     it("removes the divider when the user sends a message", async () => {

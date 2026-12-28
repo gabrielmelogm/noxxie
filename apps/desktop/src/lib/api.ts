@@ -195,6 +195,9 @@ export const api = {
   deleteAccount: () => request<void>("/me", { method: "DELETE" }),
   search: (q: string, before?: string, signal?: AbortSignal) =>
     request<SearchResults>(`/search?${new URLSearchParams(before ? { q, before } : { q })}`, { signal }),
+  /** The next page of the direct messages found, apart from the servers' ones. */
+  searchDirect: (q: string, beforeDirect: string, signal?: AbortSignal) =>
+    request<SearchResults>(`/search?${new URLSearchParams({ q, beforeDirect })}`, { signal }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   servers: (signal?: AbortSignal) => request<Server[]>("/servers", { signal }),
   createServer: (name: string) => request<Invite>("/servers", { method: "POST", body: { name } }),
