@@ -18,6 +18,9 @@ pub(crate) struct ReadView {
     last_read_id: String,
     /// Messages from other people after `last_read_id`, capped at 100.
     unread: i64,
+    /// The oldest of them, where the chat opens; null when there is none. With
+    /// no marker yet (`last_read_id` "0") nothing else tells where they start.
+    first_unread_id: Option<String>,
 }
 
 /// Read state of every text channel and conversation the user can see
@@ -42,16 +45,17 @@ pub(crate) async fn list(
                    FROM dm_channels d WHERE d.user_a = $1 OR d.user_b = $1
                )
                SELECT v.channel_id, v.server_id,
-                      COALESCE(r.last_read_message_id, 0) AS last_read, unread.n AS unread
+                      COALESCE(r.last_read_message_id, 0) AS last_read, unread.n AS unread, unread.first AS first_unread
                FROM visible v
                LEFT JOIN channel_reads r ON r.user_id = $1 AND r.channel_id = v.channel_id
                CROSS JOIN LATERAL (
-                   SELECT count(*) AS n FROM (
-                       SELECT 1 FROM messages msg
+                   SELECT count(*) AS n, min(capped.id) AS first FROM (
+                       SELECT msg.id FROM messages msg
                        WHERE msg.channel_id = v.channel_id
                          AND msg.id > COALESCE(r.last_read_message_id, 0)
                          AND msg.author_id IS DISTINCT FROM $1
                          AND (r.channel_id IS NOT NULL OR v.since IS NULL OR msg.created_at > v.since)
+                       ORDER BY msg.id
                        LIMIT $2
                    ) capped
                ) unread"#),
@@ -66,6 +70,9 @@ pub(crate) async fn list(
             server_id: row.try_get("", "server_id")?,
             last_read_id: last.to_string(),
             unread: row.try_get("", "unread")?,
+            first_unread_id: row
+                .try_get::<Option<i64>>("", "first_unread")?
+                .map(|id| id.to_string()),
         });
     }
     Ok(Json(reads))
@@ -83,6 +90,9 @@ pub(crate) struct MarkInput {
 pub(crate) struct Marked {
     channel_id: Uuid,
     last_read_id: String,
+    /// Messages from other people still after the marker, capped at 100: the
+    /// apps read a chat bit by bit, so one marker rarely clears it all.
+    unread: i64,
 }
 
 /// Marks a channel as read up to a message. The marker never moves back, so
@@ -124,14 +134,29 @@ pub(crate) async fn mark(
         .await?
         .ok_or_else(|| ApiError::internal("marcador de leitura não gravado"))?;
     let last: i64 = row.try_get("", "last_read_message_id")?;
+    let unread: i64 = state
+        .db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"SELECT count(*) AS n FROM (
+                   SELECT 1 FROM messages
+                   WHERE channel_id = $1 AND id > $2 AND author_id IS DISTINCT FROM $3
+                   LIMIT $4
+               ) capped"#,
+            [id.into(), last.into(), user.id.into(), UNREAD_CAP.into()],
+        ))
+        .await?
+        .ok_or_else(|| ApiError::internal("contagem de não lidas vazia"))?
+        .try_get("", "n")?;
     let marked = Marked {
         channel_id: id,
         last_read_id: last.to_string(),
+        unread,
     };
     // The user's other devices clear their badges too.
     state.realtime.publish_users(
         &HashSet::from([user.id]),
-        serde_json::json!({ "type": "read.updated", "channelId": id, "lastReadId": marked.last_read_id }),
+        serde_json::json!({ "type": "read.updated", "channelId": id, "lastReadId": marked.last_read_id, "unread": unread }),
     );
     Ok(Json(marked))
 }

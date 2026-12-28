@@ -763,3 +763,74 @@ async fn each_forward_counts_as_a_message_sent() {
     .await;
     assert_eq!(sent.0, StatusCode::TOO_MANY_REQUESTS);
 }
+
+/// Forwarding is one more way of writing: the server's own moderation holds
+/// in each destination, for the comment and for what is forwarded.
+#[tokio::test]
+#[ignore = "Requires TEST_DATABASE_URL pointing to a PostgreSQL test database"]
+async fn the_moderation_of_the_destination_holds() {
+    let w = world(|s| s).await;
+    let (ana, _) = register(&w.app, "Ana").await;
+    let (bia, bia_id) = register(&w.app, "Beatriz").await;
+    let strict = w.server("Rigoroso", &ana, &[&bia]).await;
+    let loose = w.server("Livre", &ana, &[&bia]).await;
+    let guarded = w.channel(&strict, &ana, "geral").await;
+    let open = w.channel(&loose, &ana, "geral").await;
+    let filter = json!({ "enabled": true, "words": ["otário"], "links": ["bit.ly"] });
+    w.ok(
+        "PUT",
+        &format!("/servers/{strict}/filter"),
+        &ana,
+        Some(filter),
+    )
+    .await;
+
+    let refused = |body: &Value, status: u16, says: &str| {
+        let result = &body["results"][0];
+        assert!(result["message"].is_null(), "{body}");
+        assert_eq!(result["status"], status, "{body}");
+        assert!(result["error"].as_str().unwrap().contains(says), "{body}");
+    };
+    // In the text, in a link, and in the comment; the other place gets it.
+    for (text, comment, says) in [
+        ("que OTARIO", "", "otário"),
+        ("veja https://go.bit.ly/x", "", "bit.ly"),
+        ("bom dia", "seu otário", "otário"),
+    ] {
+        let source = w.say(&bia, &open, text, &[]).await;
+        let (status, body) = w
+            .forward(&bia, (&open, &source), &[&guarded, &open], comment)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        refused(&body, 400, says);
+        assert!(body["results"][1]["message"].is_object(), "{body}");
+    }
+    assert_eq!(w.count(&guarded).await, 0);
+
+    // Editing the comment goes through the same filter.
+    let source = w.say(&bia, &open, "bom dia", &[]).await;
+    let sent = w.one(&bia, (&open, &source), &guarded, "oi").await;
+    let path = format!(
+        "/channels/{guarded}/messages/{}",
+        sent["id"].as_str().unwrap()
+    );
+    let edited = json!({ "content": "seu otário" });
+    let got = call(&w.app, "PATCH", &path, Some(&bia), Some(edited)).await;
+    assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
+    assert_eq!(got.1["code"], "server_filter");
+
+    // In a timeout: refused there, also forwarding from it, free elsewhere.
+    let timeout = json!({ "durationSeconds": 60, "reason": "Spam no geral" });
+    w.ok(
+        "PUT",
+        &format!("/servers/{strict}/timeouts/{bia_id}"),
+        &ana,
+        Some(timeout),
+    )
+    .await;
+    let (_, body) = w.forward(&bia, (&open, &source), &[&guarded], "").await;
+    refused(&body, 403, "castigo");
+    assert_eq!(w.count(&guarded).await, 1);
+    let copy = sent["id"].as_str().unwrap();
+    w.one(&bia, (&guarded, copy), &open, "").await;
+}

@@ -22,6 +22,8 @@ export default {
   permMuteMembersDescription: "Permite que os membros desliguem o microfone de pessoas com cargos abaixo do deles nas salas de voz, sem que elas possam religá-lo, e retirem esse silêncio.",
   permMoveMembers: "Mover membros",
   permMoveMembersDescription: "Permite que os membros movam pessoas com cargos abaixo do deles para outra sala de voz ou as desconectem da chamada.",
+  permTimeoutMembers: "Dar castigo",
+  permTimeoutMembersDescription: "Permite que os membros impeçam pessoas com cargos abaixo do deles de mandar mensagens, reagir e entrar nas salas de voz por um tempo, e encerrem esse castigo.",
 
   // Badges and the ban dialog
   owner: "Dono",

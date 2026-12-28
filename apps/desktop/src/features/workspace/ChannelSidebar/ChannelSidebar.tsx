@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { Bell, BellOff, ChevronDown, ChevronUp, HeadphoneOff, History, Lock, MessageSquareText, MicOff, Pencil, Plus, RefreshCw, Settings, ShieldOff, Trash2, UserPlus, Volume2, VolumeOff } from "lucide-react";
-import type { Channel, ChannelMute, MuteDuration, Server, VoiceParticipant } from "@noxxie/shared";
+import { ArrowDown, ArrowUp, Bell, BellOff, ChevronDown, ChevronUp, FolderPlus, HeadphoneOff, History, Lock, MessageSquareText, MicOff, Pencil, Plus, RefreshCw, Settings, ShieldOff, Trash2, UserPlus, Volume2, VolumeOff } from "lucide-react";
+import type { Channel, ChannelCategory, ChannelMove, ChannelMute, MuteDuration, Server, VoiceParticipant } from "@noxxie/shared";
+import { groupChannels } from "@/lib/channelOrder";
 import { muteEnd, mutedLabel, MUTE_DURATIONS, untilText } from "@/lib/mutes";
 import type { SpeakingSource, Voice, VoiceState } from "@/lib/voice";
 import { useSpeaking } from "@/hooks/useVoice";
 import { useUserMenu } from "@/features/profile/ProfileCard";
+import { CategoryHeader, useReorder } from "@/features/workspace/ChannelCategories";
 import { silencedLabel, useVoiceActions } from "@/features/voice/VoiceChannel";
 import { SEPARATOR, useContextMenu, type MenuEntry } from "@/shared/ContextMenu";
 import { Avatar, Badge, LiveTag, unreadLabel } from "@/shared/ui";
 import { lower, useT } from "@/i18n";
+import { categories as categoryTexts } from "@/locales/categories";
 import { common } from "@/locales/common";
 import { workspace } from "@/locales/workspace";
+import categoryStyles from "@/features/workspace/ChannelCategories/ChannelCategories.module.css";
 import styles from "./ChannelSidebar.module.css";
 
 /** Asks before deleting a channel, with its messages, for everyone. */
@@ -49,7 +53,8 @@ const ROOM_FACES = 4;
 
 const MUTE_LABELS = { "8h": "muteFor8h", "1d": "muteFor1d", "7d": "muteFor7d", forever: "muteForever" } as const;
 
-export function ChannelSidebar({ server, channels, channelId, unread = {}, participants, voiceState, calls, selfId, loading, error, onSelect, onJoin, onCreate, onEdit, onDelete, onInvite, onReload, onSettings, mutes = {}, onMute, onUnmute }: {
+export function ChannelSidebar({ server, channels, channelId, unread = {}, participants, voiceState, calls, selfId, loading, error, onSelect, onJoin, onCreate, onEdit, onDelete, onInvite, onReload, onSettings, mutes = {}, onMute, onUnmute,
+  categories = [], onCollapse, onMove, onCreateCategory, onEditCategory, onDeleteCategory }: {
   server: Server;
   channels: Channel[];
   channelId: string | null;
@@ -66,7 +71,7 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
   onSelect: (channel: Channel) => void;
   onJoin: (channel: Channel) => void;
   /** Absent without Gerenciar canais. */
-  onCreate?: (type: Channel["type"]) => void;
+  onCreate?: (type: Channel["type"], categoryId?: string) => void;
   /** Renames a channel (right-click menu); absent without Gerenciar canais. */
   onEdit?: (channel: Channel) => void;
   /** Deletes a channel (right-click menu); absent without Gerenciar canais. */
@@ -80,9 +85,18 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
   mutes?: Record<string, ChannelMute>;
   onMute?: (channel: Channel, duration: MuteDuration) => Promise<void>;
   onUnmute?: (channel: Channel) => Promise<void>;
+  /** The server's categories, in order. Without any, text channels and voice rooms have a list each. */
+  categories?: ChannelCategory[];
+  onCollapse?: (category: ChannelCategory, collapsed: boolean) => void;
+  /** These are absent without Gerenciar canais. */
+  onMove?: (move: ChannelMove) => void;
+  onCreateCategory?: () => void;
+  onEditCategory?: (category: ChannelCategory) => void;
+  onDeleteCategory?: (category: ChannelCategory) => void;
 }) {
   const t = useT(workspace);
   const tc = useT(common);
+  const tk = useT(categoryTexts);
   const text = channels.filter(item => item.type === "text");
   const voice = channels.filter(item => item.type === "voice");
   // The same volume and moderation entries as in the call's tiles.
@@ -116,9 +130,85 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
     {mutes[item.id] && <BellOff size={14} className={styles.mark} aria-label={mutedLabel(mutes[item.id])} />}
   </>;
 
+  const groups = groupChannels(channels, categories);
+  const grouped = categories.length > 0;
+  const reorder = useReorder({
+    groups,
+    rows: grouped
+      ? groups.flatMap(({ category, channels: inside }) => [...(category ? [{ id: category.id }] : []), ...(category?.collapsed ? [] : inside.map(c => ({ id: c.id })))])
+      : channels.map(c => ({ id: c.id, kind: c.type })),
+    onMove,
+  });
+  const openAdd = (event: ReactMouseEvent) => menu.open(event, tk("createMenu"), [
+    onCreate && { label: tk("createChannel"), icon: MessageSquareText, onSelect: () => onCreate("text") },
+    onCreateCategory && { label: tk("createCategory"), icon: FolderPlus, onSelect: onCreateCategory },
+  ]);
+  const openCategory = (event: ReactMouseEvent, category: ChannelCategory) => menu.open(event, tk("options", { name: category.name }), [
+    { text: category.name, kind: "heading" },
+    onEditCategory && { label: tk("editNameAndAccess"), icon: Pencil, onSelect: () => onEditCategory(category) },
+    onCreate && { label: tk("createInCategory"), icon: Plus, onSelect: () => onCreate("text", category.id) },
+    onCollapse && { label: category.collapsed ? tk("expandCategory") : tk("collapseCategory"), icon: ChevronDown, onSelect: () => onCollapse(category, !category.collapsed) },
+    SEPARATOR,
+    onMove && reorder.canStep(category.id, -1) && { label: tk("moveUp"), icon: ArrowUp, onSelect: () => reorder.step(category.id, -1) },
+    onMove && reorder.canStep(category.id, 1) && { label: tk("moveDown"), icon: ArrowDown, onSelect: () => reorder.step(category.id, 1) },
+    SEPARATOR,
+    onDeleteCategory && { label: tk("deleteCategory"), icon: Trash2, danger: true, onSelect: () => onDeleteCategory(category) },
+  ]);
+
+  const textRow = (item: Channel) => {
+    const selected = channelId === item.id;
+    // The open channel is being read: no badge there.
+    const count = selected ? 0 : unread[item.id] || 0;
+    const muted = !!mutes[item.id];
+    return reorder.row(item.id, item.name, <button className={`channel-item ${selected ? "selected" : ""} ${count ? "unread" : ""} ${muted ? styles.muted : ""}`} aria-pressed={selected} onClick={() => onSelect(item)}
+      onContextMenu={event => openMenu(event, item)} title={item.readOnly ? t("importingFromDiscord") : muted ? mutedLabel(mutes[item.id]) : undefined}>
+      {item.readOnly ? <History size={18} aria-label={t("importingFromDiscordIcon")} /> : <MessageSquareText size={18} />}<span>{item.name}</span>
+      {marks(item)}
+      <Badge count={count} label={unreadLabel(count)} />
+    </button>);
+  };
+
+  const roomRow = (item: Channel) => {
+    const here = connectedId === item.id;
+    const people = here ? voiceState.participants : participants[item.id] || [];
+    const live = people.some(p => p.screen);
+    const open = !!openRooms[item.id] && people.length > 0;
+    const listId = `room-people-${item.id}`;
+    const toggleLabel = open ? t("collapseRoom", { name: item.name }) : t("showRoomPeople", { name: item.name });
+    return reorder.row(item.id, item.name, <section aria-label={item.name} className={`${styles.roomCard} ${here ? styles.isHere : ""} ${channelId === item.id ? "selected" : ""} ${mutes[item.id] ? styles.muted : ""}`}
+      onContextMenu={event => openMenu(event, item)}>
+      <div className={styles.roomHead}>
+        <button className={styles.roomTitle} aria-pressed={channelId === item.id} onClick={() => onSelect(item)}><Volume2 size={17} /><span>{item.name}</span>{marks(item)}</button>
+        {/* In the user's own room the tag moves to the bottom row, beside the faces. */}
+        {live && !here && <LiveTag />}
+        {people.length > 0 && <button type="button" className={styles.roomToggle} aria-expanded={open} aria-controls={open ? listId : undefined}
+          aria-label={toggleLabel} title={toggleLabel} onClick={() => setOpenRooms(current => ({ ...current, [item.id]: !open }))}>
+          {people.length}{open ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+        </button>}
+      </div>
+      {open ? <>
+        <ul id={listId} className={styles.roomPeople} aria-label={t("roomPeople", { name: item.name })}>
+          {people.map(p => <RoomPerson key={p.peerId} person={p} room={item.name} self={p.user.id === selfId} speakers={calls}
+            localMuted={p.user.id !== selfId && !!voiceState.voiceVolumes[p.user.id]?.muted} actions={voiceActions.actionsFor(p, item, p.user.id === selfId)} />)}
+        </ul>
+        {!here && <button type="button" className={`button small full ${styles.roomJoin}`} aria-label={t("joinRoomNamed", { name: item.name })} onClick={() => onJoin(item)}>{t("joinRoom")}</button>}
+      </> : <div className={styles.roomMeta}>
+        {people.length > 0 && <span className="avatar-stack" aria-label={people.map(p => p.user.name).join(", ")}>
+          {people.slice(0, ROOM_FACES).map(p => <RoomFace key={p.peerId} person={p} speakers={calls}
+            localMuted={p.user.id !== selfId && !!voiceState.voiceVolumes[p.user.id]?.muted} />)}
+          {people.length > ROOM_FACES && <span className={`avatar avatar-xs ${styles.moreFaces}`} aria-hidden="true">+{people.length - ROOM_FACES}</span>}
+        </span>}
+        <span className={styles.roomCount}>{people.length ? "" : t("nobodyHere")}</span>
+        {!here && <button className="link-button" aria-label={t("joinRoomNamed", { name: item.name })} onClick={() => onJoin(item)}>{t("join")}</button>}
+        {live && here && <LiveTag />}
+      </div>}
+    </section>);
+  };
+
   return <aside className="sidebar" aria-label={t("serverChannels", { name: server.name })}>
     {menu.element}
     <div className="sidebar-title"><h2 title={server.name}>{server.name}</h2>
+      {onCreateCategory && <button className={`icon-button small ${categoryStyles.add}`} aria-haspopup="menu" aria-label={tk("createMenu")} title={tk("createMenu")} disabled={loading} onClick={openAdd}><Plus size={17} /></button>}
       {onSettings && <button className="icon-button small" aria-label={t("serverSettings")} title={t("serverSettings")} onClick={onSettings}><Settings size={17} /></button>}</div>
     {server.description && <p className={styles.serverDescription}>{server.description}</p>}
     {onInvite && <button className="button soft full" onClick={onInvite}><UserPlus size={16} />{t("invitePeople")}</button>}
@@ -127,61 +217,29 @@ export function ChannelSidebar({ server, channels, channelId, unread = {}, parti
     {!loading && !error && channels.length === 0 && <p className="sidebar-status">{onCreate ? t("createFirstChannelHint") : t("noChannelsYet")}</p>}
     {muteError && <p className="sidebar-status" role="alert">{muteError}</p>}
 
+    <div className={categoryStyles.list} ref={element => { reorder.root.current = element; }}>
+    {grouped ? <nav className="channel-list" aria-label={tk("channelList")}>
+      {groups.flatMap(({ category, channels: inside }) => [
+        category && reorder.row(category.id, category.name, <CategoryHeader category={category} count={inside.length}
+          unread={inside.some(c => c.id !== channelId && !mutes[c.id] && !!unread[c.id])} onToggle={() => onCollapse?.(category, !category.collapsed)}
+          onCreate={onCreate && (() => onCreate("text", category.id))} onMenu={onEditCategory && (event => openCategory(event, category))} />, categoryStyles.header),
+        category && !category.collapsed && !inside.length && onMove && <p key={`${category.id}-empty`} className={categoryStyles.empty}>{tk("empty")}</p>,
+        ...(category?.collapsed ? [] : inside.map(c => c.type === "voice" ? roomRow(c) : textRow(c))),
+      ])}
+    </nav> : <>
     <div className="section-heading"><span>{t("conversations")}</span>{onCreate && <button className="icon-button small" aria-label={t("createTextChannel")} title={t("createTextChannel")} disabled={loading} onClick={() => onCreate("text")}><Plus size={17} /></button>}</div>
     <nav className="channel-list" aria-label={t("textChannels")}>
-      {text.map(item => {
-        const selected = channelId === item.id;
-        // The open channel is being read: no badge there.
-        const count = selected ? 0 : unread[item.id] || 0;
-        const muted = !!mutes[item.id];
-        return <button key={item.id} className={`channel-item ${selected ? "selected" : ""} ${count ? "unread" : ""} ${muted ? styles.muted : ""}`} aria-pressed={selected} onClick={() => onSelect(item)}
-          onContextMenu={event => openMenu(event, item)} title={item.readOnly ? t("importingFromDiscord") : muted ? mutedLabel(mutes[item.id]) : undefined}>
-          {item.readOnly ? <History size={18} aria-label={t("importingFromDiscordIcon")} /> : <MessageSquareText size={18} />}<span>{item.name}</span>
-          {marks(item)}
-          <Badge count={count} label={unreadLabel(count)} />
-        </button>;
-      })}
+      {text.map(textRow)}
     </nav>
 
     <div className="section-heading"><span>{t("voiceRooms")}</span>{onCreate && <button className="icon-button small" aria-label={t("createVoiceChannel")} title={t("createVoiceChannel")} disabled={loading} onClick={() => onCreate("voice")}><Plus size={17} /></button>}</div>
     <nav className={styles.roomList} aria-label={t("voiceChannels")}>
-      {voice.map(item => {
-        const here = connectedId === item.id;
-        const people = here ? voiceState.participants : participants[item.id] || [];
-        const live = people.some(p => p.screen);
-        const open = !!openRooms[item.id] && people.length > 0;
-        const listId = `room-people-${item.id}`;
-        const toggleLabel = open ? t("collapseRoom", { name: item.name }) : t("showRoomPeople", { name: item.name });
-        return <section key={item.id} aria-label={item.name} className={`${styles.roomCard} ${here ? styles.isHere : ""} ${channelId === item.id ? "selected" : ""} ${mutes[item.id] ? styles.muted : ""}`}
-          onContextMenu={event => openMenu(event, item)}>
-          <div className={styles.roomHead}>
-            <button className={styles.roomTitle} aria-pressed={channelId === item.id} onClick={() => onSelect(item)}><Volume2 size={17} /><span>{item.name}</span>{marks(item)}</button>
-            {/* In the user's own room the tag moves to the bottom row, beside the faces. */}
-            {live && !here && <LiveTag />}
-            {people.length > 0 && <button type="button" className={styles.roomToggle} aria-expanded={open} aria-controls={open ? listId : undefined}
-              aria-label={toggleLabel} title={toggleLabel} onClick={() => setOpenRooms(current => ({ ...current, [item.id]: !open }))}>
-              {people.length}{open ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-            </button>}
-          </div>
-          {open ? <>
-            <ul id={listId} className={styles.roomPeople} aria-label={t("roomPeople", { name: item.name })}>
-              {people.map(p => <RoomPerson key={p.peerId} person={p} room={item.name} self={p.user.id === selfId} speakers={calls}
-                localMuted={p.user.id !== selfId && !!voiceState.voiceVolumes[p.user.id]?.muted} actions={voiceActions.actionsFor(p, item, p.user.id === selfId)} />)}
-            </ul>
-            {!here && <button type="button" className={`button small full ${styles.roomJoin}`} aria-label={t("joinRoomNamed", { name: item.name })} onClick={() => onJoin(item)}>{t("joinRoom")}</button>}
-          </> : <div className={styles.roomMeta}>
-            {people.length > 0 && <span className="avatar-stack" aria-label={people.map(p => p.user.name).join(", ")}>
-              {people.slice(0, ROOM_FACES).map(p => <RoomFace key={p.peerId} person={p} speakers={calls}
-                localMuted={p.user.id !== selfId && !!voiceState.voiceVolumes[p.user.id]?.muted} />)}
-              {people.length > ROOM_FACES && <span className={`avatar avatar-xs ${styles.moreFaces}`} aria-hidden="true">+{people.length - ROOM_FACES}</span>}
-            </span>}
-            <span className={styles.roomCount}>{people.length ? "" : t("nobodyHere")}</span>
-            {!here && <button className="link-button" aria-label={t("joinRoomNamed", { name: item.name })} onClick={() => onJoin(item)}>{t("join")}</button>}
-            {live && here && <LiveTag />}
-          </div>}
-        </section>;
-      })}
+      {voice.map(roomRow)}
     </nav>
+    </>}
+    {reorder.status}
+    </div>
+    {grouped && !onMove && <p className={categoryStyles.note}>{tk("memberNote")}</p>}
     {voiceActions.element}
   </aside>;
 }

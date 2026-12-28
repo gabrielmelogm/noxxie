@@ -447,6 +447,22 @@ export interface SearchResults {
   messages: MessageHit[];
   /** Pass as `before` for older messages; null on the last page. */
   nextCursor: string | null;
+  /** Messages of the user's own conversations. Absent on older servers. */
+  directMessages?: DirectMessageHit[];
+  /** Pass as `beforeDirect` for older direct messages; null on the last page. */
+  nextDirectCursor?: string | null;
+}
+
+/** A message found in a direct conversation. */
+export interface DirectMessageHit {
+  id: string;
+  channelId: string;
+  /** The other person of the conversation, whoever wrote the message. */
+  user: User;
+  author: User;
+  content: string;
+  createdAt: string;
+  mentions?: User[];
 }
 
 /** OAuth client IDs; null when that platform isn't configured on the server. */
@@ -561,6 +577,8 @@ export const PERMISSIONS = {
   muteMembers: 512,
   /** Move someone to another voice room, or take them out of the call. */
   moveMembers: 1024,
+  /** Keep someone from writing, reacting and joining voice rooms for a while ("castigo"). */
+  timeoutMembers: 2048,
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -575,6 +593,57 @@ export interface Role {
   position: number;
   permissions: number;
   everyone: boolean;
+}
+
+/** What a server does not want in its messages, on top of the filter that holds everywhere. */
+export interface ServerFilter {
+  enabled: boolean;
+  words: string[];
+  /** Sites, such as `site.com`. */
+  links: string[];
+  /** Roles and channels (ids) the filter leaves alone. */
+  roles: string[];
+  channels: string[];
+}
+
+export interface FilterMatch {
+  kind: "word" | "link";
+  /** The word or site of the list. */
+  term: string;
+}
+
+/** Seconds a timeout may last. */
+export const TIMEOUT_DURATIONS = [60, 300, 600, 3600, 86_400, 604_800] as const;
+export type TimeoutDuration = (typeof TIMEOUT_DURATIONS)[number];
+
+/** A timeout ("castigo") as the person under it sees it. */
+export interface OwnTimeout {
+  serverId: string;
+  serverName: string;
+  reason: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** A timeout as who can give them sees it. */
+export interface ServerTimeout {
+  id: string;
+  user: User;
+  /** Who gave it; null when the account is gone. */
+  by: User | null;
+  reason: string;
+  durationSeconds: number;
+  createdAt: string;
+  expiresAt: string;
+  /** Only when it was ended before its time. */
+  endedAt: string | null;
+  endedBy: User | null;
+}
+
+export interface ServerTimeouts {
+  active: ServerTimeout[];
+  /** The latest ones that ended, most recent first. */
+  history: ServerTimeout[];
 }
 
 /** Someone banned from a server. */
@@ -634,7 +703,33 @@ export interface Channel {
   private?: boolean;
   /** The user silenced it (only in the user's own channel list). */
   mute?: ChannelMute;
+  /**
+   * The category it is in, when the user sees that category: in the channel list and in
+   * `channel.created`. Absent in the list means none; absent in other events means unchanged.
+   */
+  categoryId?: string;
 }
+
+/** A group of a server's channels. The API lists them, and the channels, in the order to show. */
+export interface ChannelCategory {
+  id: string;
+  serverId: string;
+  name: string;
+  /** Seen only by the owner and the roles and people chosen for it; its channels follow that access. */
+  private: boolean;
+  /** How many people see it; only on private ones. */
+  people?: number;
+  /** The user keeps it closed, on all their devices. */
+  collapsed: boolean;
+}
+
+/**
+ * A change of place in a server's channel list. `beforeId` is what it goes before, null to go last;
+ * a channel's `categoryId` null takes it out of the categories.
+ */
+export type ChannelMove =
+  | { type: "channel"; id: string; categoryId: string | null; beforeId: string | null }
+  | { type: "category"; id: string; beforeId: string | null };
 
 /** A channel the user silenced: `until` null lasts until they turn it back on. */
 export interface ChannelMute {
@@ -878,6 +973,8 @@ export interface ReadState {
   lastReadId: string;
   /** Messages from other people after it, capped at 100. */
   unread: number;
+  /** The oldest unread message, or null. Absent on older servers and once the marker moves here. */
+  firstUnreadId?: string | null;
 }
 
 export interface VoiceParticipant {
@@ -960,7 +1057,8 @@ export type RealtimeEvent =
   | { type: "session.expired" }
   /** A new desktop version was released on these update channels. */
   | { type: "app.update"; version: string; channels: ("alpha" | "beta" | "stable")[] }
-  | { type: "error"; operation: string; message: string }
+  /** `code` tells apart what the app treats differently, such as `timed_out`. */
+  | { type: "error"; operation: string; message: string; code?: string; serverId?: string; expiresAt?: string; reason?: string }
   /** An administrator changed the remote configuration (plan limits): reload the account. */
   | { type: "config.updated" }
   /** The user's plan changed (Pro granted or taken): reload the account. */
@@ -972,6 +1070,10 @@ export type RealtimeEvent =
   | { type: "channel.deleted"; serverId: string; channelId: string }
   /** Who sees the server's private channels changed: reload its channel list. */
   | { type: "channels.changed"; serverId: string }
+  /** The server's categories, or the order of its channels, changed: reload both lists. */
+  | { type: "categories.changed"; serverId: string }
+  /** The user closed or opened a category, possibly on another device. */
+  | { type: "category.collapsed"; serverId: string; categoryId: string; collapsed: boolean }
   /** The user silenced a channel (`mute`) or turned it back on (null), possibly on another device. */
   | { type: "channel.mute"; serverId: string; channelId: string; mute: ChannelMute | null }
   /**
@@ -1028,7 +1130,7 @@ export type RealtimeEvent =
   /** Someone is typing; repeated every few seconds while they keep typing. */
   | { type: "typing"; channelId: string; user: User }
   /** The user read a channel, possibly on another device. */
-  | { type: "read.updated"; channelId: string; lastReadId: string }
+  | { type: "read.updated"; channelId: string; lastReadId: string; /** What is still unread after it; absent on older servers. */ unread?: number }
   /** A conversation with the user was started. */
   | { type: "dm.created"; conversation: DirectConversation }
   /** A friend request was sent, answered or removed: reload the friends list. */
@@ -1052,7 +1154,11 @@ export type RealtimeEvent =
   /** The user was banned from a server. */
   | { type: "server.banned"; serverId: string; serverName: string }
   /** The user left a server, possibly on another device. */
-  | { type: "server.left"; serverId: string; serverName: string };
+  | { type: "server.left"; serverId: string; serverName: string }
+  /** The user got a timeout in a server, or it was ended before its time (`timeout` null). */
+  | { type: "timeout.updated"; serverId: string; serverName: string; timeout: OwnTimeout | null }
+  /** Someone's timeout began or ended: only for who can give them, to reload the list. */
+  | { type: "timeouts.changed"; serverId: string };
 
 /** Why a call stopped ringing: the person joined, declined or did not answer, or the caller left the room. */
 export type VoiceRingEnd = "accepted" | "declined" | "timeout" | "cancelled";

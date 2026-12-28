@@ -588,6 +588,7 @@ pub(crate) async fn deliver(
 ) -> ApiResult<Json<MessageView>> {
     let channel = require_channel(&state.db, id, user.id, MESSAGES).await?;
     blocks::refuse_in(&state.db, &channel, user.id).await?;
+    moderation::refuse_in(&state.db, &channel, user.id, &input.content).await?;
     // New messages would land among the history still being imported.
     let importing = match channel.server_id {
         Some(server) if channel.source == "discord" => crate::discord::importing(&state.db, server)
@@ -872,6 +873,7 @@ pub(crate) async fn edit(
         return forward::reveal_one(&state.db, user.id, view).await;
     }
     blocks::refuse_in(&state.db, &channel, user.id).await?;
+    moderation::refuse_in(&state.db, &channel, user.id, content).await?;
     check_mentions(&state.db, &channel, user.id, content).await?;
     let before = link_preview::link_of(&state.web_url, &message.content);
     let link = link_preview::link_of(&state.web_url, content);
@@ -1047,6 +1049,7 @@ pub(crate) async fn react(
     if method == axum::http::Method::PUT {
         reject_system(&message)?;
         blocks::refuse_in(&state.db, &channel, user.id).await?;
+        moderation::refuse_in(&state.db, &channel, user.id, "").await?;
         let current = reactions_of(&state.db, vec![message.id])
             .await?
             .remove(&message.id)

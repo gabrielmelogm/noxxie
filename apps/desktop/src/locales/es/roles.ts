@@ -24,6 +24,8 @@ export default {
   permMuteMembersDescription: "Permite que los miembros apaguen el micrófono de personas con roles inferiores en las salas de voz, sin que puedan volver a encenderlo, y quiten ese silencio.",
   permMoveMembers: "Mover miembros",
   permMoveMembersDescription: "Permite que los miembros muevan a personas con roles inferiores a otra sala de voz o las desconecten de la llamada.",
+  permTimeoutMembers: "Dar castigo",
+  permTimeoutMembersDescription: "Permite que los miembros impidan a personas con roles por debajo del suyo enviar mensajes, reaccionar y entrar en las salas de voz por un tiempo, y terminen ese castigo.",
 
   owner: "Propietario",
   ownerTooltip: "Propietario del servidor",

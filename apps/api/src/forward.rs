@@ -808,7 +808,7 @@ pub(crate) async fn send(
         .await;
         let (message, error, status) = match sent {
             Ok(Json(message)) => (Some(Box::new(message)), None, None),
-            Err(ApiError(status, error)) => (None, Some(error), Some(status.as_u16())),
+            Err(ApiError(status, error)) => (None, Some(error.text), Some(status.as_u16())),
         };
         results.push(Outcome {
             channel_id: destination.channel_id,

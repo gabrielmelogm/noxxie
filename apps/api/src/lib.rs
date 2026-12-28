@@ -6,6 +6,7 @@ pub mod apple;
 mod avatar;
 mod blocks;
 pub mod bucket_plan;
+mod categories;
 mod content_filter;
 pub mod discord;
 mod dms;
@@ -21,6 +22,7 @@ pub mod link_preview;
 mod members;
 mod messages;
 pub mod migration;
+mod moderation;
 mod mutes;
 pub mod observability;
 mod overview;
@@ -346,6 +348,23 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         )
         .route("/me/terms", post(terms::accept))
         .route("/me/export", get(account::export))
+        .route("/me/timeouts", get(moderation::timeouts::mine))
+        .route(
+            "/servers/{id}/filter",
+            get(moderation::filter::get)
+                .put(moderation::filter::save)
+                .layer(DefaultBodyLimit::max(moderation::filter::MAX_BYTES)),
+        )
+        .route(
+            "/servers/{id}/filter/test",
+            post(moderation::filter::test)
+                .layer(DefaultBodyLimit::max(moderation::filter::MAX_BYTES)),
+        )
+        .route("/servers/{id}/timeouts", get(moderation::timeouts::list))
+        .route(
+            "/servers/{id}/timeouts/{user}",
+            axum::routing::put(moderation::timeouts::give).delete(moderation::timeouts::lift),
+        )
         .route("/me/pro/trial", post(admin::start_trial))
         .route("/config", get(admin::config))
         .route("/admin/overview", get(overview::overview))
@@ -414,6 +433,20 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route(
             "/channels/{id}",
             axum::routing::patch(update_channel).delete(remove_channel),
+        )
+        .route(
+            "/servers/{id}/categories",
+            get(categories::list).post(categories::create),
+        )
+        .route("/servers/{id}/channels/move", post(categories::reorder))
+        .route(
+            "/categories/{id}",
+            axum::routing::patch(categories::update).delete(categories::remove),
+        )
+        .route("/categories/{id}/access", get(categories::access))
+        .route(
+            "/categories/{id}/collapse",
+            axum::routing::put(categories::collapse).delete(categories::collapse),
         )
         .route("/invites/{code}", get(invites::preview))
         .route("/invites/{code}/join", post(join_invite))
@@ -593,12 +626,88 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
 }
 
 #[derive(Debug)]
-struct ApiError(StatusCode, String);
+struct ApiError(StatusCode, Refusal);
+
+/// What an error tells the person and, for the few the apps act on, a code
+/// with its details. It reads as its text.
+#[derive(Debug)]
+struct Refusal {
+    text: String,
+    code: Option<Box<(&'static str, serde_json::Value)>>,
+}
+
+impl Refusal {
+    /// The JSON of the answer, with the text under `key`: `code` and the
+    /// details (an object) only when there are any.
+    fn json(&self, key: &str) -> serde_json::Value {
+        let mut body = serde_json::Map::new();
+        if let Some((code, details)) = self.code.as_deref() {
+            if let Some(details) = details.as_object() {
+                body.extend(details.clone());
+            }
+            body.insert("code".into(), (*code).into());
+        }
+        body.insert(key.into(), self.text.clone().into());
+        body.into()
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(text: String) -> Self {
+        Self { text, code: None }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+impl PartialEq<&str> for Refusal {
+    fn eq(&self, other: &&str) -> bool {
+        self.text == *other
+    }
+}
+
+impl From<Refusal> for String {
+    fn from(refusal: Refusal) -> Self {
+        refusal.text
+    }
+}
+
+impl std::ops::Deref for Refusal {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
 type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     fn bad(message: &str) -> Self {
         Self(StatusCode::BAD_REQUEST, message.into())
+    }
+    /// An error the apps tell apart by its code; `details` is an object.
+    fn coded(
+        status: StatusCode,
+        message: String,
+        code: &'static str,
+        details: serde_json::Value,
+    ) -> Self {
+        Self(
+            status,
+            Refusal {
+                text: message,
+                code: Some(Box::new((code, details))),
+            },
+        )
     }
     fn unauthorized() -> Self {
         Self(
@@ -636,7 +745,7 @@ impl From<DbErr> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+        (self.0, Json(self.1.json("error"))).into_response()
     }
 }
 
@@ -1330,6 +1439,10 @@ struct ChannelView {
     read_only: bool,
     /// Seen only by the owner and the roles and people chosen for it.
     private: bool,
+    /// Its category, when the user sees it: in the channel list and when the
+    /// channel is created. Absent in other events, where it did not change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category_id: Option<Uuid>,
     /// The user silenced it: only in the user's own channel list.
     #[serde(skip_serializing_if = "Option::is_none")]
     mute: Option<mutes::MuteState>,
@@ -1344,6 +1457,7 @@ impl From<channel::Model> for ChannelView {
             source: c.source,
             read_only: false,
             private: c.private,
+            category_id: None,
             mute: None,
         }
     }
@@ -1356,16 +1470,7 @@ async fn list_channels(
 ) -> ApiResult<Json<Vec<ChannelView>>> {
     require_member(&state.db, id, user.id).await?;
     // Private channels the user doesn't see are not there at all.
-    let hidden = privacy::hidden(&state.db, id, user.id).await?;
-    let channels: Vec<_> = channel::Entity::find()
-        .filter(channel::Column::ServerId.eq(id))
-        .order_by_asc(channel::Column::CreatedAt)
-        .order_by_asc(channel::Column::Id)
-        .all(&state.db)
-        .await?
-        .into_iter()
-        .filter(|c| !hidden.contains(&c.id))
-        .collect();
+    let channels = categories::channels_for(&state.db, id, user.id).await?;
     let importing = discord::importing(&state.db, id).await?;
     let mut muted = mutes::of(&state.db, user.id, channels.iter().map(|c| c.id)).await?;
     Ok(Json(
@@ -1374,6 +1479,7 @@ async fn list_channels(
             .map(|c| ChannelView {
                 read_only: importing.contains(&c.id),
                 mute: muted.remove(&c.id),
+                category_id: c.category_id,
                 ..c.into()
             })
             .collect(),
@@ -1399,7 +1505,15 @@ async fn create_channel(
         access.members.push(user.id);
     }
     let tx = state.db.begin().await?;
-    let access = privacy::validate(&tx, id, access).await?;
+    // A private category's channels follow its access.
+    let inherited = match input.category_id {
+        Some(category) => categories::for_new_channel(&tx, id, category, user.id).await?,
+        None => None,
+    };
+    let access = match inherited {
+        Some(access) => access,
+        None => privacy::validate(&tx, id, access).await?,
+    };
     let channel = channel::ActiveModel {
         id: Set(Uuid::new_v4()),
         server_id: Set(Some(id)),
@@ -1409,6 +1523,8 @@ async fn create_channel(
         created_at: Set(Utc::now()),
         source: Set("local".into()),
         private: Set(false),
+        category_id: Set(input.category_id),
+        ..Default::default()
     }
     .insert(&tx)
     .await?;
@@ -1420,7 +1536,12 @@ async fn create_channel(
         private: access.private,
         ..channel
     };
-    let view = ChannelView::from(channel.clone());
+    // Whoever sees the channel sees its category: it is public, or both have
+    // the same access.
+    let view = ChannelView {
+        category_id: channel.category_id,
+        ..channel.clone().into()
+    };
     privacy::publish(
         &state,
         id,
@@ -1538,6 +1659,10 @@ struct ChannelInput {
     roles: Vec<Uuid>,
     #[serde(default)]
     members: Vec<Uuid>,
+    /// The category it goes in, last. A private one decides who sees it,
+    /// whatever is asked for here.
+    #[serde(default, rename = "categoryId")]
+    category_id: Option<Uuid>,
 }
 
 /// Channels that hold messages: text channels, direct messages and the room

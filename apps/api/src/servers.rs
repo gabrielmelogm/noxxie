@@ -458,16 +458,10 @@ async fn general_channel(
     server: Uuid,
 ) -> ApiResult<Option<channel::Model>> {
     let importing = crate::discord::importing(&state.db, server).await?;
-    Ok(channel::Entity::find()
-        .filter(channel::Column::ServerId.eq(server))
-        .filter(channel::Column::Kind.eq("text"))
-        .filter(channel::Column::Private.eq(false))
-        .order_by_asc(channel::Column::CreatedAt)
-        .order_by_asc(channel::Column::Id)
-        .all(tx)
+    Ok(crate::categories::ordered(tx, server)
         .await?
         .into_iter()
-        .find(|c| !importing.contains(&c.id)))
+        .find(|c| c.kind == "text" && !c.private && !importing.contains(&c.id)))
 }
 
 /// Whether this person is banned from the server.

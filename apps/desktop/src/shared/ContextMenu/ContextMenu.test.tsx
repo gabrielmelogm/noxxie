@@ -126,7 +126,7 @@ describe("user menu", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "Ana Souza" }));
     expect(screen.getByRole("menu", { name: "Ações de Ana Souza" })).toBeInTheDocument();
     expect(screen.getAllByRole("menuitem").map(item => item.textContent))
-      .toEqual(["Exibir perfil", "Enviar pedido de amizade", "Enviar mensagem direta", "Bloquear", "Banir usuário", "Denunciar pessoa"]);
+      .toEqual(["Exibir perfil", "Enviar pedido de amizade", "Enviar mensagem direta", "Bloquear", "Dar castigo", "Banir usuário", "Denunciar pessoa"]);
     await user.click(screen.getByRole("menuitem", { name: "Enviar pedido de amizade" }));
     expect(state.add).toHaveBeenCalledWith(ana.id);
 

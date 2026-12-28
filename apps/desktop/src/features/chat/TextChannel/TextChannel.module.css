@@ -18,6 +18,12 @@
 .unread-bar button:hover, .unread-bar button:focus-visible { background: rgb(255 255 255 / .16); }
 .unread-jump { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .unread-mark { flex-shrink: 0; font-weight: 700 !important; }
+/* Over the end of the list: the guide to what came below, and the way back to the newest message. */
+.scroll-tools { position: relative; z-index: 5; flex: none; height: 0; }
+.unread-below { position: absolute; left: 50%; bottom: 12px; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border: 0; border-radius: var(--radius-full); background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-md); font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; transform: translateX(-50%); }
+.unread-below:hover { background: var(--brand-hover); }
+.jump-to-end { position: absolute; right: 20px; bottom: 12px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius-full); background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-md), 0 0 0 1px var(--line); cursor: pointer; }
+.jump-to-end:hover { background: var(--fill-hover); }
 .chat-message { display: flex; gap: 14px; margin-top: 12px; padding: 6px 12px; border-radius: var(--radius-md); }
 .chat-message.grouped { margin-top: 0; padding-top: 2px; }
 .chat-message:hover { background: var(--surface-sunken); }
@@ -33,6 +39,9 @@
 .composer { margin: 0 32px 112px; padding: 8px; border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--shadow-md), 0 0 0 1px var(--line); }
 .composer textarea { min-height: 52px; max-height: 200px; resize: none; border-radius: var(--radius-md); }
 .composer textarea::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* The server's filter refused what is still written here. */
+.composer.refused textarea { box-shadow: 0 0 0 2px var(--danger); }
+.composer.room-notice { margin: 0 12px 12px; }
 /* Direct messages float in a window, away from the dock: the composer sits near its bottom. */
 .dm-composer { margin-bottom: 16px; }
 .composer-actions { display: flex; align-items: center; gap: 4px; padding: 6px 4px 0; }

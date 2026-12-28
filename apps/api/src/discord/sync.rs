@@ -253,7 +253,7 @@ async fn copy_media(state: &AppState, discord: &Discord, attachments: &mut [Atta
                 &bytes,
             )
             .await
-            .map_err(|e| e.1),
+            .map_err(|e| e.1.text),
             Err(error) => Err(error),
         };
         match copied {
