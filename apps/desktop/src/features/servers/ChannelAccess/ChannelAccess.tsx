@@ -10,6 +10,11 @@ import styles from "./ChannelAccess.module.css";
 /** Most roles and people a private channel lists (the API refuses more). */
 export const MAX_ACCESS = 250;
 
+export function sameAccess(a: ChannelAccess, b: ChannelAccess) {
+  const same = (x: string[], y: string[]) => x.length === y.length && x.every(id => y.includes(id));
+  return a.private === b.private && (!a.private || (same(a.roles, b.roles) && same(a.members, b.members)));
+}
+
 /** Who sees a channel with this access: the owner, the people chosen and whoever has one of the roles. */
 export function audienceOf(access: ChannelAccess, members: ServerMember[], creatorId?: string) {
   if (!access.private) return members.length;
@@ -23,7 +28,7 @@ export function audienceOf(access: ChannelAccess, members: ServerMember[], creat
  * chosen. The owner always has access; `creatorId`, creating the channel,
  * keeps it too.
  */
-export function ChannelAccessFields({ value, onChange, members, roles, creatorId, disabled }: {
+export function ChannelAccessFields({ value, onChange, members, roles, creatorId, disabled, texts }: {
   value: ChannelAccess;
   onChange: (value: ChannelAccess) => void;
   members: ServerMember[];
@@ -31,6 +36,8 @@ export function ChannelAccessFields({ value, onChange, members, roles, creatorId
   /** Who is creating the channel: the API gives them access. */
   creatorId?: string;
   disabled?: boolean;
+  /** Its words, when it isn't about a channel (a category). */
+  texts?: { public: string; publicHint: string; private: string; privateHint: string; audience: (count: number) => string };
 }) {
   const t = useT(servers);
   const [query, setQuery] = useState("");
@@ -48,11 +55,11 @@ export function ChannelAccessFields({ value, onChange, members, roles, creatorId
     <fieldset className={styles.visibility} disabled={disabled}><legend className="field-label">{t("whoCanSee")}</legend>
       <label className={!value.private ? "checked" : ""}>
         <input type="radio" name="channel-visibility" checked={!value.private} onChange={() => onChange({ ...value, private: false })} />
-        <Users size={18} aria-hidden="true" /><span><strong>{t("publicChannel")}</strong><small>{t("publicChannelHint")}</small></span>
+        <Users size={18} aria-hidden="true" /><span><strong>{texts?.public ?? t("publicChannel")}</strong><small>{texts?.publicHint ?? t("publicChannelHint")}</small></span>
       </label>
       <label className={value.private ? "checked" : ""}>
         <input type="radio" name="channel-visibility" checked={value.private} onChange={() => onChange({ ...value, private: true })} />
-        <Lock size={18} aria-hidden="true" /><span><strong>{t("privateChannel")}</strong><small>{t("privateChannelHint")}</small></span>
+        <Lock size={18} aria-hidden="true" /><span><strong>{texts?.private ?? t("privateChannel")}</strong><small>{texts?.privateHint ?? t("privateChannelHint")}</small></span>
       </label>
     </fieldset>
     {value.private && <>
@@ -80,7 +87,7 @@ export function ChannelAccessFields({ value, onChange, members, roles, creatorId
           {!shown.length && <li className="field-help">{t("noPeopleFound")}</li>}
         </ul>
       </fieldset>
-      <p className={styles.audience} role="status"><Lock size={14} aria-hidden="true" />{t("privateAudience", { count })}</p>
+      <p className={styles.audience} role="status"><Lock size={14} aria-hidden="true" />{texts?.audience(count) ?? t("privateAudience", { count })}</p>
     </>}
   </>;
 }

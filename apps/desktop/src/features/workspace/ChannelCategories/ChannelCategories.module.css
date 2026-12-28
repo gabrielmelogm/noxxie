@@ -1,0 +1,50 @@
+/* The whole list, spaced as the sidebar around it. */
+.list { display: flex; flex: none; flex-direction: column; gap: 6px; }
+
+.list > nav:first-child { margin-top: 8px; }
+
+/* A row of the channel list, with the handle that moves it in the margin. */
+.row { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--radius-md); }
+.row > :global(.channel-item), .row > section { flex: 1; min-width: 0; }
+.movable { padding-left: 8px; }
+.grip { position: absolute; left: -10px; top: 50%; display: grid; place-items: center; width: 18px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-subtle); cursor: grab; touch-action: none; opacity: 0; transform: translateY(-50%); }
+.grip:active { cursor: grabbing; }
+.row:hover > .grip, .row:focus-within > .grip, .grip:focus-visible { opacity: 1; }
+.grip:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dragged { opacity: .4; }
+.before::before, .after::after { content: ""; position: absolute; right: 0; left: 8px; z-index: 1; height: 3px; border-radius: 2px; background: var(--brand); pointer-events: none; }
+.before::before { top: -3px; }
+.after::after { bottom: -3px; }
+
+.header { margin-top: 12px; }
+.title { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; height: 32px; padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font: inherit; text-align: left; cursor: pointer; }
+.title:hover { color: var(--ink); }
+.title:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.title svg { flex: none; transition: transform .15s; }
+.closed { transform: rotate(-90deg); }
+.name { min-width: 0; overflow: hidden; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+.meta { flex: none; margin-left: 4px; color: var(--ink-subtle); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.unread { flex: none; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--ink); }
+.tools { display: flex; flex: none; opacity: 0; }
+.row:hover > .tools, .row:focus-within > .tools { opacity: 1; }
+/* Nothing hovers on a touch screen. */
+@media (hover: none) {
+  .grip, .tools { opacity: 1; }
+}
+/* Beside the settings button. */
+.add { flex: none; margin-left: auto; }
+.empty { margin: 2px 0 0 26px; color: var(--ink-subtle); font-size: 12px; }
+.hint { position: sticky; bottom: 0; z-index: 2; margin: 8px 0 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--brand-soft); color: var(--brand-text); font-size: 12px; font-weight: 700; }
+.note { margin: auto 4px 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--fill); color: var(--ink-muted); font-size: 12px; line-height: 1.4; }
+
+/* What happens to the channels of a deleted category. */
+.names { overflow-wrap: anywhere; }
+.choices { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.choices label { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 2px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
+.choices label.chosen { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 8%, transparent); }
+.choices label.dangerous.chosen { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.choices input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--brand); }
+.choices .dangerous input { accent-color: var(--danger); }
+.choices span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.choices small { color: var(--ink-subtle); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .title svg { transition: none; } }

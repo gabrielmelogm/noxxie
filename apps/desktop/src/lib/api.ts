@@ -1,6 +1,6 @@
 import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
-  Activity, AdminConfig, AdminOverview, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
+  Activity, AdminConfig, AdminOverview, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelCategory, ChannelMove, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
   Friends, LinkPreview, MessagePage, Plans, Pricing, ProfileUpdate, ProSource, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Report, ReportActions, ReportReason, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
@@ -242,8 +242,23 @@ export const api = {
   unban: (serverId: string, userId: string) => request<void>(`/servers/${serverId}/bans/${userId}`, { method: "DELETE" }),
   channels: (serverId: string, signal?: AbortSignal) => request<Channel[]>(`/servers/${serverId}/channels`, { signal }),
   /** `access`: a private channel, seen by the owner, these roles and people (and whoever creates it). */
-  createChannel: (serverId: string, name: string, type: Channel["type"] = "text", access?: Omit<ChannelAccess, "private">) =>
-    request<Channel>(`/servers/${serverId}/channels`, { method: "POST", body: { name, type, ...(access ? { private: true, ...access } : {}) } }),
+  createChannel: (serverId: string, name: string, type: Channel["type"] = "text", access?: Omit<ChannelAccess, "private">, categoryId?: string) =>
+    request<Channel>(`/servers/${serverId}/channels`, { method: "POST", body: { name, type, ...(access ? { private: true, ...access } : {}), ...(categoryId ? { categoryId } : {}) } }),
+  /** The categories the user sees, in order. */
+  categories: (serverId: string, signal?: AbortSignal) => request<ChannelCategory[]>(`/servers/${serverId}/categories`, { signal }),
+  createCategory: (serverId: string, name: string, access: ChannelAccess) =>
+    request<ChannelCategory>(`/servers/${serverId}/categories`, { method: "POST", body: { name, ...access } }),
+  /** Only what is sent changes; a new access also goes to the category's channels. */
+  updateCategory: (categoryId: string, changes: { name?: string; access?: ChannelAccess }) =>
+    request<ChannelCategory>(`/categories/${categoryId}`, { method: "PATCH", body: changes }),
+  categoryAccess: (categoryId: string, signal?: AbortSignal) => request<ChannelAccess>(`/categories/${categoryId}/access`, { signal }),
+  /** Deletes the category; its channels stay without one, or go with it. */
+  deleteCategory: (categoryId: string, channels: "keep" | "delete") =>
+    request<void>(`/categories/${categoryId}?channels=${channels}`, { method: "DELETE" }),
+  /** Closes or opens a category for the user, on all their devices. */
+  collapseCategory: (categoryId: string, collapsed: boolean) =>
+    request<void>(`/categories/${categoryId}/collapse`, { method: collapsed ? "PUT" : "DELETE" }),
+  moveChannel: (serverId: string, move: ChannelMove) => request<void>(`/servers/${serverId}/channels/move`, { method: "POST", body: move }),
   /** Who sees the channel; anyone who sees it may ask. */
   channelAccess: (channelId: string, signal?: AbortSignal) => request<ChannelAccess>(`/channels/${channelId}/access`, { signal }),
   /** Makes the channel private or public and chooses who sees it (Gerenciar canais). */
