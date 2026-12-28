@@ -155,6 +155,10 @@ pub(crate) struct MessageView {
     /// sent the message without the preview.
     #[serde(skip_serializing_if = "Option::is_none")]
     link_preview: Option<link_preview::LinkPreview>,
+    /// Present on a forwarded message, whose `content` and `attachments` are
+    /// then only for apps that don't know this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) forwarded: Option<forward::Forwarded>,
 }
 
 /// What stays in place of a message the moderation removed.
@@ -286,6 +290,7 @@ pub(crate) struct Views {
     reactions: HashMap<i64, Vec<ReactionView>>,
     replied: HashMap<i64, message::Model>,
     previews: HashMap<Uuid, entities::link_preview::Model>,
+    forwards: forward::Forwards,
 }
 
 impl Views {
@@ -302,11 +307,16 @@ impl Views {
                 .map(|m| (m.id, m))
                 .collect()
         };
+        let forwards = forward::Forwards::load(db, rows).await?;
         let shown = || rows.iter().chain(replied.values());
         let authors = Authors::load(
             db,
-            shown().map(|m| (m.author_id, m.discord_author.as_ref())),
-            shown().flat_map(|m| mentioned(&m.content)),
+            shown()
+                .map(|m| (m.author_id, m.discord_author.as_ref()))
+                .chain(forwards.authors()),
+            shown()
+                .flat_map(|m| mentioned(&m.content))
+                .chain(forwards.mentioned()),
         )
         .await?;
         let reactions = reactions_of(db, rows.iter().map(|m| m.id).collect()).await?;
@@ -316,6 +326,7 @@ impl Views {
             reactions,
             replied,
             previews,
+            forwards,
         })
     }
 
@@ -352,6 +363,7 @@ impl Views {
     pub(crate) fn view(&mut self, m: message::Model) -> Option<MessageView> {
         let author = self.authors.get(m.author_id, m.discord_author.as_ref())?;
         let mentions = self.authors.mentions(&m.content);
+        let forwarded = self.forwards.view(&m, &self.authors);
         let reactions = self.reactions.remove(&m.id).unwrap_or_default();
         let reply_to = m.reply_to.map(|id| self.reply(m.channel_id, id));
         let link_preview = m.link_url.as_deref().and_then(|url| {
@@ -367,7 +379,10 @@ impl Views {
             created_at: m.created_at,
             edited_at: m.edited_at,
             discord_id: m.discord_id,
-            attachments: serde_json::from_value(m.attachments).unwrap_or_default(),
+            attachments: match &forwarded {
+                Some(forwarded) => forwarded.shown.attachments.clone(),
+                None => serde_json::from_value(m.attachments).unwrap_or_default(),
+            },
             mentions,
             reactions,
             reply_to,
@@ -375,6 +390,7 @@ impl Views {
             kind: (m.kind != TEXT).then_some(m.kind),
             moderated: m.moderated,
             link_preview,
+            forwarded,
         })
     }
 }
@@ -511,7 +527,8 @@ pub(crate) async fn list(
         rows.reverse();
     }
     let mut views = Views::load(&state.db, &rows).await?;
-    let messages = rows.into_iter().filter_map(|m| views.view(m)).collect();
+    let mut messages: Vec<_> = rows.into_iter().filter_map(|m| views.view(m)).collect();
+    forward::reveal(&state.db, user.id, &mut messages).await?;
     Ok(Json(Page { messages, has_more }))
 }
 
@@ -533,6 +550,20 @@ pub(crate) struct SendMessage {
     link_preview: bool,
 }
 
+impl SendMessage {
+    /// Only a text.
+    pub(crate) fn text(client_id: Uuid, content: String, link_preview: bool) -> Self {
+        Self {
+            client_id,
+            content,
+            gif: None,
+            files: Vec::new(),
+            reply_to: None,
+            link_preview,
+        }
+    }
+}
+
 fn shown() -> bool {
     true
 }
@@ -542,6 +573,18 @@ pub(crate) async fn send(
     Extension(user): Extension<UserView>,
     Path(id): Path<Uuid>,
     Json(input): Json<SendMessage>,
+) -> ApiResult<Json<MessageView>> {
+    deliver(state, user, id, input, None).await
+}
+
+/// Sends a message to a channel, with every check of one. `forward` is what
+/// a forwarded message carries; its `input` has the whole text to check.
+pub(crate) async fn deliver(
+    state: AppState,
+    user: UserView,
+    id: Uuid,
+    input: SendMessage,
+    forward: Option<forward::Forward>,
 ) -> ApiResult<Json<MessageView>> {
     let channel = require_channel(&state.db, id, user.id, MESSAGES).await?;
     blocks::refuse_in(&state.db, &channel, user.id).await?;
@@ -568,8 +611,13 @@ pub(crate) async fn send(
     if let Some(gif) = input.gif {
         attachments.push(Attachment::gif(gif.validate()?));
     }
-    check_content(content, !attachments.is_empty())?;
+    match &forward {
+        None => check_content(content, !attachments.is_empty())?,
+        Some(forward) => forward.check()?,
+    }
     check_mentions(&state.db, &channel, user.id, content).await?;
+    let stored = forward.as_ref().map(|forward| forward.text());
+    let content = stored.as_deref().unwrap_or(content);
     let reply_to = match input.reply_to.as_deref() {
         Some(original) => Some(answered(&state.db, id, original).await?),
         None => None,
@@ -593,11 +641,15 @@ pub(crate) async fn send(
     // The app sent it again (it missed the answer): the phones already know.
     let repeated = existing.is_some();
     let row = if let Some(existing) = existing {
-        if existing.channel_id != id
-            || existing.content != content
-            || existing.attachments != attachments
-            || existing.reply_to != reply_to
-        {
+        let same = match &forward {
+            None => {
+                existing.content == content
+                    && existing.attachments == attachments
+                    && existing.reply_to == reply_to
+            }
+            Some(forward) => forward.repeats(&tx, &existing).await?,
+        };
+        if existing.channel_id != id || !same {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 "Identificador de envio já utilizado.".into(),
@@ -605,7 +657,7 @@ pub(crate) async fn send(
         }
         existing
     } else {
-        message::ActiveModel {
+        let row = message::ActiveModel {
             channel_id: Set(id),
             author_id: Set(Some(user.id)),
             client_id: Set(input.client_id),
@@ -618,7 +670,11 @@ pub(crate) async fn send(
             ..Default::default()
         }
         .insert(&tx)
-        .await?
+        .await?;
+        if let Some(forward) = &forward {
+            forward.store(&tx, row.id).await?;
+        }
+        row
     };
     tx.commit().await?;
     let view = view_one(&state.db, row.clone()).await?;
@@ -627,9 +683,10 @@ pub(crate) async fn send(
         // with the names a notification needs.
         Some(server) => publish_to_members(&state, server, &channel, &view).await?,
         None => {
-            dms::publish(
+            forward::publish(
                 &state,
                 &channel,
+                &view,
                 serde_json::json!({ "type": "message.created", "message": view }),
             )
             .await?
@@ -640,7 +697,7 @@ pub(crate) async fn send(
         // After everyone has the message, so its update finds it.
         link_preview::complete(&state, &channel, &row);
     }
-    Ok(Json(view))
+    forward::reveal_one(&state.db, user.id, view).await
 }
 
 /// The id of the message a reply answers, which must be in the same channel.
@@ -672,16 +729,18 @@ pub(crate) async fn publish_to_members(
         Some(audience) => audience,
         None => crate::servers::member_ids(&state.db, server).await?,
     };
-    state.realtime.publish_users(
+    forward::publish_to(
+        state,
         &members,
+        view,
         serde_json::json!({
             "type": "message.created", "message": view,
             "serverId": server, "serverName": server_name, "channelName": channel.name,
             // Room chat of a voice channel: clients keep it out of unread badges.
             "channelType": channel.kind
         }),
-    );
-    Ok(())
+    )
+    .await
 }
 
 fn check_content(content: &str, attachments: bool) -> ApiResult<()> {
@@ -801,13 +860,17 @@ pub(crate) async fn edit(
     let (channel, message) = own_message(&state, &user, channel, id).await?;
     reject_system(&message)?;
     let content = input.content.trim();
+    // Of a forwarded message only the comment changes.
+    let forwarded = forward::edited(&state.db, &message, content).await?;
+    let content = forwarded.as_deref().unwrap_or(content);
     let attachments = message
         .attachments
         .as_array()
         .is_some_and(|a| !a.is_empty());
     check_content(content, attachments)?;
     if content == message.content {
-        return Ok(Json(view_one(&state.db, message).await?));
+        let view = view_one(&state.db, message).await?;
+        return forward::reveal_one(&state.db, user.id, view).await;
     }
     blocks::refuse_in(&state.db, &channel, user.id).await?;
     moderation::refuse_in(&state.db, &channel, user.id, content).await?;
@@ -817,6 +880,7 @@ pub(crate) async fn edit(
     // Who sent the link without a preview doesn't get one by changing it.
     let hidden = before.is_some() && message.link_url.is_none();
     let changed = link != before && !hidden;
+    let previous = message.content.clone();
     let mut active: message::ActiveModel = message.into();
     active.content = Set(content.into());
     active.edited_at = Set(Some(Utc::now()));
@@ -828,17 +892,21 @@ pub(crate) async fn edit(
         active.link_url = Set(link);
         active.link_preview_id = Set(ready);
     }
-    let row = save(&state.db, active).await?;
+    let row = match &forwarded {
+        None => save(&state.db, active).await?,
+        Some(_) => forward::save(&state.db, active, &previous).await?,
+    };
     let view = view_one(&state.db, row.clone()).await?;
-    dms::publish(
+    forward::publish(
         &state,
         &channel,
+        &view,
         serde_json::json!({ "type": "message.updated", "message": view }),
     )
     .await?;
     // Also when the last try was lost and the link is the same.
     link_preview::complete(&state, &channel, &row);
-    Ok(Json(view))
+    forward::reveal_one(&state.db, user.id, view).await
 }
 
 /// Saves a change to a message, unless the moderation removed it meanwhile:
@@ -892,15 +960,18 @@ pub(crate) async fn moderate(state: &AppState, id: i64) -> ApiResult<()> {
         .filter(reaction::Column::MessageId.eq(id))
         .exec(&tx)
         .await?;
+    let copies = forward::moderate(&tx, id, kind, notice).await?;
     tx.commit().await?;
+    forward::refresh(state, copies);
     let channel = channel::Entity::find_by_id(message.channel_id)
         .one(&state.db)
         .await?
         .ok_or_else(|| ApiError::internal("mensagem sem canal"))?;
     let view = view_one(&state.db, message).await?;
-    dms::publish(
+    forward::publish(
         state,
         &channel,
+        &view,
         serde_json::json!({ "type": "message.updated", "message": view }),
     )
     .await
@@ -937,7 +1008,9 @@ pub(crate) async fn remove(
 
 /// Deletes a message, already checked, and tells who sees the channel.
 async fn delete(state: &AppState, channel: &channel::Model, id: i64) -> ApiResult<()> {
+    let copies = forward::copies(&state.db, id).await?;
     message::Entity::delete_by_id(id).exec(&state.db).await?;
+    forward::refresh(state, copies);
     dms::publish(
         state,
         channel,
@@ -1049,7 +1122,8 @@ pub(crate) async fn pin(
         blocks::refuse_in(&state.db, &channel, user.id).await?;
     }
     if pinning == message.pinned_at.is_some() {
-        return Ok(Json(view_one(&state.db, message).await?));
+        let view = view_one(&state.db, message).await?;
+        return forward::reveal_one(&state.db, user.id, view).await;
     }
     if pinning {
         let pinned = message::Entity::find()
@@ -1067,13 +1141,14 @@ pub(crate) async fn pin(
     active.pinned_at = Set(pinning.then(Utc::now));
     active.pinned_by = Set(pinning.then_some(user.id));
     let view = view_one(&state.db, save(&state.db, active).await?).await?;
-    dms::publish(
+    forward::publish(
         &state,
         &channel,
+        &view,
         serde_json::json!({ "type": "message.updated", "message": view }),
     )
     .await?;
-    Ok(Json(view))
+    forward::reveal_one(&state.db, user.id, view).await
 }
 
 /// The channel's pinned messages, most recently pinned first.
@@ -1092,9 +1167,9 @@ pub(crate) async fn pins(
         .all(&state.db)
         .await?;
     let mut views = Views::load(&state.db, &rows).await?;
-    Ok(Json(
-        rows.into_iter().filter_map(|m| views.view(m)).collect(),
-    ))
+    let mut pinned: Vec<_> = rows.into_iter().filter_map(|m| views.view(m)).collect();
+    forward::reveal(&state.db, user.id, &mut pinned).await?;
+    Ok(Json(pinned))
 }
 
 /// Serializes commits within a channel: history cursors must never skip a

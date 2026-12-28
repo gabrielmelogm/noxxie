@@ -1,7 +1,7 @@
 import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
   Activity, AdminConfig, AdminOverview, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelCategory, ChannelMove, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
-  FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
+  FileGallery, ForwardResult, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
   FilterMatch, OwnTimeout, ServerFilter, ServerTimeouts, TimeoutDuration,
   Friends, LinkPreview, MessagePage, Plans, Pricing, ProfileUpdate, ProSource, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Report, ReportActions, ReportReason, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
@@ -300,6 +300,9 @@ export const api = {
       body: { clientId, content, ...(gif ? { gif } : {}), ...(files?.length ? { files } : {}), ...(replyTo ? { replyTo } : {}),
         ...(linkPreview === false ? { linkPreview } : {}) },
     }),
+  /** Copies a message to other channels and conversations; each destination answers on its own. */
+  forwardMessage: (channelId: string, messageId: string, destinations: { channelId: string; clientId: string }[], comment: string) =>
+    request<{ results: ForwardResult[] }>(`/channels/${channelId}/messages/${messageId}/forward`, { method: "POST", body: { destinations, comment } }),
   /** The preview a link will have in a message, to show while it is being written. */
   linkPreview: (url: string, signal?: AbortSignal) => request<LinkPreview>(`/link-preview?${new URLSearchParams({ url })}`, { signal }),
   /** The author changes the text (mentions as `<@id>`). */

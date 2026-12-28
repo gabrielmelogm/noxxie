@@ -136,11 +136,16 @@ pub(crate) async fn report_message(
         server: channel.server_id,
     };
     let view = messages::view_one(&state.db, message.clone()).await?;
+    // Removing a reported message deletes the files it shows, forwarded too.
+    let attachments = match &view.forwarded {
+        Some(_) => json!(view.attachments),
+        None => message.attachments,
+    };
     let snapshot = json!({
         "name": view.author.name,
         "avatar": view.author.avatar,
         "content": message.content,
-        "attachments": message.attachments,
+        "attachments": attachments,
         "sentAt": message.created_at,
     });
     insert(&state, user.id, author, target, &input, snapshot).await?;

@@ -442,6 +442,37 @@ pub mod message {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+/// What a forwarded message carries (see `forward`).
+pub mod forwarded_message {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "forwarded_messages")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub message_id: i64,
+        /// The first message of the chain; null once it is deleted.
+        pub source_message_id: Option<i64>,
+        pub source_channel_id: Option<Uuid>,
+        /// It came from a direct conversation.
+        pub direct: bool,
+        /// Who wrote the original; both null once the account is deleted.
+        pub author_id: Option<Uuid>,
+        pub discord_author: Option<Json>,
+        /// The original text when it was forwarded.
+        pub content: String,
+        pub attachments: Json,
+        pub sent_at: DateTimeUtc,
+        /// How the message's own text ends: what was forwarded, in plain text.
+        pub fallback: String,
+        /// What the moderation removed (`message` or `media`), if it did.
+        pub moderated: Option<String>,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 /// What a site said about a link (see `link_preview`).
 pub mod link_preview {
     use sea_orm::entity::prelude::*;

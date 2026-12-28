@@ -804,7 +804,48 @@ export interface ChatMessage {
   moderated?: Moderated | null;
   /** Absent without links, when sent without the preview, and from older servers. */
   linkPreview?: LinkPreview;
+  /**
+   * The message this one forwards. When present, show it instead of `content` and
+   * `attachments`, which only repeat it for older apps, the search and notifications.
+   */
+  forwarded?: ForwardedMessage;
 }
+
+/** Destinations of one forward, at most. */
+export const MAX_FORWARD_DESTINATIONS = 5;
+/** The longest comment sent with a forwarded message. */
+export const MAX_FORWARD_COMMENT = 500;
+
+/** A copy of the message as it was when forwarded. */
+export interface ForwardedMessage {
+  /** What the person who forwarded it wrote, or empty. Editing the message changes only this. */
+  comment: string;
+  content: string;
+  mentions?: User[];
+  /** The ones the sender deleted come with `deleted` and no address. */
+  attachments?: Attachment[];
+  /** Null when it came from a conversation the reader is not in. */
+  author: User | null;
+  sentAt: string;
+  /** The original was removed by an administrator: nothing of it is left here either. */
+  moderated?: Moderated | null;
+  origin: ForwardOrigin;
+}
+
+/** Where a forwarded message came from, as far as the reader may know. `messageId` is absent once the original is gone. */
+export type ForwardOrigin =
+  | { type: "channel"; channelId: string; channelName: string; channelType: Channel["type"]; serverId: string; serverName: string; messageId?: string }
+  /** A private channel the reader has no access to. */
+  | { type: "private" }
+  /** A server the reader is not in. */
+  | { type: "server" }
+  /** A direct conversation: the ids come only to its two people. */
+  | { type: "direct"; channelId?: string; messageId?: string }
+  /** The channel no longer exists. */
+  | { type: "unknown" };
+
+/** One destination's answer: they succeed or fail on their own. */
+export type ForwardResult = { channelId: string; message: ChatMessage } | { channelId: string; error: string; status: number };
 
 /** What was removed by an administrator: a message, or one that was only media. */
 export type Moderated = "message" | "media";

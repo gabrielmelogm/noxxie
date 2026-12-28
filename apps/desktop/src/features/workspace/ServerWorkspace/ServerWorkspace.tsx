@@ -42,6 +42,7 @@ import { MembersDialog } from "@/features/servers/Members";
 import { LeaveServerDialog } from "@/features/servers/LeaveServerDialog";
 import { CategoryDialog, DeleteCategoryDialog } from "@/features/workspace/ChannelCategories";
 import { ChannelSidebar, DeleteChannelDialog } from "@/features/workspace/ChannelSidebar";
+import { OpenOriginalProvider } from "@/features/chat/ForwardMessage";
 import { DirectMessages, DirectMessagesSidebar, DirectProfilePanel, NewMessageDialog } from "@/features/dms/DirectMessages";
 import { PipView } from "@/features/voice/PipView";
 import { useDesktopOverlay } from "@/features/voice/ScreenAnnotations";
@@ -358,6 +359,8 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       goToChannel(target.serverId, target.channelId);
     };
   });
+  /** The origin of a forwarded message opens the same way. */
+  const openOriginal = useCallback((target: NotificationTarget) => openNotification.current(target), []);
   useEffect(() => onNotificationClick(target => openNotification.current(target)), []);
 
   // Keyboard shortcuts (Configurações → Atalhos). The call ones do nothing outside a call,
@@ -639,7 +642,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     onCall: rings.call,
   } : undefined;
 
-  return <ServerRolesProvider value={rolesValue}><ProfileCardProvider profiles={visibleProfiles} activities={activities} rooms={rooms} selfId={user.id} onMessage={profileMessage} friends={friends} call={callAction}><div className={`${styles.appShell} ${styles.workspaceShell}`}
+  return <OpenOriginalProvider value={openOriginal}><ServerRolesProvider value={rolesValue}><ProfileCardProvider profiles={visibleProfiles} activities={activities} rooms={rooms} selfId={user.id} onMessage={profileMessage} friends={friends} call={callAction}><div className={`${styles.appShell} ${styles.workspaceShell}`}
     style={panelWidth !== null ? { "--panel-width": `${panelWidth}px` } as CSSProperties : undefined}>
     {/* Who is in the room and who speaks, over the game being played. */}
     <GameOverlayHost state={voiceState} voice={voice} />
@@ -790,7 +793,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     <IncomingCall rings={rings.incoming} onAccept={answerRing} onDecline={rings.decline} />
     <RingNoticeToast notice={rings.notice} />
     <ModerationNotice />
-  </div></ProfileCardProvider></ServerRolesProvider>;
+  </div></ProfileCardProvider></ServerRolesProvider></OpenOriginalProvider>;
 }
 
 /** The search dialog, inside the profile card host so people results open their card. */

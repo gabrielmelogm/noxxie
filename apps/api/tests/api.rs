@@ -52,6 +52,8 @@ mod avatar;
 
 #[path = "api/categorias.rs"]
 mod categorias;
+#[path = "api/encaminhar.rs"]
+mod encaminhar;
 #[path = "api/moderacao.rs"]
 mod moderacao;
 #[path = "api/navegacao.rs"]

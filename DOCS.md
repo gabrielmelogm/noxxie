@@ -106,6 +106,16 @@ Para parar os serviços mantendo os dados:
 npm run services:down
 ```
 
+### Encaminhar mensagens
+
+`POST /api/channels/:id/messages/:mensagem/forward` com `{ "destinations": [{ "channelId", "clientId" }], "comment": "" }` copia uma mensagem para até 5 canais ou conversas. O comentário é opcional e tem até 500 caracteres. Quem encaminha precisa ler a origem e poder escrever em cada destino.
+
+- A resposta é `{ "results": [...] }`, na ordem do pedido, com `message` ou `error` e `status` por destino: um destino recusado não impede os outros. Repetir o mesmo `clientId` devolve a mesma mensagem. Cada destino conta como uma mensagem no limite de envio.
+- A mensagem criada traz `forwarded`: `comment`, `content`, `attachments`, `author`, `sentAt` e `origin`. O `content` e os `attachments` de fora repetem a cópia para os apps antigos, a busca e as notificações; quem conhece `forwarded` mostra só ele.
+- `origin` depende de quem lê, tanto no HTTP quanto no tempo real: `channel` (com nomes e ids), `private` (canal privado sem acesso), `server` (servidor de que a pessoa não participa), `direct` (conversa direta; os ids só vão para os dois participantes, e o autor também) ou `unknown` (canal excluído).
+- Os arquivos não são copiados. Se quem enviou apagar o original ou o arquivo, a cópia mostra que a mídia foi excluída. Se um administrador remover o original, o texto e a mídia somem das cópias.
+- Editar uma mensagem encaminhada muda só o comentário.
+
 ### Bloqueio de pessoas
 
 `GET /api/blocks` lista quem a pessoa bloqueou (`[{ user, createdAt }]`); `PUT` e `DELETE /api/blocks/:id` bloqueiam e desbloqueiam. Bloquear desfaz a amizade ou o pedido. Enquanto houver bloqueio, em qualquer direção, a API recusa (403) abrir a conversa direta, enviar, editar, reagir e fixar nela, pedir amizade e chamar para uma sala de voz; o histórico continua legível. Quem bloqueou não recebe push do que a outra pessoa envia ou de quando ela entra numa sala. Os outros aparelhos de quem bloqueou recebem `blocks.changed`; a pessoa bloqueada não é avisada (`profile.blocked` só vale do lado de quem bloqueou). As duas pessoas podem estar na mesma sala de voz: a sala é do servidor. Os clientes ocultam nos canais as mensagens de quem foi bloqueado.

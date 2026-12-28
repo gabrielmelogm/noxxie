@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
-import type { Channel, ChatMessage, CloudFile, GifChoice, MessagePage, Reaction, ReadState, Server, User } from "@noxxie/shared";
-import { ArrowDown, EyeOff, FileText, Flag, History, ImagePlay, LogOut, MessageSquareText, Pencil, Pin, PinOff, Plus, Reply, SendHorizontal, Smile, SmilePlus, Trash2, Upload, X } from "lucide-react";
+import { MAX_FORWARD_COMMENT, type Channel, type ChatMessage, type CloudFile, type GifChoice, type MessagePage, type Reaction, type ReadState, type Server, type User } from "@noxxie/shared";
+import { ArrowDown, EyeOff, FileText, Flag, Forward, History, ImagePlay, LogOut, MessageSquareText, Pencil, Pin, PinOff, Plus, Reply, SendHorizontal, Smile, SmilePlus, Trash2, Upload, X } from "lucide-react";
 import { TYPING_INTERVAL, typingLabel, useTyping } from "@/hooks/useTyping";
 import { formatDateTime, useT } from "@/i18n";
 import { api, message } from "@/lib/api";
@@ -19,6 +19,8 @@ import { useIsBlocked } from "@/lib/blocks";
 import { blocks } from "@/locales/blocks";
 import { SEPARATOR, useContextMenu } from "@/shared/ContextMenu";
 import { ReportDialog } from "@/features/reports";
+import { ForwardedCard, useForward } from "@/features/chat/ForwardMessage";
+import { forward } from "@/locales/forward";
 import { reports } from "@/locales/reports";
 import { applyReaction, DeleteMessageDialog, MentionSuggestions, MessageToolbar, previewOf, Reactions, ReplyQuote } from "@/features/chat/MessageActions";
 import { Attachments, fileSize, ImageThumb, firstLink, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, ModeratedNotice, type Media } from "@/features/chat/MessageContent";
@@ -153,6 +155,7 @@ interface RowActions {
   react: (item: ChatMessage, emoji: string, add: boolean) => void;
   openReactions: (id: string) => void;
   report: (item: ChatMessage) => void;
+  forward: (item: ChatMessage) => void;
   closeReactions: () => void;
   remove: (item: ChatMessage, immediately: boolean) => void;
   jumpTo: (id: string) => void;
@@ -183,14 +186,18 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
   const tb = useT(blocks);
   const blocked = useIsBlocked(item.author.id);
   const [revealed, setRevealed] = useState(false);
-  const images = useMemo(() => item.content && !item.moderated ? imageLinks(item.content) : [], [item.content, item.moderated]);
-  const invites = useMemo(() => item.content && !item.moderated && onJoined ? inviteLinks(item.content) : [], [item.content, item.moderated, onJoined]);
+  // A forwarded message has its own card: here goes only the comment.
+  const forwarded = item.forwarded;
+  const text = forwarded ? forwarded.comment : item.content;
+  const images = useMemo(() => text && !item.moderated ? imageLinks(text) : [], [text, item.moderated]);
+  const invites = useMemo(() => text && !item.moderated && onJoined ? inviteLinks(text) : [], [text, item.moderated, onJoined]);
   // A link straight to an image is already shown whole, right below the text.
   const preview = useMemo(() => {
     if (item.moderated || !item.linkPreview) return undefined;
-    const link = images.length ? firstLink(item.content) : null;
-    return link && images.includes(link) ? undefined : item.linkPreview;
-  }, [item.content, item.moderated, item.linkPreview, images]);
+    const shown = forwarded ? [...images, ...imageLinks(forwarded.content)] : images;
+    const link = shown.length ? firstLink(item.content) : null;
+    return link && shown.includes(link) ? undefined : item.linkPreview;
+  }, [item.content, item.moderated, item.linkPreview, images, forwarded]);
   const dividers = <>
     {newDay && <div className={styles.dayDivider} role="separator"><span>{dayLabel(item.createdAt)}</span></div>}
     {isDivider && <div className={styles.newDivider} role="separator" aria-label={t("newMessages")} data-new-divider=""><span>{t("newMessages")}</span></div>}
@@ -219,7 +226,7 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
   // Removed by an administrator: only the notice, with nothing to do about it.
   const moderated = item.moderated;
   const mentionsMe = !!self && !moderated && (!!item.mentions?.some(person => person.id === self.id)
-    || (item.author.id !== self.id && (mentionsEveryone(item.content) || item.replyTo?.author?.id === self.id)));
+    || (item.author.id !== self.id && (mentionsEveryone(text) || item.replyTo?.author?.id === self.id)));
   const own = !!self && item.author.id === self.id && !item.discordId;
   const isEditing = !!editing && !moderated;
   return <>
@@ -234,7 +241,7 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
         {moderated ? <ModeratedNotice moderated={moderated} />
          : editing ? <form className={styles.messageEdit} onSubmit={event => { event.preventDefault(); actions.saveEdit(item); }}>
           <label className="sr-only" htmlFor={`edit-${item.id}`}>{t("editMessage")}</label>
-          <textarea id={`edit-${item.id}`} autoFocus maxLength={4000} rows={Math.min(8, editing.text.split("\n").length)} value={editing.text} disabled={editing.saving}
+          <textarea id={`edit-${item.id}`} autoFocus maxLength={forwarded ? MAX_FORWARD_COMMENT : 4000} rows={Math.min(8, editing.text.split("\n").length)} value={editing.text} disabled={editing.saving}
             onFocus={event => { const end = event.currentTarget.value.length; event.currentTarget.setSelectionRange(end, end); }}
             onChange={event => actions.changeEdit(event.target.value)}
             onKeyDown={event => {
@@ -248,21 +255,23 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
             save: <button type="submit" className="link-button" disabled={editing.saving}>{editing.saving ? t("editSaving") : t("editSave")}</button>,
           })}</p>
         </form>
-         : item.content ? <MessageText text={item.content} mentions={item.mentions} selfId={self?.id} onInviteOpen={onInviteOpen}
+         : text || (forwarded && item.editedAt) ? <MessageText text={text} mentions={item.mentions} selfId={self?.id} onInviteOpen={onInviteOpen}
           suffix={item.editedAt && <> <span className={styles.editedTag} title={t("editedAt", { date: formatDateTime(item.editedAt) })}>{t("edited")}</span></>} />
-        : !item.attachments?.length && <p className="muted"><em>{t("noText")}</em></p>}
+        : !forwarded && !item.attachments?.length && <p className="muted"><em>{t("noText")}</em></p>}
          {images.map(url => <ImageThumb key={url} url={url} name={url.split("/").pop() || t("imageFallback")} onView={actions.view} />)}
          {onJoined && invites.map(code =>
            <InviteCard key={code} code={code} servers={servers} onJoined={onJoined} />)}
+         {forwarded && !moderated && <ForwardedCard forwarded={forwarded} onView={actions.view} />}
          {preview && <LinkPreviewCard preview={preview} createdAt={item.editedAt || item.createdAt} />}
-        {!moderated && !!item.attachments?.length && <Attachments files={item.attachments} onView={actions.view} />}
+        {!moderated && !forwarded && !!item.attachments?.length && <Attachments files={item.attachments} onView={actions.view} />}
         {!moderated && !!item.reactions?.length && <Reactions reactions={item.reactions} names={names} selfId={self?.id}
           onToggle={(emoji, add) => actions.react(item, emoji, add)} onAdd={() => actions.openReactions(item.id)} />}
       </div>
       {self && !isEditing && !moderated && <MessageToolbar own={own} canDelete={own || canDeleteAny}
         onReact={emoji => actions.react(item, emoji, !item.reactions?.some(r => r.emoji === emoji && r.users.includes(self.id)))}
         onPicker={() => actions.openReactions(item.id)} onEdit={() => actions.edit(item)}
-        onDelete={immediately => actions.remove(item, immediately)} onReport={() => actions.report(item)} />}
+        onDelete={immediately => actions.remove(item, immediately)} onReport={() => actions.report(item)}
+        onForward={() => actions.forward(item)} author={item.author.name} />}
       {reacting && !moderated && <EmojiPicker className={`reaction-picker ${reacting.up ? "up" : ""}`} label={t("reactToMessage")} onClose={actions.closeReactions}
         onPick={emoji => { actions.closeReactions(); if (!item.reactions?.some(r => r.emoji === emoji && r.users.includes(self?.id || ""))) actions.react(item, emoji, true); }} />}
     </article>
@@ -452,6 +461,8 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const [deleting, setDeleting] = useState<{ message: ChatMessage; busy: boolean; error: string } | null>(null);
   /** The message the next one answers ("Responder"). */
   const [replying, setReplying] = useState<ChatMessage | null>(null);
+  const tf = useT(forward);
+  const forwarding = useForward(channel);
   const [reporting, setReporting] = useState<ChatMessage | null>(null);
   const tr = useT(reports);
   const messageMenu = useContextMenu();
@@ -541,13 +552,13 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
 
   function startEditing(item: ChatMessage) {
     if (timedOut) return;
-    setEditing({ id: item.id, text: mentionText(item.content, item.mentions), saving: false, error: "" });
+    setEditing({ id: item.id, text: mentionText(item.forwarded?.comment ?? item.content, item.mentions), saving: false, error: "" });
   }
 
   async function saveEdit(item: ChatMessage) {
     if (!editing || editing.saving) return;
     const content = encodeMentions(editing.text.trim(), [...people.values()], canMentionEveryone);
-    if (content === item.content) { setEditing(null); return; }
+    if (content === (item.forwarded?.comment ?? item.content)) { setEditing(null); return; }
     setEditing({ ...editing, saving: true, error: "" });
     try {
       const saved = await api.editMessage(channel.id, item.id, content);
@@ -1168,6 +1179,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     messageMenu.open(event, t("messageActions"), [
       canReply && { label: t("reply"), icon: Reply, onSelect: () => startReply(item) },
       !!self && !timedOut && { label: t("reactEmoji"), icon: SmilePlus, onSelect: () => openReactions(item.id) },
+      !!self && { label: tf("forward"), icon: Forward, onSelect: () => forwarding.open(item) },
       canReply && { label: t("replyGif"), icon: ImagePlay, onSelect: () => { startReply(item); setEmojiOpen(false); setGifOpen(true); } },
       canPin && (item.pinnedAt
         ? { label: t("unpinMessage"), icon: PinOff, onSelect: () => void togglePin(item) }
@@ -1188,6 +1200,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     react: (item: ChatMessage, emoji: string, add: boolean) => void toggleReaction(item, emoji, add),
     openReactions,
     report: setReporting,
+    forward: forwarding.open,
     closeReactions: closeReacting,
     remove: (item: ChatMessage, immediately: boolean) => immediately ? void deleteMessage(item) : setDeleting({ message: item, busy: false, error: "" }),
     jumpTo,
@@ -1215,6 +1228,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     react: (item, emoji, add) => latest.current.react(item, emoji, add),
     openReactions: id => latest.current.openReactions(id),
     report: item => latest.current.report(item),
+    forward: item => latest.current.forward(item),
     closeReactions: () => latest.current.closeReactions(),
     remove: (item, immediately) => latest.current.remove(item, immediately),
     jumpTo: id => latest.current.jumpTo(id),
@@ -1305,6 +1319,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       {away && <button type="button" className={styles.jumpToEnd} aria-label={t("goToEnd")} title={t("goToEnd")} onClick={goToEnd}><ArrowDown size={20} aria-hidden="true" /></button>}
     </div>}
     {messageMenu.element}
+    {forwarding.element}
     {reporting && <ReportDialog message={reporting} user={reporting.author} onClose={() => setReporting(null)} />}
     {viewing && <MediaViewer media={viewing} onClose={() => setViewing(null)} />}
     {deleting && <DeleteMessageDialog message={deleting.message} busy={deleting.busy} error={deleting.error} selfId={self?.id}

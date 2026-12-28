@@ -265,7 +265,7 @@ describe("message menu and replies", () => {
     render(<TextChannel channel={channel} realtime={live.client} revision={1} self={me} members={[me, ana]} />);
     const original = (await screen.findByText("Bora jogar?")).closest("article")!;
     fireEvent.contextMenu(original);
-    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Responder", "Reagir com emoji", "Responder com GIF", "Denunciar mensagem"]);
+    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Responder", "Reagir com emoji", "Encaminhar", "Responder com GIF", "Denunciar mensagem"]);
     await user.click(screen.getByRole("menuitem", { name: "Responder" }));
     expect(screen.getByText(/Respondendo a/)).toHaveTextContent("Respondendo a Ana Souza");
     const field = screen.getByRole("textbox");
@@ -292,7 +292,7 @@ describe("message menu and replies", () => {
     const row = (await screen.findByText("Minha mensagem")).closest("article")!;
     fireEvent.contextMenu(row);
     expect(screen.getAllByRole("menuitem").map(item => item.textContent))
-      .toEqual(["Responder", "Reagir com emoji", "Responder com GIF", "Editar mensagem", "Excluir mensagem"]);
+      .toEqual(["Responder", "Reagir com emoji", "Encaminhar", "Responder com GIF", "Editar mensagem", "Excluir mensagem"]);
     await user.click(screen.getByRole("menuitem", { name: "Reagir com emoji" }));
     expect(screen.getByRole("dialog", { name: "Reagir à mensagem" })).toBeInTheDocument();
     fireEvent.contextMenu(row);
