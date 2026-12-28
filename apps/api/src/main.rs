@@ -266,6 +266,9 @@ async fn run(role: Role) -> Result<(), Failure> {
         state = state.with_required_terms();
         tracing::info!("Criar conteúdo exige o aceite dos termos (REQUIRE_TERMS)");
     }
+    if role != Role::Serve {
+        noxxie_api::link_preview::spawn_cleanup(&state);
+    }
     // Kept to close the realtime connections on shutdown.
     let shutdown_state = state.clone();
     let app = match role {

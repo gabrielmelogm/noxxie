@@ -125,6 +125,20 @@ export default {
   enlarge: "Ampliar",
   openInBrowser: "Abrir no navegador",
 
+  // Link previews
+  linkLoading: "Buscando prévia do link",
+  linkNone: "Sem prévia · abre no navegador",
+  linkOpen: "Abrir em {site}",
+  linkPlay: "Tocar no noxxie: {title}",
+  linkInApp: "Toca no noxxie",
+  linkPlayer: "Player de {site}: {title}",
+  linkDraft: "Prévia do link que vai junto da mensagem",
+  linkDraftInApp: "toca no noxxie",
+  linkDraftNone: "Sem prévia, vai só o link",
+  linkDraftRemove: "Enviar sem a prévia",
+  linkDraftRemoved: "O link vai sem prévia.",
+  linkDraftShow: "Mostrar prévia",
+
   // Pinned messages
   pinnedIn: "Mensagens fixadas em {name}",
   pinnedLoading: "Carregando mensagens fixadas…",

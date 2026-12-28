@@ -12,21 +12,25 @@
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		# The web client: scripts only from this origin, API and realtime on
 		# it too; images and media also come from Discord, Klipy and links.
 		# `?` keeps the stricter CSP the API sets itself on stored files and
-		# on the Discord confirmation page.
-		?Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' wss://{host}; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		# on the Discord confirmation page. frame-src is for the player of link
+		# previews (/api/embed), which has a CSP of its own.
+		?Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' wss://{host}; worker-src 'self' blob:; object-src 'none'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		-Server
 	}
+	# Only the player of a link preview may be shown inside a page: the API
+	# says which ones in its own CSP (frame-ancestors).
+	@unframed not path /api/embed/*
+	header @unframed X-Frame-Options "DENY"
 }
 
 # Uma linha JSON por requisição (status, rota, duração), em
 # `docker service logs noxxie_caddy`. O Caddy já omite Cookie e
 # Authorization; da query saem os parâmetros sigilosos do retorno OAuth e o
-# texto das buscas. O Location pode conter o ticket de login.
+# texto das buscas e os links das prévias. O Location pode conter o ticket de login.
 (access_log) {
 	log {
 		output stderr
@@ -37,6 +41,7 @@
 				delete state
 				delete ticket
 				replace q REDACTED
+				replace url REDACTED
 			}
 			resp_headers>Location delete
 		}

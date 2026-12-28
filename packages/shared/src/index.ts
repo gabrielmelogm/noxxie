@@ -657,6 +657,30 @@ export interface ChannelAccess {
   members: string[];
 }
 
+/**
+ * The preview of the first link of a message, made by the server. `loading` while
+ * it reads the page (`message.updated` brings the rest), `none` when there is
+ * nothing to show but the domain.
+ */
+export interface LinkPreview {
+  url: string;
+  /** The domain, without `www.`. */
+  site: string;
+  kind: "loading" | "none" | "article" | "video" | "reel" | "post";
+  title?: string;
+  /** For a post, its text. */
+  description?: string;
+  /** Copies kept by the API (`/api/files/...`), like `icon`. */
+  image?: { url: string; width: number; height: number };
+  icon?: string;
+  author?: { name: string; handle: string };
+  publishedAt?: string;
+  /** In seconds. */
+  duration?: number;
+  /** The API page that plays it inside the app: `/api/embed/youtube/<id>`. */
+  player?: string;
+}
+
 export interface ChatMessage {
   id: string;
   channelId: string;
@@ -683,6 +707,8 @@ export interface ChatMessage {
   kind?: "member_left";
   /** Removed by an administrator for breaking the rules: a notice stays in its place. */
   moderated?: Moderated | null;
+  /** Absent without links, when sent without the preview, and from older servers. */
+  linkPreview?: LinkPreview;
 }
 
 /** What was removed by an administrator: a message, or one that was only media. */

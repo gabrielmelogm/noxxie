@@ -2,7 +2,7 @@ import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
   Activity, AdminConfig, AdminOverview, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
-  Friends, MessagePage, Plans, Pricing, ProfileUpdate, ProSource, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Report, ReportActions, ReportReason, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
+  Friends, LinkPreview, MessagePage, Plans, Pricing, ProfileUpdate, ProSource, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Report, ReportActions, ReportReason, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
 import { errors } from "@/locales/errors";
 
@@ -259,12 +259,15 @@ export const api = {
   deleteChannel: (channelId: string) => request<void>(`/channels/${channelId}`, { method: "DELETE" }),
   messages: (channelId: string, cursor: { before?: string; after?: string } = {}, signal?: AbortSignal) =>
     request<MessagePage>(`/channels/${channelId}/messages?${new URLSearchParams(cursor)}`, { signal }),
-  /** `files`: ids from `uploadFile`, sent with the text (which may then be empty). `replyTo`: the message it answers. */
-  sendMessage: (channelId: string, clientId: string, content: string, gif?: GifChoice, files?: string[], replyTo?: string) =>
+  /** `files`: ids from `uploadFile`, sent with the text (which may then be empty). `replyTo`: the message it answers. `linkPreview` false: without the link's preview. */
+  sendMessage: (channelId: string, clientId: string, content: string, gif?: GifChoice, files?: string[], replyTo?: string, linkPreview?: false) =>
     request<ChatMessage>(`/channels/${channelId}/messages`, {
       method: "POST",
-      body: { clientId, content, ...(gif ? { gif } : {}), ...(files?.length ? { files } : {}), ...(replyTo ? { replyTo } : {}) },
+      body: { clientId, content, ...(gif ? { gif } : {}), ...(files?.length ? { files } : {}), ...(replyTo ? { replyTo } : {}),
+        ...(linkPreview === false ? { linkPreview } : {}) },
     }),
+  /** The preview a link will have in a message, to show while it is being written. */
+  linkPreview: (url: string, signal?: AbortSignal) => request<LinkPreview>(`/link-preview?${new URLSearchParams({ url })}`, { signal }),
   /** The author changes the text (mentions as `<@id>`). */
   editMessage: (channelId: string, messageId: string, content: string) =>
     request<ChatMessage>(`/channels/${channelId}/messages/${messageId}`, { method: "PATCH", body: { content } }),

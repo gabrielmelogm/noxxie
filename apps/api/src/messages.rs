@@ -151,6 +151,10 @@ pub(crate) struct MessageView {
     /// What the moderation removed (`message` or `media`): the content is
     /// then only the notice about it. Null on every other message.
     moderated: Option<String>,
+    /// The first link of the text; absent when there is none, or the author
+    /// sent the message without the preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link_preview: Option<link_preview::LinkPreview>,
 }
 
 /// What stays in place of a message the moderation removed.
@@ -276,11 +280,12 @@ fn group_reactions(rows: Vec<reaction::Model>) -> HashMap<i64, Vec<ReactionView>
 }
 
 /// Everything needed to show a page of messages: authors, mentioned people,
-/// reactions and the messages they answer.
+/// reactions, link previews and the messages they answer.
 pub(crate) struct Views {
     authors: Authors,
     reactions: HashMap<i64, Vec<ReactionView>>,
     replied: HashMap<i64, message::Model>,
+    previews: HashMap<Uuid, entities::link_preview::Model>,
 }
 
 impl Views {
@@ -305,10 +310,12 @@ impl Views {
         )
         .await?;
         let reactions = reactions_of(db, rows.iter().map(|m| m.id).collect()).await?;
+        let previews = link_preview::of_messages(db, rows).await?;
         Ok(Self {
             authors,
             reactions,
             replied,
+            previews,
         })
     }
 
@@ -347,6 +354,10 @@ impl Views {
         let mentions = self.authors.mentions(&m.content);
         let reactions = self.reactions.remove(&m.id).unwrap_or_default();
         let reply_to = m.reply_to.map(|id| self.reply(m.channel_id, id));
+        let link_preview = m.link_url.as_deref().and_then(|url| {
+            let found = m.link_preview_id.and_then(|id| self.previews.get(&id));
+            link_preview::LinkPreview::of(url, found, m.edited_at.unwrap_or(m.created_at))
+        });
         Some(MessageView {
             id: m.id.to_string(),
             channel_id: m.channel_id,
@@ -363,6 +374,7 @@ impl Views {
             pinned_at: m.pinned_at,
             kind: (m.kind != TEXT).then_some(m.kind),
             moderated: m.moderated,
+            link_preview,
         })
     }
 }
@@ -516,6 +528,13 @@ pub(crate) struct SendMessage {
     files: Vec<Uuid>,
     /// Id of a message of the same channel that this one answers.
     reply_to: Option<String>,
+    /// False to send the text without the preview of its link.
+    #[serde(default = "shown")]
+    link_preview: bool,
+}
+
+fn shown() -> bool {
+    true
 }
 
 pub(crate) async fn send(
@@ -555,6 +574,14 @@ pub(crate) async fn send(
         None => None,
     };
     let attachments = serde_json::to_value(&attachments).map_err(ApiError::internal)?;
+    let link = input
+        .link_preview
+        .then(|| link_preview::link_of(&state.web_url, content))
+        .flatten();
+    let ready = match &link {
+        Some(link) => link_preview::ready(&state.db, link).await?,
+        None => None,
+    };
     let tx = state.db.begin().await?;
     lock_channel(&tx, id).await?;
     let existing = message::Entity::find()
@@ -585,13 +612,15 @@ pub(crate) async fn send(
             created_at: Set(Utc::now()),
             attachments: Set(attachments),
             reply_to: Set(reply_to),
+            link_url: Set(link),
+            link_preview_id: Set(ready),
             ..Default::default()
         }
         .insert(&tx)
         .await?
     };
     tx.commit().await?;
-    let view = view_one(&state.db, row).await?;
+    let view = view_one(&state.db, row.clone()).await?;
     match channel.server_id {
         // Every online member hears about it, whatever server they have open,
         // with the names a notification needs.
@@ -607,6 +636,8 @@ pub(crate) async fn send(
     }
     if !repeated {
         crate::push::message(&state, &channel, &view);
+        // After everyone has the message, so its update finds it.
+        link_preview::complete(&state, &channel, &row);
     }
     Ok(Json(view))
 }
@@ -779,16 +810,32 @@ pub(crate) async fn edit(
     }
     blocks::refuse_in(&state.db, &channel, user.id).await?;
     check_mentions(&state.db, &channel, user.id, content).await?;
+    let before = link_preview::link_of(&state.web_url, &message.content);
+    let link = link_preview::link_of(&state.web_url, content);
+    // Who sent the link without a preview doesn't get one by changing it.
+    let hidden = before.is_some() && message.link_url.is_none();
+    let changed = link != before && !hidden;
     let mut active: message::ActiveModel = message.into();
     active.content = Set(content.into());
     active.edited_at = Set(Some(Utc::now()));
-    let view = view_one(&state.db, save(&state.db, active).await?).await?;
+    if changed {
+        let ready = match &link {
+            Some(link) => link_preview::ready(&state.db, link).await?,
+            None => None,
+        };
+        active.link_url = Set(link);
+        active.link_preview_id = Set(ready);
+    }
+    let row = save(&state.db, active).await?;
+    let view = view_one(&state.db, row.clone()).await?;
     dms::publish(
         &state,
         &channel,
         serde_json::json!({ "type": "message.updated", "message": view }),
     )
     .await?;
+    // Also when the last try was lost and the link is the same.
+    link_preview::complete(&state, &channel, &row);
     Ok(Json(view))
 }
 
@@ -806,7 +853,7 @@ async fn save(db: &DatabaseConnection, active: message::ActiveModel) -> ApiResul
 }
 
 /// The moderation removes a message: a notice stays in its place, without
-/// the text, files, reactions and pin. The files themselves are up to the
+/// the text, files, link preview, reactions and pin. The files themselves are up to the
 /// caller. Does nothing when the message is gone or was already removed.
 pub(crate) async fn moderate(state: &AppState, id: i64) -> ApiResult<()> {
     let tx = state.db.begin().await?;
@@ -836,6 +883,8 @@ pub(crate) async fn moderate(state: &AppState, id: i64) -> ApiResult<()> {
     active.edited_at = Set(None);
     active.pinned_at = Set(None);
     active.pinned_by = Set(None);
+    active.link_url = Set(None);
+    active.link_preview_id = Set(None);
     let message = active.update(&tx).await?;
     reaction::Entity::delete_many()
         .filter(reaction::Column::MessageId.eq(id))

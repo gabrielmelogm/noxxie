@@ -19,7 +19,8 @@ import { SEPARATOR, useContextMenu } from "@/shared/ContextMenu";
 import { ReportDialog } from "@/features/reports";
 import { reports } from "@/locales/reports";
 import { applyReaction, DeleteMessageDialog, MentionSuggestions, MessageToolbar, previewOf, Reactions, ReplyQuote } from "@/features/chat/MessageActions";
-import { Attachments, fileSize, ImageThumb, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, ModeratedNotice, type Media } from "@/features/chat/MessageContent";
+import { Attachments, fileSize, ImageThumb, firstLink, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, ModeratedNotice, type Media } from "@/features/chat/MessageContent";
+import { LinkPreviewCard, LinkPreviewDraft, useLinkDraft } from "@/features/chat/LinkPreviewCard";
 import { ProfileButton } from "@/features/profile/ProfileCard";
 import { TopRoleBadge, useCan, useServerRoles } from "@/features/servers/ServerRoles";
 import { Avatar, ProTag } from "@/shared/ui";
@@ -40,7 +41,12 @@ export const KEEP_AT_BOTTOM = 200;
 
 export function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]) {
   const unique = new Map(current.map(item => [item.id, item]));
-  incoming.forEach(item => unique.set(item.id, item));
+  incoming.forEach(item => {
+    // The answer to sending may come after the live event that finished the link's preview.
+    const known = unique.get(item.id);
+    const finished = item.linkPreview?.kind === "loading" && known?.linkPreview?.url === item.linkPreview.url;
+    unique.set(item.id, finished ? { ...item, linkPreview: known.linkPreview } : item);
+  });
   return [...unique.values()].sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt(b.id) ? 1 : 0);
 }
 
@@ -65,7 +71,7 @@ function insertAt(field: HTMLTextAreaElement | null, value: string, text: string
   return { value: value.slice(0, start) + text + value.slice(end), caret: start + text.length };
 }
 
-interface Pending { clientId: string; content: string; gif?: GifChoice; files?: CloudFile[]; reply?: ChatMessage; error: string; sending: boolean }
+interface Pending { clientId: string; content: string; gif?: GifChoice; files?: CloudFile[]; reply?: ChatMessage; /** The author took the link's preview out. */ linkPreview?: false; error: string; sending: boolean }
 
 /** A file chosen in the composer: uploads to the user's space right away. */
 interface Draft { key: string; name: string; size: number; preview?: string; progress: number; uploaded?: CloudFile; error?: string }
@@ -174,6 +180,12 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
   const [revealed, setRevealed] = useState(false);
   const images = useMemo(() => item.content && !item.moderated ? imageLinks(item.content) : [], [item.content, item.moderated]);
   const invites = useMemo(() => item.content && !item.moderated && onJoined ? inviteLinks(item.content) : [], [item.content, item.moderated, onJoined]);
+  // A link straight to an image is already shown whole, right below the text.
+  const preview = useMemo(() => {
+    if (item.moderated || !item.linkPreview) return undefined;
+    const link = images.length ? firstLink(item.content) : null;
+    return link && images.includes(link) ? undefined : item.linkPreview;
+  }, [item.content, item.moderated, item.linkPreview, images]);
   const dividers = <>
     {newDay && <div className={styles.dayDivider} role="separator"><span>{dayLabel(item.createdAt)}</span></div>}
     {isDivider && <div className={styles.newDivider} role="separator" aria-label={t("newMessages")} data-new-divider=""><span>{t("newMessages")}</span></div>}
@@ -237,6 +249,7 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
          {images.map(url => <ImageThumb key={url} url={url} name={url.split("/").pop() || t("imageFallback")} onView={actions.view} />)}
          {onJoined && invites.map(code =>
            <InviteCard key={code} code={code} servers={servers} onJoined={onJoined} />)}
+         {preview && <LinkPreviewCard preview={preview} createdAt={item.editedAt || item.createdAt} />}
         {!moderated && !!item.attachments?.length && <Attachments files={item.attachments} onView={actions.view} />}
         {!moderated && !!item.reactions?.length && <Reactions reactions={item.reactions} names={names} selfId={self?.id}
           onToggle={(emoji, add) => actions.react(item, emoji, add)} onAdd={() => actions.openReactions(item.id)} />}
@@ -270,6 +283,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [content, setContent] = useState("");
+  const linkDraft = useLinkDraft(content);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [older, setOlder] = useState(false);
@@ -757,6 +771,12 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     trimTop();
   }, [messages, pending]);
 
+  // The link's preview makes the composer taller: the last message stays in view.
+  const linkDraftHeight = linkDraft.removed ? "removed" : !!linkDraft.preview;
+  useLayoutEffect(() => {
+    if (list.current && pinBottom.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [linkDraftHeight]);
+
   // Each new row is laid out once at its real height, which the browser keeps,
   // and only then left out of layout while off screen (see the stylesheet):
   // an estimate would move the rows in view as the real heights came in.
@@ -861,7 +881,9 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     setPending(current => current.map(p => p.clientId === item.clientId ? { ...p, sending: true, error: "" } : p));
     try {
       const reply = item.reply?.id;
-      const sent = reply ? api.sendMessage(channel.id, item.clientId, item.content, item.gif, item.files?.map(file => file.id), reply)
+      const sent = item.linkPreview === false
+        ? api.sendMessage(channel.id, item.clientId, item.content, item.gif, item.files?.map(file => file.id), reply, false)
+        : reply ? api.sendMessage(channel.id, item.clientId, item.content, item.gif, item.files?.map(file => file.id), reply)
         : item.files?.length ? api.sendMessage(channel.id, item.clientId, item.content, undefined, item.files.map(file => file.id))
         : item.gif ? api.sendMessage(channel.id, item.clientId, item.content, item.gif) : api.sendMessage(channel.id, item.clientId, item.content);
       accept([await sent]);
@@ -876,7 +898,8 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     if (!canSend) return;
     const files = drafts.flatMap(d => d.uploaded ? [d.uploaded] : []);
     const item: Pending = { clientId: crypto.randomUUID(), content: encodeMentions(content.trim(), [...people.values()], canMentionEveryone),
-      ...(files.length ? { files } : {}), ...(replying ? { reply: replying } : {}), sending: true, error: "" };
+      ...(files.length ? { files } : {}), ...(replying ? { reply: replying } : {}),
+      ...(linkDraft.removed ? { linkPreview: false as const } : {}), sending: true, error: "" };
     setPending(current => [...current, item]);
     setContent("");
     setReplying(null);
@@ -988,6 +1011,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       })}
     </ul>}
   </div>;
+  const linkPreview = <LinkPreviewDraft draft={linkDraft} onChange={() => textarea.current?.focus()} />;
   const replyBar = replying && <div className={styles.replyBar}>
     <span>{t.rich("replyingTo", { name: <strong>{replying.author.name}</strong> })}</span>
     <button type="button" className="icon-button small" aria-label={t("cancelReply")} title={t("cancelReplyEsc")}
@@ -1141,6 +1165,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       {fileInput}
       {replyBar}
       {draftList}
+      {linkPreview}
       {/* Who is typing shows above the field, which stays a single line. */}
       <span className={styles.composerHint} aria-live="polite">{typingIndicator}</span>
       <label className="sr-only" htmlFor="room-message">{t("roomMessageLabel")}</label>
@@ -1160,6 +1185,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       {fileInput}
       {replyBar}
       {draftList}
+      {linkPreview}
       <label className="sr-only" htmlFor="message-content">{peer ? t("messageTo", { name: peer.name }) : t("messageIn", { name: channel.name })}</label>
       <textarea ref={textarea} id="message-content" placeholder={peer ? t("chatWith", { name: peer.name }) : t("writeIn", { name: channel.name })} maxLength={4000} value={content} rows={1}
         {...composerFieldProps} />
