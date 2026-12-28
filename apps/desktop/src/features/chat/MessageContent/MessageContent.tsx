@@ -178,30 +178,38 @@ export function parseMessage(text: string): Segment[] {
   return out;
 }
 
+/** Every link of the text, in order; what is inside code does not count. */
+function linksIn(text: string): string[] {
+  const walk = (segments: Segment[]): string[] => segments.flatMap(segment =>
+    segment.kind === "link" ? [segment.url]
+    : "children" in segment ? walk(segment.children)
+    : segment.kind === "list" ? segment.items.flatMap(walk) : []);
+  return walk(parseMessage(text));
+}
+
+/** Whether the link points straight to an image, which the message shows by itself. */
+export function isImageLink(url: string) {
+  try { return IMAGE_PATH.test(new URL(url).pathname); } catch { return false; }
+}
+
 /** Links in the text that point straight to an image. */
 export function imageLinks(text: string) {
-  const links = new Set<string>();
-  const walk = (segments: Segment[]) => segments.forEach(segment => {
-    if (segment.kind === "link") {
-      try { if (IMAGE_PATH.test(new URL(segment.url).pathname)) links.add(segment.url); } catch { /* not a URL */ }
-    } else if ("children" in segment) walk(segment.children);
-    else if (segment.kind === "list") segment.items.forEach(walk);
-  });
-  walk(parseMessage(text));
-  return [...links].slice(0, 4);
+  return [...new Set(linksIn(text).filter(isImageLink))].slice(0, 4);
+}
+
+/** The link the server previews: the first one that is not an invite to this app. */
+export function firstLink(text: string): string | null {
+  if (!/https?:\/\//.test(text)) return null;
+  return linksIn(text).find(url => /^https?:\/\/[^/?#]/.test(url) && !inviteLinkCode(url)) ?? null;
 }
 
 /** Only link segments from this app, not code, external sites or repeated invites. */
 export function inviteLinks(text: string) {
   const links = new Map<string, string>();
-  const walk = (segments: Segment[]) => segments.forEach(segment => {
-    if (segment.kind === "link") {
-      const code = inviteLinkCode(segment.url);
-      if (code && !links.has(code.toLowerCase())) links.set(code.toLowerCase(), code);
-    } else if ("children" in segment) walk(segment.children);
-    else if (segment.kind === "list") segment.items.forEach(walk);
-  });
-  walk(parseMessage(text));
+  for (const url of linksIn(text)) {
+    const code = inviteLinkCode(url);
+    if (code && !links.has(code.toLowerCase())) links.set(code.toLowerCase(), code);
+  }
   return [...links.values()].slice(0, 3);
 }
 
