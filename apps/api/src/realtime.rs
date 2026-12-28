@@ -2304,6 +2304,8 @@ mod tests {
             created_at: Utc::now(),
             source: "local".into(),
             private: false,
+            category_id: None,
+            position: None,
         }
     }
 

@@ -6,6 +6,7 @@ pub mod apple;
 mod avatar;
 mod blocks;
 pub mod bucket_plan;
+mod categories;
 mod content_filter;
 pub mod discord;
 mod dms;
@@ -431,6 +432,20 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route(
             "/channels/{id}",
             axum::routing::patch(update_channel).delete(remove_channel),
+        )
+        .route(
+            "/servers/{id}/categories",
+            get(categories::list).post(categories::create),
+        )
+        .route("/servers/{id}/channels/move", post(categories::reorder))
+        .route(
+            "/categories/{id}",
+            axum::routing::patch(categories::update).delete(categories::remove),
+        )
+        .route("/categories/{id}/access", get(categories::access))
+        .route(
+            "/categories/{id}/collapse",
+            axum::routing::put(categories::collapse).delete(categories::collapse),
         )
         .route("/invites/{code}", get(invites::preview))
         .route("/invites/{code}/join", post(join_invite))
@@ -1419,6 +1434,10 @@ struct ChannelView {
     read_only: bool,
     /// Seen only by the owner and the roles and people chosen for it.
     private: bool,
+    /// Its category, when the user sees it: in the channel list and when the
+    /// channel is created. Absent in other events, where it did not change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category_id: Option<Uuid>,
     /// The user silenced it: only in the user's own channel list.
     #[serde(skip_serializing_if = "Option::is_none")]
     mute: Option<mutes::MuteState>,
@@ -1433,6 +1452,7 @@ impl From<channel::Model> for ChannelView {
             source: c.source,
             read_only: false,
             private: c.private,
+            category_id: None,
             mute: None,
         }
     }
@@ -1445,16 +1465,7 @@ async fn list_channels(
 ) -> ApiResult<Json<Vec<ChannelView>>> {
     require_member(&state.db, id, user.id).await?;
     // Private channels the user doesn't see are not there at all.
-    let hidden = privacy::hidden(&state.db, id, user.id).await?;
-    let channels: Vec<_> = channel::Entity::find()
-        .filter(channel::Column::ServerId.eq(id))
-        .order_by_asc(channel::Column::CreatedAt)
-        .order_by_asc(channel::Column::Id)
-        .all(&state.db)
-        .await?
-        .into_iter()
-        .filter(|c| !hidden.contains(&c.id))
-        .collect();
+    let channels = categories::channels_for(&state.db, id, user.id).await?;
     let importing = discord::importing(&state.db, id).await?;
     let mut muted = mutes::of(&state.db, user.id, channels.iter().map(|c| c.id)).await?;
     Ok(Json(
@@ -1463,6 +1474,7 @@ async fn list_channels(
             .map(|c| ChannelView {
                 read_only: importing.contains(&c.id),
                 mute: muted.remove(&c.id),
+                category_id: c.category_id,
                 ..c.into()
             })
             .collect(),
@@ -1488,7 +1500,15 @@ async fn create_channel(
         access.members.push(user.id);
     }
     let tx = state.db.begin().await?;
-    let access = privacy::validate(&tx, id, access).await?;
+    // A private category's channels follow its access.
+    let inherited = match input.category_id {
+        Some(category) => categories::for_new_channel(&tx, id, category, user.id).await?,
+        None => None,
+    };
+    let access = match inherited {
+        Some(access) => access,
+        None => privacy::validate(&tx, id, access).await?,
+    };
     let channel = channel::ActiveModel {
         id: Set(Uuid::new_v4()),
         server_id: Set(Some(id)),
@@ -1498,6 +1518,8 @@ async fn create_channel(
         created_at: Set(Utc::now()),
         source: Set("local".into()),
         private: Set(false),
+        category_id: Set(input.category_id),
+        ..Default::default()
     }
     .insert(&tx)
     .await?;
@@ -1509,7 +1531,12 @@ async fn create_channel(
         private: access.private,
         ..channel
     };
-    let view = ChannelView::from(channel.clone());
+    // Whoever sees the channel sees its category: it is public, or both have
+    // the same access.
+    let view = ChannelView {
+        category_id: channel.category_id,
+        ..channel.clone().into()
+    };
     privacy::publish(
         &state,
         id,
@@ -1627,6 +1654,10 @@ struct ChannelInput {
     roles: Vec<Uuid>,
     #[serde(default)]
     members: Vec<Uuid>,
+    /// The category it goes in, last. A private one decides who sees it,
+    /// whatever is asked for here.
+    #[serde(default, rename = "categoryId")]
+    category_id: Option<Uuid>,
 }
 
 /// Channels that hold messages: text channels, direct messages and the room

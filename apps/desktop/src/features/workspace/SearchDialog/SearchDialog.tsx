@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CircleUserRound, LoaderCircle, MessageSquareText, Search, SquareSlash, Volume2, X } from "lucide-react";
-import type { Channel, ChannelHit, MessageHit, SearchResults, Server, User } from "@noxxie/shared";
+import type { Channel, ChannelHit, DirectMessageHit, MessageHit, SearchResults, Server, User } from "@noxxie/shared";
 import { api, message } from "@/lib/api";
 import { messageTime } from "@/lib/display";
 import { mentionText } from "@/lib/mentions";
@@ -21,12 +21,20 @@ export type SearchPick =
   /** Shows the person's profile card. */
   | { kind: "profile"; user: User }
   | { kind: "server"; server: Server }
-  | { kind: "message"; message: MessageHit };
+  | { kind: "message"; message: MessageHit }
+  /** Opens the direct conversation at the message. */
+  | { kind: "direct"; message: DirectMessageHit };
+
+/** What the results show: everything, or one side of the app. */
+type Filter = "all" | "direct" | "servers";
+const FILTERS: Filter[] = ["all", "direct", "servers"];
+const DIRECT_KINDS: Option["kind"][] = ["person", "direct"];
 
 type Option =
   | { kind: "person"; user: User }
   | { kind: "server"; server: Server }
   | { kind: "channel"; channel: ChannelHit }
+  | { kind: "direct"; message: DirectMessageHit }
   | { kind: "message"; message: MessageHit }
   | { kind: "command"; command: Command; target: CommandTarget | null; disabled: string | null };
 
@@ -76,7 +84,7 @@ const optionKey = (option: Option) =>
   : option.kind === "person" ? `person:${option.user.id}`
   : option.kind === "server" ? `server:${option.server.id}`
   : option.kind === "channel" ? `channel:${option.channel.id}`
-  : `message:${option.message.id}`;
+  : `${option.kind}:${option.message.id}`;
 
 const toHit = (channel: Channel, server: Server): ChannelHit =>
   ({ id: channel.id, serverId: server.id, serverName: server.name, name: channel.name, type: channel.type });
@@ -107,7 +115,8 @@ export function SearchDialog({ onClose, onPick, servers = [], serverId = null, c
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResults | null>(null);
   const [loading, setLoading] = useState(false);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState<"messages" | "direct" | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [running, setRunning] = useState(false);
@@ -194,26 +203,35 @@ export function SearchDialog({ onClose, onPick, servers = [], serverId = null, c
     if (parsed.mode !== "search") return [];
     const known = rankByName(contacts, parsed.text, p => p.name);
     const people = [...known, ...(results?.people ?? []).filter(p => !known.some(k => k.id === p.id))];
-    return [
+    const all: Option[] = [
       ...people.map(user => ({ kind: "person" as const, user })),
       ...rankByName(servers, parsed.text, s => s.name, SERVER_LIMIT).map(server => ({ kind: "server" as const, server })),
       ...(results?.channels ?? []).map(channel => ({ kind: "channel" as const, channel })),
+      ...(results?.directMessages ?? []).map(item => ({ kind: "direct" as const, message: item })),
       ...(results?.messages ?? []).map(item => ({ kind: "message" as const, message: item })),
     ];
-  }, [parsed, commands, shortcutServers, serverId, channels, remote, contacts, results, servers, t]);
+    return filter === "all" ? all : all.filter(item => DIRECT_KINDS.includes(item.kind) === (filter === "direct"));
+  }, [filter, parsed, commands, shortcutServers, serverId, channels, remote, contacts, results, servers, t]);
 
   // The first result is the one Enter picks whenever the list changes (not on every re-render).
   const optionsKey = options.map(optionKey).join("|");
   useEffect(() => setActive(0), [optionsKey]);
 
-  async function loadMore() {
-    if (!results?.nextCursor || more) return;
-    setMore(true);
+  /** The next page of one of the two groups; the other stays as it is. */
+  async function loadMore(group: "messages" | "direct") {
+    const cursor = group === "direct" ? results?.nextDirectCursor : results?.nextCursor;
+    if (!cursor || more) return;
+    setMore(group);
+    const text = searched.current;
     try {
-      const page = await api.search(searched.current, results.nextCursor);
-      setResults(current => current && { ...current, messages: [...current.messages, ...page.messages], nextCursor: page.nextCursor });
+      const page = await (group === "direct" ? api.searchDirect(text, cursor) : api.search(text, cursor));
+      // Another search took its place.
+      if (searched.current !== text) return;
+      setResults(current => current && (group === "direct"
+        ? { ...current, directMessages: [...current.directMessages ?? [], ...page.directMessages ?? []], nextDirectCursor: page.nextDirectCursor }
+        : { ...current, messages: [...current.messages, ...page.messages], nextCursor: page.nextCursor }));
     } catch (cause) { setError(message(cause)); }
-    finally { setMore(false); }
+    finally { setMore(null); }
   }
 
   async function runCommand(option: Extract<Option, { kind: "command" }>) {
@@ -237,6 +255,7 @@ export function SearchDialog({ onClose, onPick, servers = [], serverId = null, c
     if (option.kind === "person") onPick({ kind: secondary ? "profile" : "person", user: option.user });
     else if (option.kind === "server") onPick({ kind: "server", server: option.server });
     else if (option.kind === "channel") onPick({ kind: "channel", channel: option.channel });
+    else if (option.kind === "direct") onPick({ kind: "direct", message: option.message });
     else onPick({ kind: "message", message: option.message });
     onClose();
   };
@@ -325,6 +344,11 @@ export function SearchDialog({ onClose, onPick, servers = [], serverId = null, c
       {/* On a phone there is no Esc: the screen-wide search closes here. */}
       <button type="button" className={`icon-button ${styles.searchClose}`} aria-label={tc("close")} title={tc("close")} onClick={onClose}><X size={18} /></button>
     </div>
+    {parsed.mode === "search" && <div className={styles.searchFilters} role="group" aria-label={t("searchFilter")}>
+      {FILTERS.map(kind => <button key={kind} type="button" aria-pressed={filter === kind} 
+        onMouseDown={event => event.preventDefault()} onClick={() => setFilter(kind)}>
+        {t(kind === "all" ? "filterAll" : kind === "direct" ? "directGroup" : "servers")}</button>)}
+    </div>}
     <div ref={resultsRef} id="search-results" className={styles.searchResults} role="listbox" aria-label={t("results")} aria-busy={loading || running}>
       <span ref={pill} className="glide-menu__pill" aria-hidden="true" />
       {error && <p className={`inline-error ${styles.searchStatus}`} role="alert">{error}</p>}
@@ -361,6 +385,22 @@ export function SearchDialog({ onClose, onPick, servers = [], serverId = null, c
         <div><strong>{highlight(item.channel.name, q)}</strong><small>{item.channel.type === "voice" ? t("voiceRoom") : t("textChannel")} · {item.channel.serverName}</small></div>
       </>, t(item.channel.type === "voice" ? "roomOption" : "channelOption", { name: item.channel.name, server: item.channel.serverName })))}
 
+      {section("direct", t("directGroup"), (item, index) => {
+        if (item.kind !== "direct") return null;
+        const { author, user, content, mentions, createdAt } = item.message;
+        const theirs = author.id === user.id;
+        const text = snippet(mentionText(content, mentions), q);
+        return option(index, <>
+        <Avatar name={author.name} src={author.avatar} still={author.avatarStill} size="sm" />
+        <div>
+          <small>{theirs ? t.rich("directMeta", { author: <strong>{author.name}</strong>, time: messageTime(createdAt) })
+            : t.rich("directOwnMeta", { you: <strong>{t("directYou")}</strong>, name: user.name, time: messageTime(createdAt) })}</small>
+          <span className={styles.resultSnippet}>{highlight(text, q)}</span>
+        </div>
+      </>, t("directOption", { author: theirs ? author.name : t("directYou"), name: user.name, content: text }));
+      })}
+      {parsed.mode === "search" && filter !== "servers" && results?.nextDirectCursor && <button className={`button secondary small ${styles.searchMore}`} disabled={!!more} onClick={() => void loadMore("direct")}>{more === "direct" ? tc("loading") : t("moreDirect")}</button>}
+
       {section("message", t("messages"), (item, index) => {
         if (item.kind !== "message") return null;
         const text = item.message.moderated ? moderatedText(item.message.moderated)
@@ -373,7 +413,7 @@ export function SearchDialog({ onClose, onPick, servers = [], serverId = null, c
         </div>
       </>, t("messageOption", { author: item.message.author.name, channel: item.message.channelName, content: text }));
       })}
-      {parsed.mode === "search" && results?.nextCursor && <button className={`button secondary small ${styles.searchMore}`} disabled={more} onClick={() => void loadMore()}>{more ? tc("loading") : t("moreMessages")}</button>}
+      {parsed.mode === "search" && filter !== "direct" && results?.nextCursor && <button className={`button secondary small ${styles.searchMore}`} disabled={!!more} onClick={() => void loadMore("messages")}>{more === "messages" ? tc("loading") : t("moreMessages")}</button>}
     </div>
   </dialog>;
 }

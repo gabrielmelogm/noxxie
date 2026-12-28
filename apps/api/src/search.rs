@@ -1,4 +1,5 @@
-//! Global search (Ctrl+K) over the servers the user belongs to.
+//! Global search (Ctrl+K) over the servers the user belongs to and their own
+//! direct conversations.
 use super::*;
 use axum::extract::Query;
 use sea_orm::{DbBackend, FromQueryResult, Statement};
@@ -12,6 +13,10 @@ pub(crate) struct SearchInput {
     /// Message cursor: only messages with a lower id. Channels and people are
     /// returned on the first page only.
     before: Option<i64>,
+    /// Cursor of the direct messages, apart from `before`: a request with only
+    /// one of the two loads more of that group and leaves the other empty.
+    #[serde(rename = "beforeDirect")]
+    before_direct: Option<i64>,
 }
 
 #[derive(Serialize, FromQueryResult)]
@@ -54,6 +59,32 @@ struct MessageHit {
     mentions: Vec<UserView>,
 }
 
+#[derive(FromQueryResult)]
+struct DirectRow {
+    id: i64,
+    channel_id: Uuid,
+    author_id: Option<Uuid>,
+    content: String,
+    created_at: chrono::DateTime<Utc>,
+    other_id: Uuid,
+}
+
+/// A message of a direct conversation, with who it was with.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DirectHit {
+    id: String,
+    channel_id: Uuid,
+    /// The other person of the conversation, whoever wrote the message.
+    user: UserView,
+    author: UserView,
+    content: String,
+    created_at: chrono::DateTime<Utc>,
+    /// People mentioned as `<@id>` in the text.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    mentions: Vec<UserView>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Results {
@@ -62,6 +93,68 @@ pub(crate) struct Results {
     messages: Vec<MessageHit>,
     /// Pass as `before` to load more messages; absent on the last page.
     next_cursor: Option<String>,
+    /// Apart from `messages`, whose readers expect a server in every result.
+    direct_messages: Vec<DirectHit>,
+    /// Pass as `beforeDirect` to load more direct messages.
+    next_direct_cursor: Option<String>,
+}
+
+/// Messages of the user's own conversations. Being one of the two people in
+/// `dm_channels` is the only way in, on every page.
+async fn direct_messages(
+    db: &DatabaseConnection,
+    user: Uuid,
+    query: &str,
+    before: Option<i64>,
+) -> ApiResult<(Vec<DirectHit>, Option<String>)> {
+    let mut rows = DirectRow::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"SELECT msg.id, msg.channel_id, msg.author_id, msg.content, msg.created_at,
+                  CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END AS other_id
+           FROM dm_channels d
+           JOIN messages msg ON msg.channel_id = d.channel_id
+           WHERE (d.user_a = $1 OR d.user_b = $1)
+             AND to_tsvector('simple', msg.content) @@ to_tsquery('simple', $2)
+             AND msg.moderated IS NULL
+             AND ($3::bigint IS NULL OR msg.id < $3)
+           ORDER BY msg.id DESC
+           LIMIT $4"#,
+        [
+            user.into(),
+            query.into(),
+            before.into(),
+            (MESSAGE_PAGE + 1).into(),
+        ],
+    ))
+    .all(db)
+    .await?;
+    let more = rows.len() > MESSAGE_PAGE as usize;
+    rows.truncate(MESSAGE_PAGE as usize);
+    let next = more
+        .then(|| rows.last().map(|m| m.id.to_string()))
+        .flatten();
+    let authors = messages::Authors::load(
+        db,
+        rows.iter()
+            .flat_map(|m| [(m.author_id, None), (Some(m.other_id), None)]),
+        rows.iter().flat_map(|m| messages::mentioned(&m.content)),
+    )
+    .await?;
+    let hits = rows
+        .into_iter()
+        .filter_map(|m| {
+            Some(DirectHit {
+                user: authors.get(Some(m.other_id), None)?,
+                author: authors.get(m.author_id, None)?,
+                mentions: authors.mentions(&m.content),
+                id: m.id.to_string(),
+                channel_id: m.channel_id,
+                content: m.content,
+                created_at: m.created_at,
+            })
+        })
+        .collect();
+    Ok((hits, next))
 }
 
 /// Prefix query over the words of the input. Words keep only letters and
@@ -95,7 +188,7 @@ pub(crate) async fn search(
         return Err(ApiError::bad("A busca deve ter entre 1 e 100 caracteres."));
     }
     let (mut channels, mut people) = (Vec::new(), Vec::new());
-    if input.before.is_none() {
+    if input.before.is_none() && input.before_direct.is_none() {
         let pattern = like_pattern(q);
         channels = ChannelHit::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -139,9 +232,16 @@ pub(crate) async fn search(
             .collect();
     }
 
-    let mut rows = match text_query(q) {
+    let text = text_query(q);
+    let (direct_messages, next_direct_cursor) = match &text {
+        Some(query) if input.before.is_none() || input.before_direct.is_some() => {
+            direct_messages(&state.db, user.id, query, input.before_direct).await?
+        }
+        _ => (Vec::new(), None),
+    };
+    let mut rows = match text {
         // The expression matches the messages_search GIN index.
-        Some(query) => {
+        Some(query) if input.before_direct.is_none() || input.before.is_some() => {
             MessageRow::find_by_statement(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 concat!(r#"SELECT msg.id, msg.channel_id, msg.author_id, msg.discord_author, msg.content, msg.created_at,
@@ -167,7 +267,7 @@ pub(crate) async fn search(
             .all(&state.db)
             .await?
         }
-        None => Vec::new(),
+        _ => Vec::new(),
     };
     let more = rows.len() > MESSAGE_PAGE as usize;
     rows.truncate(MESSAGE_PAGE as usize);
@@ -202,6 +302,8 @@ pub(crate) async fn search(
         people,
         messages,
         next_cursor,
+        direct_messages,
+        next_direct_cursor,
     }))
 }
 

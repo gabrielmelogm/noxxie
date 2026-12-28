@@ -52,6 +52,13 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         // Who sees a private channel: every member reloads their channel
         // list, and whoever lost access leaves its call.
         ("PUT", "/channels/{id}/access") => per(10, 60),
+        // Categories: these reach every member of the server, who reload
+        // their channel list. Moving sends one request per change of place.
+        ("POST", "/servers/{id}/categories") => per(10, 60),
+        ("PATCH" | "DELETE", "/categories/{id}") => per(10, 60),
+        ("POST", "/servers/{id}/channels/move") => per(30, 60),
+        // Closing one reaches the user's other devices.
+        ("PUT" | "DELETE", "/categories/{id}/collapse") => per(20, 10),
         // Silencing reaches the user's other devices.
         ("PUT" | "DELETE", "/channels/{id}/mute") => per(20, 10),
         ("POST", "/files") => per(20, 60),
@@ -422,6 +429,12 @@ mod tests {
             (Method::DELETE, "/api/channels/{id}/voice/{user}/mute"),
             (Method::POST, "/api/channels/{id}/voice/{user}/move"),
             (Method::DELETE, "/api/channels/{id}/voice/{user}"),
+            (Method::POST, "/api/servers/{id}/categories"),
+            (Method::PATCH, "/api/categories/{id}"),
+            (Method::DELETE, "/api/categories/{id}"),
+            (Method::POST, "/api/servers/{id}/channels/move"),
+            (Method::PUT, "/api/categories/{id}/collapse"),
+            (Method::DELETE, "/api/categories/{id}/collapse"),
             (Method::POST, "/api/releases/notify"),
             (Method::GET, "/api/realtime"),
             (Method::PUT, "/api/push/devices"),

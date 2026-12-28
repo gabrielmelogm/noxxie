@@ -1,11 +1,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type { Channel, ChatMessage, CloudFile, GifChoice, MessagePage, Reaction, ReadState, Server, User } from "@noxxie/shared";
-import { EyeOff, FileText, Flag, History, ImagePlay, LogOut, MessageSquareText, Pencil, Pin, PinOff, Plus, Reply, SendHorizontal, Smile, SmilePlus, Trash2, Upload, X } from "lucide-react";
+import { ArrowDown, EyeOff, FileText, Flag, History, ImagePlay, LogOut, MessageSquareText, Pencil, Pin, PinOff, Plus, Reply, SendHorizontal, Smile, SmilePlus, Trash2, Upload, X } from "lucide-react";
 import { TYPING_INTERVAL, typingLabel, useTyping } from "@/hooks/useTyping";
 import { formatDateTime, useT } from "@/i18n";
 import { api, message } from "@/lib/api";
 import { dayLabel, messageTime } from "@/lib/display";
 import { fileProblem, MAX_FILES_PER_MESSAGE, uploadFile } from "@/lib/files";
+import { awayFromEnd, guideAt, openingBatch, startsAbove, withArrivals, type Side, type UnreadBatch } from "@/lib/chatScroll";
+import { motionReduced } from "@/lib/motion";
 import { useHoldAwake } from "@/lib/traySleep";
 import type { Realtime } from "@/lib/realtime";
 import { encodeMentions, everyoneMatches, mentionMatches, mentionQuery, mentionsEveryone, mentionText } from "@/lib/mentions";
@@ -292,6 +294,8 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const [older, setOlder] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [retry, setRetry] = useState(0);
+  const hasOlder = useRef(hasMore);
+  hasOlder.current = hasMore;
   const cursor = useRef<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const pinBottom = useRef(true);
@@ -319,11 +323,18 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   if (start.current === undefined && readState !== undefined) start.current = readState;
   /** The chat opens once it knows where the user left off. */
   const markerKnown = !onRead || start.current !== undefined;
-  const [dismissed, setDismissed] = useState(false);
-  const opening = start.current;
-  const unreadFrom = !dismissed && opening && opening.unread > 0 && opening.lastReadId !== "0" ? opening.lastReadId : null;
-  const unreadFromRef = useRef(unreadFrom);
-  unreadFromRef.current = unreadFrom;
+  /** The unread messages the chat guides to; `undefined` until something changes the ones it opened with. */
+  const [batch, setBatch] = useState<UnreadBatch | null>();
+  const unread = batch === undefined ? openingBatch(start.current) : batch;
+  const unreadRef = useRef(unread);
+  unreadRef.current = unread;
+  const changeUnread = (next: UnreadBatch | null) => {
+    if (next === unreadRef.current) return;
+    unreadRef.current = next;
+    setBatch(next);
+  };
+  /** The newest message already counted as an arrival: a reconnect replays some of them. */
+  const counted = useRef(0n);
   const scrollToDivider = useRef(false);
   /** Newer messages are still to load below the ones shown (the chat opened at the divider). */
   const [gap, setGapState] = useState(false);
@@ -332,7 +343,13 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const newerRequest = useRef<AbortController | null>(null);
   /** Leave the scroll position alone on the next render (newer messages appended below). */
   const hold = useRef(false);
-  const [dividerAbove, setDividerAbove] = useState(false);
+  const [dividerSide, setDividerSide] = useState<Side>("visible");
+  /** More than a screen away from the newest message: "Ir para o final" shows. */
+  const [away, setAway] = useState(false);
+  /** On the way to the end ("Ir para o final"), from this position. */
+  const goingDown = useRef<number | null>(null);
+  /** While the list is being replaced by another part of the history: what arrives meanwhile. */
+  const arriving = useRef<ChatMessage[] | null>(null);
   const lastReported = useRef<string | null>(null);
 
   /** The last message the user can see, or has scrolled past. */
@@ -380,7 +397,9 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const reportRead = useRef(() => {
     if (document.visibilityState === "hidden" || !focused() || hidden.current) return;
     const id = seenUpTo();
-    if (!id || (lastReported.current && BigInt(id) <= BigInt(lastReported.current))) return;
+    if (!id) return;
+    if (pinBottom.current && !gapRef.current && unreadRef.current && !unreadRef.current.seen) changeUnread({ ...unreadRef.current, seen: true });
+    if (lastReported.current && BigInt(id) <= BigInt(lastReported.current)) return;
     lastReported.current = id;
     const after = BigInt(id);
     const remaining = loaded.current.filter(item => BigInt(item.id) > after && item.author.id !== selfId.current).length;
@@ -399,7 +418,17 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   // Uncovered: what is on screen now counts as read.
   useEffect(() => { if (!covered) reportRead(); }, [covered, reportRead]);
 
+  /** Messages that came in with the chat open: the ones the user is not following count as unread. */
+  const arrived = (incoming: ChatMessage[]) => {
+    const fresh = incoming.filter(item => BigInt(item.id) > counted.current);
+    if (!fresh.length) return;
+    counted.current = fresh.map(item => BigInt(item.id)).reduce((a, b) => a > b ? a : b);
+    const others = fresh.filter(item => item.author.id !== selfId.current).map(item => item.id);
+    changeUnread(withArrivals(unreadRef.current, others, pinBottom.current && !gapRef.current));
+  };
+
   const accept = (incoming: ChatMessage[]) => {
+    arriving.current?.push(...incoming);
     setMessages(current => mergeMessages(current, incoming));
     const ids = new Set(incoming.map(item => item.clientId));
     setPending(current => current.filter(item => !ids.has(item.clientId)));
@@ -678,8 +707,12 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       if (cursor.current === "0") cursor.current = null;
       setRetry(n => n + 1);
     }
-    // With newer messages still to load, a live one would leave a hole: paging brings it.
-    if (event.type === "message.created" && event.message.channelId === channel.id && !gapRef.current) accept([event.message]);
+    if (event.type === "message.created" && event.message.channelId === channel.id) {
+      arrived([event.message]);
+      // With newer messages still to load, a live one would leave a hole: paging brings it.
+      if (!gapRef.current) accept([event.message]);
+      else arriving.current?.push(event.message);
+    }
     if (event.type === "message.updated" && event.message.channelId === channel.id) {
       const updated = event.message;
       // Replies to it show the new text too.
@@ -716,29 +749,31 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       // reconnect, replay from this point so a missed event cannot be skipped.
       const initial = !cursor.current;
       if (initial) {
-        // A focused message opens the page that ends with it, then catches up below.
-        // Unread messages open the page that ends with the last one read, plus one page after it.
-        const from = focusId ? null : unreadFromRef.current;
-        const end = focusId || from;
-        const page = await api.messages(channel.id, end ? { before: (BigInt(end) + 1n).toString() } : {}, controller.signal);
+        // A focused message opens the page that ends with it, plus one page after it.
+        // Unread messages do the same, from the last one read. The rest loads on the way down.
+        const end = focusId || unreadRef.current?.from;
+        // Shown together: the first page alone would look like the end of the chat, with everything read.
+        const [page, next] = await Promise.all([
+          api.messages(channel.id, end ? { before: (BigInt(end) + 1n).toString() } : {}, controller.signal),
+          end ? api.messages(channel.id, { after: end }, controller.signal) : null,
+        ]);
         if (controller.signal.aborted) return;
-        accept(page.messages);
+        accept(next ? [...page.messages, ...next.messages] : page.messages);
         setHasMore(page.hasMore);
-        cursor.current = page.messages.at(-1)?.id || "0";
-        if (from) {
-          const next = await api.messages(channel.id, { after: from }, controller.signal);
-          if (controller.signal.aborted) return;
-          accept(next.messages);
-          cursor.current = next.messages.at(-1)?.id || page.messages.at(-1)?.id || from;
+        cursor.current = next?.messages.at(-1)?.id || page.messages.at(-1)?.id || end || "0";
+        if (next) {
           setGap(next.hasMore);
-          scrollToDivider.current = true;
+          scrollToDivider.current = !focusId;
         }
       }
-      if (initial ? !!focusId : !gapRef.current) {
+      if (!initial) {
         let more = true;
-        while (more && !controller.signal.aborted) {
+        while (more && !controller.signal.aborted && !gapRef.current) {
           const page = await api.messages(channel.id, { after: cursor.current! }, controller.signal);
           if (controller.signal.aborted) return;
+          // The list jumped to another part of the history meanwhile.
+          if (gapRef.current) break;
+          arrived(page.messages);
           accept(page.messages);
           cursor.current = page.messages.at(-1)?.id || cursor.current;
           more = page.hasMore;
@@ -758,15 +793,28 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
 
   useEffect(() => () => { olderRequest.current?.abort(); newerRequest.current?.abort(); }, []);
 
-  /** Shows the "N novas mensagens" bar while the divider is above the visible part of the list. */
+  const toEnd = (element: HTMLElement) => element.scrollHeight - element.scrollTop - element.clientHeight;
+
+  /** Works out where the first unread message is, for the guide to it, and how far the end is. */
   const updateUnreadBar = () => {
     const element = list.current;
-    const divider = element?.querySelector("[data-new-divider]");
-    setDividerAbove(!!element && !!divider && divider.getBoundingClientRect().bottom < element.getBoundingClientRect().top);
+    if (!element) return;
+    setAway(awayFromEnd(toEnd(element), element.clientHeight, gapRef.current));
+    const divider = element.querySelector("[data-new-divider]");
+    if (!divider) {
+      // Not loaded: in an older page, or in the newer ones still to come.
+      const above = !!unreadRef.current && startsAbove(unreadRef.current, loaded.current[0]?.id, hasOlder.current);
+      setDividerSide(above ? "above" : gapRef.current ? "below" : "visible");
+      return;
+    }
+    const line = divider.getBoundingClientRect(), box = element.getBoundingClientRect();
+    setDividerSide(line.bottom < box.top ? "above" : line.top > box.bottom ? "below" : "visible");
   };
 
   /** Loads the next page below, when the chat opened at the divider and the user nears the end. */
-  const nearEnd = (element: HTMLElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 300;
+  const nearEnd = (element: HTMLElement) => toEnd(element) < 300;
+  /** After placing the list: a short chat may show its end already, and follows it from there. */
+  const placed = (element: HTMLElement) => { pinBottom.current = !gapRef.current && element.clientHeight > 0 && toEnd(element) < 80; };
 
   useLayoutEffect(() => {
     const element = list.current;
@@ -776,12 +824,12 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     scrollToDivider.current = false;
     if (focused) {
       scrollToFocus.current = false;
-      pinBottom.current = false;
       focused.scrollIntoView?.({ block: "center" });
+      placed(element);
     } else if (divider) {
       // Opens where the user left off: the divider near the top of the view.
-      pinBottom.current = false;
       element.scrollTop += divider.getBoundingClientRect().top - element.getBoundingClientRect().top - 16;
+      placed(element);
     } else if (anchor.current) {
       const row = element.querySelector(`[data-message-id="${anchor.current.id}"]`);
       if (row) element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.current.offset;
@@ -795,7 +843,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     updateUnreadBar();
     if (gapRef.current && nearEnd(element)) void loadNewer();
     trimTop();
-  }, [messages, pending]);
+  }, [messages, pending, unread?.from]);
 
   // The link's preview makes the composer taller: the last message stays in view.
   const linkDraftHeight = linkDraft.removed ? "removed" : !!linkDraft.preview;
@@ -872,33 +920,96 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     finally { if (newerRequest.current === controller) newerRequest.current = null; }
   }
 
-  /** Sending a message: the divider goes, and the chat catches up to the present. */
-  function leaveUnread() {
-    setDismissed(true);
-    if (!gapRef.current) return;
+  /**
+   * Replaces the list by another part of the history, out of the pages loaded: the first
+   * unread message (`from`), or the end of the chat. Returns the newest message loaded.
+   */
+  async function reopen(from: string | null) {
+    olderRequest.current?.abort();
     newerRequest.current?.abort();
-    newerRequest.current = null;
-    setGap(false);
-    // A reload from the watermark replays everything up to the newest message.
-    setRetry(n => n + 1);
+    setOlder(false);
+    const controller = new AbortController();
+    newerRequest.current = controller;
+    const meanwhile: ChatMessage[] = [];
+    arriving.current = meanwhile;
+    try {
+      const page = await api.messages(channel.id, from ? { before: (BigInt(from) + 1n).toString() } : {}, controller.signal);
+      const next = from ? await api.messages(channel.id, { after: from }, controller.signal) : null;
+      if (controller.signal.aborted) return undefined;
+      const found = mergeMessages(page.messages, next?.messages ?? []);
+      const more = !!next?.hasMore;
+      setGap(more);
+      cursor.current = found.at(-1)?.id || "0";
+      anchor.current = null;
+      hold.current = false;
+      pinBottom.current = !from;
+      scrollToDivider.current = !!from;
+      const shown = more ? found : mergeMessages(found, meanwhile);
+      setMessages(shown);
+      setHasMore(page.hasMore);
+      setError("");
+      return shown.at(-1)?.id;
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(message(cause));
+      return undefined;
+    } finally {
+      if (arriving.current === meanwhile) arriving.current = null;
+      if (newerRequest.current === controller) newerRequest.current = null;
+    }
+  }
+
+  /** Sending a message: the divider goes, and the chat goes to the present. */
+  function leaveUnread() {
+    changeUnread(null);
+    if (gapRef.current) void reopen(null);
+  }
+
+  function scrollTo(top: number) {
+    const element = list.current!;
+    if (element.scrollTo && !motionReduced()) element.scrollTo({ top, behavior: "smooth" });
+    else element.scrollTop = top;
   }
 
   function jumpToDivider() {
-    const divider = list.current?.querySelector<HTMLElement>("[data-new-divider]");
-    if (!divider) return;
+    const from = unreadRef.current?.from;
+    const element = list.current;
+    const divider = element?.querySelector<HTMLElement>("[data-new-divider]");
+    if (!element || !divider) { if (from) void reopen(from); return; }
     pinBottom.current = false;
-    divider.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    const place = () => element.scrollTop + divider.getBoundingClientRect().top - element.getBoundingClientRect().top - 16;
+    // Rows laid out on the way may turn out taller than estimated: settle on the line at
+    // the end, unless the user took over.
+    const stop = new AbortController();
+    const options = { once: true, passive: true, signal: stop.signal };
+    for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"]) element.addEventListener(kind, () => stop.abort(), options);
+    element.addEventListener("scrollend", () => { stop.abort(); if (divider.isConnected) element.scrollTop = place(); }, options);
+    scrollTo(place());
   }
 
-  /** "Marcar como lida": everything loaded counts as read, and the divider goes. */
+  function readUpTo(id: string | undefined) {
+    if (!id) return;
+    lastReported.current = id;
+    reader.current?.(id, 0);
+  }
+
+  /** "Marcar como lida": everything counts as read, and the divider goes. */
   function markAllRead() {
-    const id = gapRef.current ? cursor.current : messages.at(-1)?.id;
-    if (id && id !== "0") {
-      lastReported.current = id;
-      reader.current?.(id, 0);
-    }
-    setDismissed(true);
-    setDividerAbove(false);
+    changeUnread(null);
+    if (!gapRef.current) { readUpTo(messages.at(-1)?.id); return; }
+    // The newest message is not loaded: ask which one it is, without leaving the place.
+    void api.messages(channel.id).then(page => readUpTo(page.messages.at(-1)?.id)).catch(cause => setError(message(cause)));
+  }
+
+  /** "Ir para o final": the newest message, with everything read. */
+  function goToEnd() {
+    changeUnread(null);
+    if (gapRef.current) { void reopen(null).then(readUpTo); return; }
+    readUpTo(messages.at(-1)?.id);
+    const element = list.current;
+    if (!element) return;
+    goingDown.current = element.scrollTop;
+    pinBottom.current = true;
+    scrollTo(element.scrollHeight);
   }
 
   async function send(item: Pending) {
@@ -969,7 +1080,8 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   }
 
   const welcome = !messages.length && !loading && !hasMore;
-  const dividerId = newDividerId(messages, unreadFrom, self?.id);
+  const dividerId = unread && !startsAbove(unread, messages[0]?.id, hasMore) ? newDividerId(messages, unread.from, self?.id) : undefined;
+  const guide = guideAt(unread, dividerSide);
   const imported = channel.source === "discord";
   const importing = imported && !!channel.readOnly;
   const typingText = typingLabel(typing);
@@ -1128,7 +1240,11 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
   const onScroll = () => {
     const element = list.current!;
-    pinBottom.current = !gapRef.current && element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+    const distance = toEnd(element);
+    // Going to the end counts as being there, until the user scrolls back up.
+    if (goingDown.current !== null && (distance < 80 || element.scrollTop < goingDown.current)) goingDown.current = null;
+    if (goingDown.current !== null) goingDown.current = element.scrollTop;
+    pinBottom.current = !gapRef.current && (distance < 80 || goingDown.current !== null);
     if (scrollFrame.current) return;
     scrollFrame.current = requestAnimationFrame(() => {
       scrollFrame.current = 0;
@@ -1153,8 +1269,8 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     {dragging && <div className={styles.dropOverlay} aria-hidden="true"><Upload size={32} /><strong>{t("dropToAttach")}</strong><span>{t("dropLimit", { max: MAX_FILES_PER_MESSAGE })}</span></div>}
     {error && <div className="chat-error" role="alert">{error} <button className="link-button" onClick={() => setRetry(n => n + 1)}>{common.t("retry")}</button></div>}
     {notice && <div className="chat-error" role="alert">{notice} <button className="link-button" onClick={() => setNotice("")}>{common.t("close")}</button></div>}
-    {unreadFrom && dividerAbove && <div className={styles.unreadBar}>
-      <button type="button" className={styles.unreadJump} onClick={jumpToDivider}>{unreadCountLabel(opening!.unread)}</button>
+    {unread && guide === "top" && <div className={styles.unreadBar}>
+      <button type="button" className={styles.unreadJump} onClick={jumpToDivider}>{unreadCountLabel(unread.count)}</button>
       <button type="button" className={styles.unreadMark} onClick={markAllRead}>{t("markRead")}</button>
     </div>}
     <div ref={list} className={styles.messageList} role="log" aria-label={t("messages")} aria-live="polite" onScroll={onScroll}>
@@ -1184,6 +1300,10 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
         </div>
       </article>)}
     </div>
+    {(away || guide === "bottom") && <div className={styles.scrollTools}>
+      {unread && guide === "bottom" && <button type="button" className={styles.unreadBelow} onClick={jumpToDivider}>{unreadCountLabel(unread.count)}<ArrowDown size={14} aria-hidden="true" /></button>}
+      {away && <button type="button" className={styles.jumpToEnd} aria-label={t("goToEnd")} title={t("goToEnd")} onClick={goToEnd}><ArrowDown size={20} aria-hidden="true" /></button>}
+    </div>}
     {messageMenu.element}
     {reporting && <ReportDialog message={reporting} user={reporting.author} onClose={() => setReporting(null)} />}
     {viewing && <MediaViewer media={viewing} onClose={() => setViewing(null)} />}

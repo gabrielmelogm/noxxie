@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowLeft, LogIn, Maximize2, MessageSquareText, Minimize2, Plus, RefreshCw, WifiOff, X } from "lucide-react";
-import type { Channel, DiscordAccount, Server, User, VoiceParticipant } from "@noxxie/shared";
+import type { Channel, ChannelCategory, DirectMessageHit, DiscordAccount, Server, User, VoiceParticipant } from "@noxxie/shared";
 import { api, message } from "@/lib/api";
 import { accessOf, can, rolesOf, type Access, type MemberBadge } from "@/lib/roles";
 import { usePictureInPicture } from "@/lib/pip";
@@ -15,6 +15,7 @@ import { useUpdateChecks } from "@/lib/updater";
 import { useActivities } from "@/hooks/useActivities";
 import { useDirectMessages } from "@/hooks/useDirectMessages";
 import { useBlocks } from "@/hooks/useBlocks";
+import { loadCategories, useCategories } from "@/hooks/useCategories";
 import { useFriends } from "@/hooks/useFriends";
 import { useMembers } from "@/hooks/useMembers";
 import { usePins } from "@/hooks/usePins";
@@ -39,6 +40,7 @@ import { ChannelDetails, ChannelHeader, DETAILS_MAX, DETAILS_MIN, roomPresence, 
 import { usePanelWidth } from "@/shared/FloatingPanel";
 import { MembersDialog } from "@/features/servers/Members";
 import { LeaveServerDialog } from "@/features/servers/LeaveServerDialog";
+import { CategoryDialog, DeleteCategoryDialog } from "@/features/workspace/ChannelCategories";
 import { ChannelSidebar, DeleteChannelDialog } from "@/features/workspace/ChannelSidebar";
 import { DirectMessages, DirectMessagesSidebar, DirectProfilePanel, NewMessageDialog } from "@/features/dms/DirectMessages";
 import { PipView } from "@/features/voice/PipView";
@@ -207,6 +209,10 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     setDeletingChannel(current => current?.channel.id === id && !current.busy ? null : current);
     setDialog(current => current?.kind === "edit-channel" && current.channel.id === id ? null : current);
   }, []);
+  const categories = useCategories({ realtime: realtime.client, serverId: selected, channels, setChannels, onGone: dropChannel });
+  const { setCategories } = categories;
+  // Creating (without one), editing or deleting a category.
+  const [categoryDialog, setCategoryDialog] = useState<{ kind: "edit"; category?: ChannelCategory } | { kind: "delete"; category: ChannelCategory } | null>(null);
   const channel = channels.find(c => c.id === channelId);
   const pins = usePins(realtime.client, liveSync, channel?.type === "text" ? channel.id : null);
   // The text channel whose "Fixadas" tab is open: another channel opens on its conversation.
@@ -248,13 +254,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       setChannels(current => current.map(c => c.id === event.channel.id ? { ...c, ...event.channel } : c));
     }
     if (event.type === "channel.deleted" && event.serverId === selected) dropChannel(event.channelId);
-    // Who sees the private channels changed: some may appear, others go away.
-    if (event.type === "channels.changed" && event.serverId === selected) {
-      void api.channels(event.serverId).then(result => {
-        for (const gone of channelsRef.current.filter(c => !result.some(r => r.id === c.id))) dropChannel(gone.id);
-        setChannels(current => result.map(next => ({ ...current.find(c => c.id === next.id), ...next })));
-      }).catch(() => {});
-    }
+    // `channels.changed` (who sees the private channels) reloads the list in useCategories.
     // An imported channel opens for messages when its import is done.
     if (event.type === "discord.import" && event.serverId === selected) {
       const readOnly = event.import.phase === "history";
@@ -387,7 +387,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     else if (callLive) setAskingScreen(true);
   });
   useEffect(() => { if (!inCall) setAskingScreen(false); }, [inCall]);
-  useEffect(() => { setParticipants({}); setChannels([]); setChannelId(null); setDiscordOpen(false); setMembersOpen(false); setServerSettingsOpen(false); setLeavingServer(false); }, [selected]);
+  useEffect(() => { setParticipants({}); setChannels([]); setChannelId(null); setDiscordOpen(false); setMembersOpen(false); setServerSettingsOpen(false); setLeavingServer(false); setCategoryDialog(null); }, [selected]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -410,8 +410,9 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     if (!serverSync) return;
     const controller = new AbortController();
     setChannelLoading(true);
-    void api.channels(selected, controller.signal).then(result => {
+    void Promise.all([api.channels(selected, controller.signal), loadCategories(selected, controller.signal)]).then(([result, found]) => {
       if (controller.signal.aborted) return;
+      if (found) setCategories(found);
       setChannels(current => [...result, ...current.filter(c => c.serverId === selected && !result.some(r => r.id === c.id))]);
       const pending = pendingChannel.current;
       pendingChannel.current = null;
@@ -420,7 +421,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     }).catch(cause => { if (!controller.signal.aborted) setChannelError(message(cause)); })
       .finally(() => { if (!controller.signal.aborted) setChannelLoading(false); });
     return () => controller.abort();
-  }, [selected, channelReload, serverSync]);
+  }, [selected, channelReload, serverSync, setCategories]);
 
   function show(next: View) {
     setView(next);
@@ -490,6 +491,18 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       setFocusMessage({ channelId: pick.message.channelId, messageId: pick.message.id, nonce: Date.now() });
       goToChannel(pick.message.serverId, pick.message.channelId);
     }
+    if (pick.kind === "direct") void openDirectMessage(pick.message).catch(cause => { setDmError(message(cause)); show("dms"); });
+  }
+
+  /** Opens a direct conversation at a message found in the search. */
+  async function openDirectMessage(hit: DirectMessageHit) {
+    // One just started on another device may not be listed yet.
+    if (!dms.conversations.some(c => c.channel.id === hit.channelId)) await dms.open(hit.user.id);
+    setDmError("");
+    setFocusMessage({ channelId: hit.channelId, messageId: hit.id, nonce: Date.now() });
+    setDmId(hit.channelId);
+    setDmPane("open");
+    show("dms");
   }
 
   /** Opens (or starts) the conversation with someone and shows it. */
@@ -634,13 +647,18 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     {!asleep && <>
     <div className={styles.workspaceBody} data-pane={serverPane} inert={dmsOpen} {...SLEEPS_IN_TRAY}>
     {server ? <ChannelSidebar server={server} channels={channels} channelId={channelId} unread={unread.counts}
-      participants={participants} voiceState={voiceState} calls={voice} selfId={user.id} loading={channelLoading} error={channelError}
+      participants={participants} voiceState={voiceState} calls={voice} selfId={user.id} loading={channelLoading} error={channelError || categories.error}
       onSelect={openChannel} onJoin={joinVoice}
-      onCreate={managesChannels ? type => setDialog({ kind: "channel", server, channelType: type }) : undefined}
+      onCreate={managesChannels ? (type, categoryId) => setDialog({ kind: "channel", server, channelType: type, categoryId }) : undefined}
+      categories={categories.categories} onCollapse={(category, collapsed) => categories.collapse(category.id, collapsed)}
+      onMove={managesChannels ? categories.move : undefined}
+      onCreateCategory={managesChannels ? () => setCategoryDialog({ kind: "edit" }) : undefined}
+      onEditCategory={managesChannels ? category => setCategoryDialog({ kind: "edit", category }) : undefined}
+      onDeleteCategory={managesChannels ? category => setCategoryDialog({ kind: "delete", category }) : undefined}
       onEdit={managesChannels ? next => setDialog({ kind: "edit-channel", server, channel: next }) : undefined}
       onDelete={managesChannels ? next => setDeletingChannel({ channel: next, busy: false, error: "" }) : undefined}
       mutes={mutes.active} onMute={(next, duration) => mutes.mute(next.id, duration)} onUnmute={next => mutes.unmute(next.id)}
-      onInvite={selfAccess && can(selfAccess, "createInvite") ? () => setDialog({ kind: "invite", server }) : undefined} onReload={() => setChannelReload(n => n + 1)}
+      onInvite={selfAccess && can(selfAccess, "createInvite") ? () => setDialog({ kind: "invite", server }) : undefined} onReload={() => { categories.dismissError(); setChannelReload(n => n + 1); }}
       onSettings={selfAccess && settingsPages(selfAccess).length ? () => setServerSettingsOpen(true) : undefined} /> : <aside className="sidebar">
       <div className="sidebar-title"><h2>{t("yourSpace")}</h2></div>
       <p className="sidebar-status">{loading ? tc("loading") : t("noServersHint")}</p>
@@ -750,7 +768,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       onOpen={id => { setSelected(id); show("server"); }} onDone={() => setOnboarding(null)} />}
     {dialog && !loading && <ServerDialog mode={dialog} realtime={realtime.client} onClose={() => setDialog(null)} onServer={acceptServer}
       friends={friends.friends} memberIds={dialog.kind === "invite" && dialog.server.id === selected ? members.members.map(member => member.user.id) : []}
-      members={members.members} roles={serverRoles.roles} selfId={user.id}
+      members={members.members} roles={serverRoles.roles} selfId={user.id} categories={categories.categories}
       onInviteFriend={async (person, url) => {
         const conversation = dms.conversations.find(dm => dm.user.id === person.id) ?? await dms.open(person.id);
         await api.sendMessage(conversation.channel.id, crypto.randomUUID(), url);
@@ -761,6 +779,11 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
       // A new channel opens; a renamed one stays where the user is.
       if (dialog.kind === "channel") setChannelId(next.id);
     }} />}
+    {categoryDialog?.kind === "edit" && server && <CategoryDialog key={categoryDialog.category?.id ?? "new"} server={server} category={categoryDialog.category}
+      channelCount={channels.filter(c => c.categoryId && c.categoryId === categoryDialog.category?.id).length}
+      members={members.members} roles={serverRoles.roles} selfId={user.id} onSaved={() => void categories.reload()} onClose={() => setCategoryDialog(null)} />}
+    {categoryDialog?.kind === "delete" && <DeleteCategoryDialog category={categoryDialog.category} channels={channels.filter(c => c.categoryId === categoryDialog.category.id)}
+      onDeleted={() => void categories.reload()} onClose={() => setCategoryDialog(null)} />}
     {deletingChannel && <DeleteChannelDialog channel={deletingChannel.channel} busy={deletingChannel.busy} error={deletingChannel.error}
       onConfirm={() => void deleteChannel(deletingChannel.channel)} onClose={() => setDeletingChannel(null)} />}
     {pip.active && pip.screen && <PipView voice={voice} state={voiceState} screen={pip.screen} />}

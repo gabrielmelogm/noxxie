@@ -178,6 +178,7 @@ export default {
   dropToAttach: "Drop to attach",
   dropLimit: "Up to {max} files of 15 MB each",
   markRead: "Mark as read",
+  goToEnd: "Jump to latest",
   messages: "Messages",
   loadOlder: "Load earlier messages",
   syncing: "Syncing messages…",
