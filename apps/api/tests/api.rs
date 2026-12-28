@@ -50,6 +50,9 @@ mod link_preview;
 #[path = "api/avatar.rs"]
 mod avatar;
 
+#[path = "api/encaminhar.rs"]
+mod encaminhar;
+
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn event(socket: &mut Socket, kind: &str) -> Value {

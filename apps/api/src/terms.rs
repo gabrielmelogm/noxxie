@@ -66,6 +66,7 @@ fn creates_content(method: &Method, path: &str) -> bool {
                 | "/discord/guilds/{guild}/import"
                 | "/invites/{code}/join"
                 | "/channels/{id}/messages"
+                | "/channels/{id}/messages/{message}/forward"
                 | "/files"
                 | "/dms"
                 | "/friends/requests"
@@ -118,6 +119,10 @@ mod tests {
     fn only_creating_waits_for_the_terms() {
         for (method, path) in [
             (Method::POST, "/api/channels/{id}/messages"),
+            (
+                Method::POST,
+                "/api/channels/{id}/messages/{message}/forward",
+            ),
             (Method::POST, "/api/files"),
             (Method::PATCH, "/api/me"),
         ] {

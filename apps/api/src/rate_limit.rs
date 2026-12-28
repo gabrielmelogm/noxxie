@@ -45,6 +45,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
             per(10, 60)
         }
         ("POST", "/channels/{id}/messages") => per(10, 10),
+        // Up to 5 messages each, which also count above (see `spend_messages`).
+        ("POST", "/channels/{id}/messages/{message}/forward") => per(10, 10),
         ("PATCH", "/channels/{id}/messages/{message}") => per(20, 60),
         ("PUT" | "DELETE", "/channels/{id}/messages/{message}/reactions/{emoji}") => per(30, 10),
         // Renaming or deleting a channel reaches every member of the server.
@@ -171,6 +173,24 @@ impl Limiter {
         self.hit(route, client, rule, Instant::now())
     }
 
+    /// Counts messages someone sends through another route as if each were a
+    /// request to send one, so no route sends more than that one allows.
+    pub(crate) async fn spend_messages(
+        &self,
+        user: uuid::Uuid,
+        messages: usize,
+    ) -> Result<(), Duration> {
+        const SEND: &str = "/api/channels/{id}/messages";
+        let Some(rule) = rule(&Method::POST, SEND) else {
+            return Ok(());
+        };
+        for _ in 0..messages {
+            self.count(&format!("POST {SEND}"), format!("user:{user}"), rule)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Counts a request; `Err` holds how long until the client may try again.
     fn hit(&self, route: &str, client: String, rule: Rule, now: Instant) -> Result<(), Duration> {
         let mut windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
@@ -248,21 +268,24 @@ pub async fn limit(State(limiter): State<Arc<Limiter>>, request: Request, next: 
     };
     match limiter.count(&route, client, rule).await {
         Ok(()) => next.run(request).await,
-        Err(wait) => {
-            let seconds = wait.as_secs().max(1);
-            let mut response = (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(serde_json::json!({
-                    "error": "Muitas tentativas seguidas. Espere um pouco e tente de novo."
-                })),
-            )
-                .into_response();
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
-            response
-        }
+        Err(wait) => refused(wait),
     }
+}
+
+/// The answer to who passed a limit.
+pub(crate) fn refused(wait: Duration) -> Response {
+    let seconds = wait.as_secs().max(1);
+    let mut response = (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(serde_json::json!({
+            "error": "Muitas tentativas seguidas. Espere um pouco e tente de novo."
+        })),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+    response
 }
 
 #[cfg(test)]
@@ -382,6 +405,10 @@ mod tests {
         assert!(rule(&Method::GET, "/api/channels/{id}/messages").is_none());
         for (method, path) in [
             (Method::PUT, "/api/blocks/{id}"),
+            (
+                Method::POST,
+                "/api/channels/{id}/messages/{message}/forward",
+            ),
             (Method::DELETE, "/api/blocks/{id}"),
             (Method::GET, "/api/discord/guilds"),
             (Method::POST, "/api/auth/apple"),

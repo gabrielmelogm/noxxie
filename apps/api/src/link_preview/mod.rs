@@ -501,9 +501,10 @@ async fn attach(state: &AppState, channel: &channel::Model, id: i64, link: &str)
         return Ok(());
     };
     let view = messages::view_one(&state.db, message).await?;
-    dms::publish(
+    forward::publish(
         state,
         channel,
+        &view,
         serde_json::json!({ "type": "message.updated", "message": view }),
     )
     .await

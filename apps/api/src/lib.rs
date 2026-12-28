@@ -12,6 +12,7 @@ mod dms;
 mod entities;
 pub mod fcm;
 mod files;
+mod forward;
 mod friends;
 pub mod google;
 mod invites;
@@ -431,6 +432,10 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         .route(
             "/channels/{id}/messages/{message}/pin",
             axum::routing::put(messages::pin).delete(messages::pin),
+        )
+        .route(
+            "/channels/{id}/messages/{message}/forward",
+            post(forward::send),
         )
         .route("/channels/{id}/pins", get(messages::pins))
         .route(
