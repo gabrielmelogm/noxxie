@@ -145,6 +145,16 @@ pub(crate) struct AccessView {
     members: Vec<Uuid>,
 }
 
+impl From<Access> for AccessView {
+    fn from(access: Access) -> Self {
+        Self {
+            private: access.private,
+            roles: access.roles,
+            members: access.members,
+        }
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AccessInput {
@@ -346,7 +356,7 @@ pub(crate) async fn commit_access(
     server: Uuid,
 ) -> ApiResult<bool> {
     let audiences = audiences(&tx, server).await?;
-    let has_private = !audiences.is_empty();
+    let has_private = !audiences.is_empty() || categories::any_private(&tx, server).await?;
     tx.commit().await?;
     state.realtime.restrict_server(server, audiences);
     Ok(has_private)
