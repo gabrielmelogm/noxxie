@@ -50,6 +50,8 @@ mod link_preview;
 #[path = "api/avatar.rs"]
 mod avatar;
 
+#[path = "api/categorias.rs"]
+mod categorias;
 #[path = "api/navegacao.rs"]
 mod navegacao;
 

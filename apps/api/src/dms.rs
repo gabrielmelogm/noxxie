@@ -237,6 +237,7 @@ pub(crate) async fn open(
         created_at: Set(Utc::now()),
         source: Set("local".into()),
         private: Set(false),
+        ..Default::default()
     }
     .insert(&tx)
     .await?;

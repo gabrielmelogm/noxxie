@@ -110,6 +110,20 @@ npm run services:down
 
 `GET /api/blocks` lista quem a pessoa bloqueou (`[{ user, createdAt }]`); `PUT` e `DELETE /api/blocks/:id` bloqueiam e desbloqueiam. Bloquear desfaz a amizade ou o pedido. Enquanto houver bloqueio, em qualquer direção, a API recusa (403) abrir a conversa direta, enviar, editar, reagir e fixar nela, pedir amizade e chamar para uma sala de voz; o histórico continua legível. Quem bloqueou não recebe push do que a outra pessoa envia ou de quando ela entra numa sala. Os outros aparelhos de quem bloqueou recebem `blocks.changed`; a pessoa bloqueada não é avisada (`profile.blocked` só vale do lado de quem bloqueou). As duas pessoas podem estar na mesma sala de voz: a sala é do servidor. Os clientes ocultam nos canais as mensagens de quem foi bloqueado.
 
+### Categorias e ordem dos canais
+
+Quem tem **Gerenciar canais** cria até 50 categorias por servidor e muda a ordem de categorias e canais; os outros só veem e recolhem. O código está em `apps/api/src/categories.rs`.
+
+- `GET /api/servers/:id/categories`: as categorias que a pessoa vê, em ordem: `[{ id, serverId, name, private, people?, collapsed }]`. `people` (quantas pessoas veem) só vem nas privadas.
+- `POST /api/servers/:id/categories`: `{ "name", "private"?, "roles"?, "members"? }`. Nome de 1 a 40 caracteres.
+- `PATCH /api/categories/:id`: `{ "name"?, "access"?: { private, roles, members } }`. `access` é reaplicado aos canais dela. `GET /api/categories/:id/access` devolve o acesso atual.
+- `DELETE /api/categories/:id?channels=keep|delete`: com `keep` (padrão), os canais ficam sem categoria, depois dos que já não tinham; com `delete`, são apagados junto.
+- `PUT` e `DELETE /api/categories/:id/collapse`: recolhe e expande só para a pessoa, em todos os aparelhos dela.
+- `POST /api/servers/:id/channels/move`: uma mudança de lugar, `{ "type": "channel", "id", "categoryId", "beforeId" }` ou `{ "type": "category", "id", "beforeId" }`. `beforeId` nulo põe por último; `categoryId` nulo tira das categorias. Responde `409` quando a lista mudou no meio.
+- `GET /api/servers/:id/channels` já vem na ordem de exibição e com `categoryId`; `POST` aceita `categoryId`.
+
+O acesso de uma categoria privada é copiado para os canais dela (`channel_roles`, `channel_members`), e `privacy::sees!` continua sendo a única regra de quem vê um canal. Um canal que sai da categoria mantém o acesso que tinha. Quem não vê a categoria nunca recebe o nome nem o id dela, e um canal que a pessoa não vê não é apagado nem aberto por ela pela categoria. Eventos: `categories.changed` e `channels.changed` (recarregar as duas listas) e `category.collapsed` (só para a própria pessoa).
+
 ### Temas personalizados
 
 Em **Configurações → Temas** é possível importar um tema por arquivo `.json` (arrastando ou escolhendo o arquivo, até 200 KB) ou por um link público `https://` (o servidor precisa permitir CORS, como o GitHub raw ou um Gist). Formato:

@@ -583,6 +583,7 @@ pub(crate) async fn create_import(
                     guild,
                     &info.permission_overwrites,
                 )),
+                ..Default::default()
             }
             .insert(&tx)
             .await?
@@ -1291,6 +1292,7 @@ async fn build_structure(
             source: Set("local".into()),
             // Hidden from @everyone on Discord: only the owner sees it here.
             private: Set(private),
+            ..Default::default()
         }
         .insert(&tx)
         .await?;

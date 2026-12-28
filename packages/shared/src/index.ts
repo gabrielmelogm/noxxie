@@ -650,7 +650,33 @@ export interface Channel {
   private?: boolean;
   /** The user silenced it (only in the user's own channel list). */
   mute?: ChannelMute;
+  /**
+   * The category it is in, when the user sees that category: in the channel list and in
+   * `channel.created`. Absent in the list means none; absent in other events means unchanged.
+   */
+  categoryId?: string;
 }
+
+/** A group of a server's channels. The API lists them, and the channels, in the order to show. */
+export interface ChannelCategory {
+  id: string;
+  serverId: string;
+  name: string;
+  /** Seen only by the owner and the roles and people chosen for it; its channels follow that access. */
+  private: boolean;
+  /** How many people see it; only on private ones. */
+  people?: number;
+  /** The user keeps it closed, on all their devices. */
+  collapsed: boolean;
+}
+
+/**
+ * A change of place in a server's channel list. `beforeId` is what it goes before, null to go last;
+ * a channel's `categoryId` null takes it out of the categories.
+ */
+export type ChannelMove =
+  | { type: "channel"; id: string; categoryId: string | null; beforeId: string | null }
+  | { type: "category"; id: string; beforeId: string | null };
 
 /** A channel the user silenced: `until` null lasts until they turn it back on. */
 export interface ChannelMute {
@@ -949,6 +975,10 @@ export type RealtimeEvent =
   | { type: "channel.deleted"; serverId: string; channelId: string }
   /** Who sees the server's private channels changed: reload its channel list. */
   | { type: "channels.changed"; serverId: string }
+  /** The server's categories, or the order of its channels, changed: reload both lists. */
+  | { type: "categories.changed"; serverId: string }
+  /** The user closed or opened a category, possibly on another device. */
+  | { type: "category.collapsed"; serverId: string; categoryId: string; collapsed: boolean }
   /** The user silenced a channel (`mute`) or turned it back on (null), possibly on another device. */
   | { type: "channel.mute"; serverId: string; channelId: string; mute: ChannelMute | null }
   /**

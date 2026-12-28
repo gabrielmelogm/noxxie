@@ -213,6 +213,13 @@ pub mod channel {
         /// Seen only by the owner and the roles and members in
         /// `channel_roles` and `channel_members` (see `privacy.rs`).
         pub private: bool,
+        /// Its category (see `categories.rs`). Neither this nor the position
+        /// goes in the realtime state, whose format they would change.
+        #[serde(skip)]
+        pub category_id: Option<Uuid>,
+        /// Its place in the category; null comes last, oldest first.
+        #[serde(skip)]
+        pub position: Option<i32>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
@@ -248,6 +255,81 @@ pub mod channel_member {
         pub server_id: Uuid,
         #[sea_orm(primary_key, auto_increment = false)]
         pub user_id: Uuid,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub mod category {
+    use sea_orm::entity::prelude::*;
+
+    /// A group of a server's channels (see `categories.rs`).
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "channel_categories")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub server_id: Uuid,
+        pub name: String,
+        /// Lower comes first.
+        pub position: i32,
+        /// Seen only by the owner and the roles and members in
+        /// `category_roles` and `category_members`.
+        pub private: bool,
+        pub created_at: DateTimeUtc,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub mod category_role {
+    use sea_orm::entity::prelude::*;
+
+    /// A role whose members see a private category.
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "category_roles")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub category_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub role_id: Uuid,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub mod category_member {
+    use sea_orm::entity::prelude::*;
+
+    /// A member who sees a private category whatever their roles.
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "category_members")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub category_id: Uuid,
+        pub server_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub user_id: Uuid,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub mod category_collapse {
+    use sea_orm::entity::prelude::*;
+
+    /// A category someone keeps closed in their channel list.
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "category_collapses")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub user_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub category_id: Uuid,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
