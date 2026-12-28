@@ -6,6 +6,7 @@ import { formatDateTime, useT } from "@/i18n";
 import { api, message } from "@/lib/api";
 import { messageTime } from "@/lib/display";
 import { nameColor } from "@/lib/roles";
+import { ForwardedCard } from "@/features/chat/ForwardMessage";
 import { Attachments, MediaViewer, MessageText, ModeratedNotice, type Media } from "@/features/chat/MessageContent";
 import { useCan, useServerRoles } from "@/features/servers/ServerRoles";
 import { Avatar } from "@/shared/ui";
@@ -56,9 +57,13 @@ export function PinnedMessages({ channel, pins, self, onJump }: {
                 <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{messageTime(item.createdAt)}</time>
               </div>
               {item.moderated ? <ModeratedNotice moderated={item.moderated} />
+                : item.forwarded ? <>
+                  {item.forwarded.comment && <MessageText text={item.forwarded.comment} mentions={item.mentions} selfId={self?.id} />}
+                  <ForwardedCard forwarded={item.forwarded} onView={setViewing} />
+                </>
                 : item.content ? <MessageText text={item.content} mentions={item.mentions} selfId={self?.id} />
                 : !item.attachments?.length && <p className="muted"><em>{t("noText")}</em></p>}
-              {!item.moderated && !!item.attachments?.length && <Attachments files={item.attachments} onView={setViewing} />}
+              {!item.moderated && !item.forwarded && !!item.attachments?.length && <Attachments files={item.attachments} onView={setViewing} />}
             </div>
             <div className={styles.actions}>
               <button type="button" className="icon-button small" aria-label={t("jumpToMessageOf", { name: item.author.name })} title={t("jumpToMessage")}
