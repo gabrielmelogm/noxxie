@@ -2,6 +2,7 @@ import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import type {
   Activity, AdminConfig, AdminOverview, AuthSession, Ban, BlockedUser, Channel, ChannelAccess, ChannelCategory, ChannelMove, ChannelMuteEntry, MuteDuration, ChatMessage, DirectConversation, DiscordGuildImport, DiscordGuildOption, DiscordImport, DiscordServer, DiscordStatus,
   FileGallery, GifChoice, GifPage, GoogleConfig, GoogleLogin, Invite,
+  FilterMatch, OwnTimeout, ServerFilter, ServerTimeouts, TimeoutDuration,
   Friends, LinkPreview, MessagePage, Plans, Pricing, ProfileUpdate, ProSource, ProUser, Reaction, ReadState, InviteOptions, RemoteConfig, Report, ReportActions, ReportReason, Role, SearchResults, Server, ServerInvite, ServerMember, User, UserProfile,
 } from "@noxxie/shared";
 import { errors } from "@/locales/errors";
@@ -61,7 +62,8 @@ export function realtimeUrl() {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number) { super(message); }
+  /** `code`: set by the API on the refusals the app treats differently; `details`: what else came with it. */
+  constructor(message: string, public status: number, public code?: string, public details: Record<string, unknown> = {}) { super(message); }
 }
 
 // The session survives closing the app: localStorage persists in the Tauri
@@ -138,7 +140,7 @@ async function request<T>(path: string, options: {
       sessionToken.clear();
       window.dispatchEvent(new Event("noxxie:session-expired"));
     }
-    throw new ApiError(data?.error || errors.t("operationFailedRetry"), response.status);
+    throw new ApiError(data?.error || errors.t("operationFailedRetry"), response.status, data?.code, data ?? undefined);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -243,6 +245,20 @@ export const api = {
   ban: (serverId: string, userId: string, reason = "") =>
     request<void>(`/servers/${serverId}/bans/${userId}`, { method: "PUT", body: { reason } }),
   unban: (serverId: string, userId: string) => request<void>(`/servers/${serverId}/bans/${userId}`, { method: "DELETE" }),
+  /** The server's own list of refused words and sites (Gerenciar servidor). */
+  serverFilter: (serverId: string, signal?: AbortSignal) => request<ServerFilter>(`/servers/${serverId}/filter`, { signal }),
+  saveServerFilter: (serverId: string, filter: ServerFilter) =>
+    request<ServerFilter>(`/servers/${serverId}/filter`, { method: "PUT", body: filter }),
+  /** What these lists, saved or not, would refuse in a message. */
+  testServerFilter: (serverId: string, test: { content: string; words: string[]; links: string[] }, signal?: AbortSignal) =>
+    request<{ matches: FilterMatch[] }>(`/servers/${serverId}/filter/test`, { method: "POST", body: test, signal }),
+  /** The user's own timeouts, in every server. */
+  ownTimeouts: (signal?: AbortSignal) => request<OwnTimeout[]>("/me/timeouts", { signal }),
+  /** The server's timeouts (Dar castigo). */
+  timeouts: (serverId: string, signal?: AbortSignal) => request<ServerTimeouts>(`/servers/${serverId}/timeouts`, { signal }),
+  giveTimeout: (serverId: string, userId: string, durationSeconds: TimeoutDuration, reason: string) =>
+    request<OwnTimeout>(`/servers/${serverId}/timeouts/${userId}`, { method: "PUT", body: { durationSeconds, reason } }),
+  endTimeout: (serverId: string, userId: string) => request<void>(`/servers/${serverId}/timeouts/${userId}`, { method: "DELETE" }),
   channels: (serverId: string, signal?: AbortSignal) => request<Channel[]>(`/servers/${serverId}/channels`, { signal }),
   /** `access`: a private channel, seen by the owner, these roles and people (and whoever creates it). */
   createChannel: (serverId: string, name: string, type: Channel["type"] = "text", access?: Omit<ChannelAccess, "private">, categoryId?: string) =>

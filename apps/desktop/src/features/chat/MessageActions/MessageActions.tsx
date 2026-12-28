@@ -5,6 +5,7 @@ import { useT } from "@/i18n";
 import { QUICK_REACTIONS } from "@/lib/emoji";
 import { EVERYONE_NAME, mentionText } from "@/lib/mentions";
 import { moderatedText } from "@/lib/moderation";
+import { useTimedOutHere } from "@/features/moderation";
 import { Avatar } from "@/shared/ui";
 import { sparkFrom } from "@/shared/ClickSpark";
 import { useIsBlocked } from "@/lib/blocks";
@@ -80,6 +81,8 @@ export function Reactions({ reactions, names, selfId, onToggle, onAdd }: {
   onAdd: () => void;
 }) {
   const t = useT(chat);
+  // Under a timeout, one only takes back their own reactions.
+  const timedOut = !!useTimedOutHere();
   const chips = useRef(new Map<string, HTMLButtonElement>());
   // Sparks fly from a reaction the moment it becomes the user's (a chip, the
   // toolbar or the picker); not on the first render, nor when removing one.
@@ -98,12 +101,12 @@ export function Reactions({ reactions, names, selfId, onToggle, onAdd }: {
     {reactions.map(reaction => {
       const mine = !!selfId && reaction.users.includes(selfId);
       const label = reactionLabel(reaction, names, selfId);
-      return <button key={reaction.emoji} ref={el => { if (el) chips.current.set(reaction.emoji, el); else chips.current.delete(reaction.emoji); }} type="button" className={`${styles.reaction} ${mine ? styles.mine : ""}`} aria-pressed={mine} disabled={!selfId}
+      return <button key={reaction.emoji} ref={el => { if (el) chips.current.set(reaction.emoji, el); else chips.current.delete(reaction.emoji); }} type="button" className={`${styles.reaction} ${mine ? styles.mine : ""}`} aria-pressed={mine} disabled={!selfId || (timedOut && !mine)}
         title={label} aria-label={`${label}. ${mine ? t("reactionRemove") : t("reactionAlso")}`} onClick={() => onToggle(reaction.emoji, !mine)}>
         <span className={styles.reactionEmoji} aria-hidden="true">{reaction.emoji}</span><span className="reaction-count">{reaction.count}</span>
       </button>;
     })}
-    {selfId && <button type="button" className={`${styles.reaction} add-reaction`} aria-label={t("addReaction")} title={t("addReaction")} onClick={onAdd}><SmilePlus size={16} /></button>}
+    {selfId && !timedOut && <button type="button" className={`${styles.reaction} add-reaction`} aria-label={t("addReaction")} title={t("addReaction")} onClick={onAdd}><SmilePlus size={16} /></button>}
   </div>;
 }
 
@@ -122,11 +125,12 @@ export function MessageToolbar({ own, canDelete = own, onReact, onPicker, onEdit
 }) {
   const t = useT(chat);
   const tr = useT(reports);
+  const timedOut = !!useTimedOutHere();
   return <div className="message-toolbar" role="toolbar" aria-label={t("messageActions")}>
-    {QUICK_REACTIONS.map(emoji => <button key={emoji} type="button" className="icon-button" aria-label={t("reactWith", { emoji })} title={t("reactWith", { emoji })}
+    {!timedOut && QUICK_REACTIONS.map(emoji => <button key={emoji} type="button" className="icon-button" aria-label={t("reactWith", { emoji })} title={t("reactWith", { emoji })}
       onClick={() => onReact(emoji)}>{emoji}</button>)}
-    <button type="button" className="icon-button" aria-label={t("addReaction")} title={t("addReaction")} onClick={onPicker}><SmilePlus size={17} /></button>
-    {own && <button type="button" className="icon-button" aria-label={t("editMessage")} title={common.t("edit")} onClick={onEdit}><Pencil size={16} /></button>}
+    {!timedOut && <button type="button" className="icon-button" aria-label={t("addReaction")} title={t("addReaction")} onClick={onPicker}><SmilePlus size={17} /></button>}
+    {own && !timedOut && <button type="button" className="icon-button" aria-label={t("editMessage")} title={common.t("edit")} onClick={onEdit}><Pencil size={16} /></button>}
     {!own && <button type="button" className="icon-button" aria-label={tr("reportMessage")} title={tr("report")} onClick={onReport}><Flag size={16} /></button>}
     {canDelete && <button type="button" className="icon-button danger" aria-label={t("deleteMessage")} title={t("deleteTitle")}
       onClick={event => onDelete(event.shiftKey)}><Trash2 size={16} /></button>}

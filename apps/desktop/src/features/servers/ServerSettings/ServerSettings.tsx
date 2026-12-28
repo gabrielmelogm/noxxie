@@ -7,6 +7,8 @@ import { DEFAULT_INVITE_LIFETIME, expiresIn, INVITE_LIFETIMES, INVITE_MAX_USES, 
 import {
   can, canChange, colorHex, hasBit, outranksRole, parseColor, PERMISSION_OPTIONS, ROLE_COLORS, toggleBit, type Access,
 } from "@/lib/roles";
+import { FilterPage } from "@/features/moderation/FilterPage";
+import { TimeoutsPage } from "@/features/moderation/TimeoutsPage";
 import { normalize } from "@/features/servers/Members";
 import { RoleChip, useServerRoles } from "@/features/servers/ServerRoles";
 import { formatDate, useT } from "@/i18n";
@@ -20,7 +22,8 @@ import { settingsPages, type ServerSettingsPage } from "@/lib/serverSettingsPage
 export { settingsPages, type ServerSettingsPage } from "@/lib/serverSettingsPages";
 
 /** Message keys of the page names. */
-const PAGE_LABELS = { overview: "pageOverview", roles: "pageRoles", invites: "pageInvites", bans: "pageBans" } as const satisfies Record<ServerSettingsPage, string>;
+const PAGE_LABELS = { overview: "pageOverview", roles: "pageRoles", invites: "pageInvites", bans: "pageBans",
+  filter: "pageFilter", timeouts: "pageTimeouts" } as const satisfies Record<ServerSettingsPage, string>;
 
 /** Server settings: name and description, roles and their permissions, invites, bans. */
 export function ServerSettings({ server, members, onClose, onDiscord }: {
@@ -59,6 +62,8 @@ export function ServerSettings({ server, members, onClose, onDiscord }: {
         {shown === "roles" && <Roles server={server} members={members} access={self} />}
         {shown === "invites" && <Invites server={server} access={self} />}
         {shown === "bans" && <Bans server={server} />}
+        {shown === "filter" && <FilterPage server={server} />}
+        {shown === "timeouts" && <TimeoutsPage server={server} access={self} />}
       </div>
     </div>
   </dialog>;

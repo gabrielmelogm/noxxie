@@ -120,6 +120,11 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
             "PUT" | "DELETE",
             "/servers/{id}/members/{user}/roles/{role}" | "/servers/{id}/bans/{user}",
         ) => per(30, 60),
+        // The server's own filter, tried as the editor types; a timeout reaches
+        // the person and ends their call.
+        ("PUT", "/servers/{id}/filter") => per(20, 60),
+        ("POST", "/servers/{id}/filter/test") => per(120, 60),
+        ("PUT" | "DELETE", "/servers/{id}/timeouts/{user}") => per(30, 60),
         // Voice moderation reaches everyone in the room.
         ("PUT" | "DELETE", "/channels/{id}/voice/{user}/mute") => per(30, 60),
         ("POST", "/channels/{id}/voice/{user}/move")
@@ -448,6 +453,10 @@ mod tests {
             (Method::POST, "/api/admin/reports/{id}/resolve"),
             (Method::POST, "/api/admin/reports/{id}/reopen"),
             (Method::PUT, "/api/admin/users/{id}/suspension"),
+            (Method::PUT, "/api/servers/{id}/filter"),
+            (Method::POST, "/api/servers/{id}/filter/test"),
+            (Method::PUT, "/api/servers/{id}/timeouts/{user}"),
+            (Method::DELETE, "/api/servers/{id}/timeouts/{user}"),
         ] {
             assert!(rule(&method, path).is_some(), "{method} {path}");
         }

@@ -15,6 +15,7 @@ mod avatar_upload;
 mod link_previews;
 
 mod channel_categories;
+mod server_moderation;
 
 pub struct Migrator;
 
@@ -59,6 +60,7 @@ impl MigratorTrait for Migrator {
             Box::new(avatar_upload::AvatarUpload),
             Box::new(link_previews::LinkPreviews),
             Box::new(channel_categories::ChannelCategories),
+            Box::new(server_moderation::ServerModeration),
         ]
     }
 }

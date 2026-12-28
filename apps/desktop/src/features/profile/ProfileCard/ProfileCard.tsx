@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Ban, Flag, Gamepad2, MessageCircle, MonitorUp, PhoneCall, UserCheck, UserPlus, UserRound, UserX, Volume2 } from "lucide-react";
+import { Ban, Clock, Flag, Gamepad2, MessageCircle, MonitorUp, PhoneCall, UserCheck, UserPlus, UserRound, UserX, Volume2 } from "lucide-react";
 import type { Activity, BannerColor, Channel, User } from "@noxxie/shared";
 import type { FriendsState } from "@/hooks/useFriends";
 import { activityDetail, activityLabel } from "@/lib/activity";
@@ -10,11 +10,13 @@ import { MediaViewer, type Media } from "@/features/chat/MessageContent";
 import { SEPARATOR, useContextMenu, type MenuEntry } from "@/shared/ContextMenu";
 import { friendshipWith } from "@/features/dms/Friends";
 import { BanDialog, canBanUser, RoleBadges, useCanBan, useServerRoles } from "@/features/servers/ServerRoles";
+import { canTimeoutUser, TimeoutActions, TimeoutDialog } from "@/features/moderation";
 import { useT } from "@/i18n";
 import { showsProBadge } from "@/lib/plans";
 import { BlockButton, BlockDialog } from "@/features/blocks";
 import { isBlocked, unblock } from "@/lib/blocks";
 import { blocks } from "@/locales/blocks";
+import { serverModeration } from "@/locales/serverModeration";
 import { ReportDialog } from "@/features/reports";
 import { profile } from "@/locales/profile";
 import { reports } from "@/locales/reports";
@@ -202,6 +204,8 @@ export function useUserMenu() {
   const tb = useT(blocks);
   const [blocking, setBlocking] = useState<User | null>(null);
   const [reporting, setReporting] = useState<User | null>(null);
+  const tm = useT(serverModeration);
+  const [punishing, setPunishing] = useState<User | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     if (!error) return;
@@ -232,18 +236,20 @@ export function useUserMenu() {
       person && !!selfId && (isBlocked(user.id)
         ? { label: tb("unblock"), icon: UserCheck, onSelect: () => run(() => unblock(user.id)) }
         : { label: tb("block"), icon: UserX, danger: true, onSelect: () => setBlocking(user) }),
+      person && canTimeoutUser(roles, user.id) && { label: tm("give"), icon: Clock, danger: true, onSelect: () => setPunishing(user) },
       canBanUser(roles, user.id) && { label: t("banUser"), icon: Ban, danger: true, onSelect: () => setBanning(user) },
       person && !!selfId && { label: tr("reportUser"), icon: Flag, danger: true, onSelect: () => setReporting(user) },
     ], where === undefined ? undefined : <>
       <Avatar name={user.name} src={user.avatar} still={user.avatarStill} size="md" />
       <span><strong>{user.name}</strong>{where && <small>{where}</small>}</span>
     </>);
-  }, [selfId, friends, onMessage, call, roles, openProfile, menu.open, t, tr, tb]);
+  }, [selfId, friends, onMessage, call, roles, openProfile, menu.open, t, tr, tb, tm]);
 
   const element = <>
     {menu.element}
     {blocking && <BlockDialog user={blocking} onClose={() => setBlocking(null)} />}
     {banning && roles.serverId && <BanDialog serverId={roles.serverId} serverName={roles.serverName} user={banning} onClose={() => setBanning(null)} />}
+    {punishing && roles.serverId && <TimeoutDialog serverId={roles.serverId} user={punishing} onClose={() => setPunishing(null)} />}
     {reporting && <ReportDialog user={reporting} onClose={() => setReporting(null)} />}
     {error && <div className="floating-notice" role="alert">{error}</div>}
   </>;
@@ -270,6 +276,7 @@ function ProfilePopover({ user, canBlock, anchor, onClose, onMessage, call, canR
   const canBan = useCanBan(user.id);
   const [banning, setBanning] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
+  const [timeoutOpen, setTimeoutOpen] = useState(false);
 
   useLayoutEffect(() => {
     const card = ref.current!.getBoundingClientRect();
@@ -287,7 +294,7 @@ function ProfilePopover({ user, canBlock, anchor, onClose, onMessage, call, canR
     ref.current?.focus();
     const close = (event: PointerEvent | KeyboardEvent) => {
       // A dialog opened from the card handles its own keys and clicks.
-      if (banning || reporting || blockOpen) return;
+      if (banning || reporting || blockOpen || timeoutOpen) return;
       if (event instanceof KeyboardEvent ? event.key === "Escape" : !ref.current?.contains(event.target as Node) && !anchor.contains(event.target as Node)) {
         // Escape closes only the card, not the dialog it was opened from.
         if (event instanceof KeyboardEvent) event.preventDefault();
@@ -300,7 +307,7 @@ function ProfilePopover({ user, canBlock, anchor, onClose, onMessage, call, canR
       document.removeEventListener("pointerdown", close);
       document.removeEventListener("keydown", close);
     };
-  }, [anchor, onClose, banning, reporting, blockOpen]);
+  }, [anchor, onClose, banning, reporting, blockOpen, timeoutOpen]);
 
   useEffect(() => () => { if (anchor.isConnected) anchor.focus(); }, [anchor]);
 
@@ -313,6 +320,7 @@ function ProfilePopover({ user, canBlock, anchor, onClose, onMessage, call, canR
     {onMessage && <button type="button" className="button primary small full" onClick={onMessage}><MessageCircle size={16} />{t("sendMessage")}</button>}
     {call && <button type="button" className="button soft small full" onClick={call.onCall}><PhoneCall size={16} />{call.label}</button>}
     {canBlock && <BlockButton user={user} onDialog={setBlockOpen} />}
+    {canBlock && <TimeoutActions user={user} onDialog={setTimeoutOpen} onGiven={onClose} />}
     {canBan && serverId && <button type="button" className="button danger-soft small full" onClick={() => setBanning(true)}><Ban size={16} />{t("banFrom", { server: serverName })}</button>}
     {canReport && <button type="button" className="button danger-soft small full" onClick={() => setReporting(true)}><Flag size={16} />{tr("report")}</button>}
     {reporting && <ReportDialog user={user} onClose={() => setReporting(false)} />}

@@ -24,6 +24,8 @@ export default {
   permMuteMembersDescription: "Lets members turn off the mic of people with lower roles in voice rooms, without them being able to turn it back on, and lift that mute.",
   permMoveMembers: "Move Members",
   permMoveMembersDescription: "Lets members move people with lower roles to another voice room or disconnect them from the call.",
+  permTimeoutMembers: "Time out members",
+  permTimeoutMembersDescription: "Lets members keep people with roles below theirs from sending messages, reacting and joining voice rooms for a while, and end that timeout.",
 
   owner: "Owner",
   ownerTooltip: "Server owner",

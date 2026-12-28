@@ -1,6 +1,6 @@
 import { can, type Access } from "@/lib/roles";
 
-export type ServerSettingsPage = "overview" | "roles" | "invites" | "bans";
+export type ServerSettingsPage = "overview" | "roles" | "invites" | "bans" | "filter" | "timeouts";
 
 /**
  * Which server settings pages the user can open; none means no settings at all.
@@ -12,5 +12,7 @@ export function settingsPages(access: Access): ServerSettingsPage[] {
     ...(can(access, "manageRoles") ? ["roles" as const] : []),
     ...(can(access, "createInvite") ? ["invites" as const] : []),
     ...(can(access, "banMembers") ? ["bans" as const] : []),
+    ...(can(access, "manageServer") ? ["filter" as const] : []),
+    ...(can(access, "timeoutMembers") ? ["timeouts" as const] : []),
   ];
 }

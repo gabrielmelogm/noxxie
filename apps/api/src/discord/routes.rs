@@ -540,7 +540,7 @@ pub(crate) async fn create_import(
     let info: super::ChannelInfo = discord
         .bot_get(&format!("/channels/{source}"))
         .await
-        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, error.describe()))?;
+        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, error.describe().into()))?;
     if info.guild_id.as_deref() != Some(guild) || !super::is_text(info.kind) {
         return Err(ApiError::bad(
             "Escolha um canal de texto deste servidor do Discord.",
@@ -867,7 +867,7 @@ pub(crate) async fn callback(
             (false, None) => Err("O Discord não enviou a autorização. Tente de novo.".to_owned()),
             (false, Some(code)) => match login(&state, &discord, &code).await {
                 Ok(user) => Ok(discord.issue_ticket(user, target.challenge()).await),
-                Err(error) => Err(error.1),
+                Err(error) => Err(error.1.text),
             },
         };
         let location = match &result {
@@ -1435,7 +1435,7 @@ pub(crate) async fn import_guild(
         let (channels, warning) =
             match build_structure(&state, &discord, user.id, server, &guild).await {
                 Ok(count) => (count, None),
-                Err(error) => (0, Some(error.1)),
+                Err(error) => (0, Some(error.1.text)),
             };
         return Ok((
             StatusCode::CREATED,

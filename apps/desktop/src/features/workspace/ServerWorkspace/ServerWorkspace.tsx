@@ -28,6 +28,8 @@ import { useStableCallback } from "@/hooks/useStableCallback";
 import { isCompact, useCompact } from "@/hooks/useCompact";
 import { synced } from "@/lib/realtime";
 import { useMutes } from "@/hooks/useMutes";
+import { useTimeouts } from "@/hooks/useTimeouts";
+import { ModerationNotice } from "@/features/moderation";
 import { useUnread } from "@/hooks/useUnread";
 import { useVoice } from "@/hooks/useVoice";
 import { GameOverlayHost } from "@/hooks/useGameOverlay";
@@ -183,6 +185,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     return { serverId: server.id, serverName: server.name, roles: serverRoles.roles, badges, access, self };
   }, [server, members.members, serverRoles.roles, user.id]);
   const selfAccess = rolesValue?.self;
+  useTimeouts(realtime.client, accountSync, liveSync, selected, !!selfAccess && can(selfAccess, "timeoutMembers"));
   const serversRef = useRef(servers);
   serversRef.current = servers;
 
@@ -786,6 +789,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
     {pip.active && pip.screen && <PipView voice={voice} state={voiceState} screen={pip.screen} />}
     <IncomingCall rings={rings.incoming} onAccept={answerRing} onDecline={rings.decline} />
     <RingNoticeToast notice={rings.notice} />
+    <ModerationNotice />
   </div></ProfileCardProvider></ServerRolesProvider>;
 }
 

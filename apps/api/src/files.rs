@@ -507,7 +507,8 @@ pub(crate) fn no_space(quota: u64) -> ApiError {
         format!(
             "Seu espaço de {} na nuvem está cheio. Apague arquivos na galeria para liberar espaço.",
             crate::plans::format_bytes(quota)
-        ),
+        )
+        .into(),
     )
 }
 
