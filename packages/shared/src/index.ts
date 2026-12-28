@@ -579,8 +579,6 @@ export const PERMISSIONS = {
   moveMembers: 1024,
   /** Keep someone from writing, reacting and joining voice rooms for a while ("castigo"). */
   timeoutMembers: 2048,
-  /** Read and change the server's word filter. */
-  manageFilter: 4096,
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;

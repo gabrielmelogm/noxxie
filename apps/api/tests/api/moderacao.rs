@@ -107,8 +107,7 @@ async fn each_server_refuses_its_own_words_and_links() {
     let (bia, bia_id) = register(&app, "Bia").await;
     let (caio, caio_id) = register(&app, "Caio").await;
     let (fora, _) = register(&app, "Fora").await;
-    let (davi, davi_id) = register(&app, "Davi").await;
-    let (server, _) = server_of(&app, &ana, &[&bia, &caio, &davi]).await;
+    let (server, _) = server_of(&app, &ana, &[&bia, &caio]).await;
     let (other, _) = server_of(&app, &fora, &[&bia]).await;
     let general = channel(&app, &ana, &server, json!({ "name": "geral" })).await;
     let memes = channel(&app, &ana, &server, json!({ "name": "memes" })).await;
@@ -127,16 +126,14 @@ async fn each_server_refuses_its_own_words_and_links() {
     )
     .await;
     let elsewhere = channel(&app, &fora, &other, json!({ "name": "geral" })).await;
-    // Caio edits the filter but doesn't see the private channel.
-    let editors = role(&app, &ana, &server, 4096, &[&caio_id]).await;
-    // Davi has every other permission, Gerenciar servidor included.
-    role(&app, &ana, &server, 4095, &[&davi_id]).await;
+    // Caio has every permission there is, and still isn't the owner.
+    let editors = role(&app, &ana, &server, 4095, &[&caio_id]).await;
     let free = role(&app, &ana, &server, 0, &[]).await;
     let foreign = role(&app, &fora, &other, 0, &[]).await;
     let path = format!("/servers/{server}/filter");
     let trial = format!("{path}/test");
 
-    let empty = done(&app, "GET", &path, &caio, None).await;
+    let empty = done(&app, "GET", &path, &ana, None).await;
     assert_eq!(
         empty,
         json!({ "enabled": true, "words": [], "links": [], "roles": [], "channels": [] })
@@ -150,8 +147,8 @@ async fn each_server_refuses_its_own_words_and_links() {
         })
     };
     let trying = json!({ "content": "oi", "words": [], "links": [] });
-    // Without its own permission, or from outside, nobody reads or changes it.
-    for token in [&bia, &davi, &fora] {
+    // Only the owner reads, changes or tries it.
+    for token in [&bia, &caio, &fora] {
         for (method, path, body) in [
             ("GET", &path, None),
             ("PUT", &path, Some(input(&[], &[]))),
@@ -166,27 +163,20 @@ async fn each_server_refuses_its_own_words_and_links() {
         call(&app, "GET", &path, None, None).await.0,
         StatusCode::UNAUTHORIZED
     );
-    // Roles and channels of another server, @everyone, and a channel the
-    // editor doesn't see (told like one that doesn't exist).
-    let mut answers = Vec::new();
+    // Roles and channels of another server, and @everyone.
     for body in [
         input(&[&foreign], &[]),
         input(&[&server], &[]),
         input(&[], &[&elsewhere]),
-        input(&[], &[&secret]),
         json!({ "enabled": true, "words": ["a"], "links": [] }),
         json!({ "enabled": true, "words": [], "links": ["site"] }),
         json!({ "enabled": true, "words": vec!["ab"; 201], "links": [] }),
     ] {
-        let got = call(&app, "PUT", &path, Some(&caio), Some(body)).await;
+        let got = call(&app, "PUT", &path, Some(&ana), Some(body)).await;
         assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
-        answers.push(got.1);
     }
-    assert_eq!(answers[2], answers[3]);
-    assert_eq!(done(&app, "GET", &path, &caio, None).await, empty);
+    assert_eq!(done(&app, "GET", &path, &ana, None).await, empty);
 
-    // The owner leaves the private channel out; Caio never hears of it, and
-    // saving doesn't undo it.
     let saved = done(
         &app,
         "PUT",
@@ -198,12 +188,7 @@ async fn each_server_refuses_its_own_words_and_links() {
     assert_eq!(saved["words"], json!(["otário", "cara de pau"]));
     assert_eq!(saved["links"], json!(["bit.ly"]));
     assert_eq!(saved["channels"].as_array().unwrap().len(), 2);
-    let seen = done(&app, "GET", &path, &caio, None).await;
-    assert_eq!(seen["channels"], json!([memes]));
-    let saved = done(&app, "PUT", &path, &caio, Some(input(&[&free], &[&memes]))).await;
-    assert_eq!(saved, seen);
-    let kept = done(&app, "GET", &path, &ana, None).await;
-    assert!(kept["channels"].to_string().contains(&secret), "{kept}");
+    assert_eq!(done(&app, "GET", &path, &ana, None).await, saved);
 
     // Full lists fit in a request.
     let words: Vec<_> = (0..200).map(|i| format!("{}{i}", "á".repeat(45))).collect();
@@ -211,13 +196,13 @@ async fn each_server_refuses_its_own_words_and_links() {
         .map(|i| format!("{}{i}.com", "a".repeat(50)))
         .collect();
     let big = json!({ "content": "ok", "words": words, "links": links });
-    done(&app, "POST", &trial, &caio, Some(big)).await;
+    done(&app, "POST", &trial, &ana, Some(big)).await;
     // The test says every term, of the lists being edited.
     let tried = done(
         &app,
         "POST",
         &trial,
-        &caio,
+        &ana,
         Some(json!({ "content": "Seu IDIOTA, entra: go.bit.ly/x", "words": ["idiota"], "links": ["bit.ly"] })),
     )
     .await;

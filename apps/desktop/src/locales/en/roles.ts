@@ -26,8 +26,6 @@ export default {
   permMoveMembersDescription: "Lets members move people with lower roles to another voice room or disconnect them from the call.",
   permTimeoutMembers: "Time out members",
   permTimeoutMembersDescription: "Lets members keep people with roles below theirs from sending messages, reacting and joining voice rooms for a while, and end that timeout.",
-  permManageFilter: "Manage word filter",
-  permManageFilterDescription: "Lets members see and change the words and links blocked in the server, and who the filter leaves out.",
 
   owner: "Owner",
   ownerTooltip: "Server owner",
