@@ -24,6 +24,44 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-alpha.7",
+    date: "2026-12-28",
+    added: [
+      {
+        "pt-BR": "Agora você pode encaminhar uma mensagem para até 5 canais ou conversas diretas de uma vez, com um comentário se quiser.",
+        en: "You can now forward a message to up to 5 channels or direct messages at once, with a comment if you like.",
+        es: "Ahora puedes reenviar un mensaje a hasta 5 canales o mensajes directos a la vez, con un comentario si quieres.",
+      },
+      {
+        "pt-BR": "Organize os canais do servidor em categorias, públicas ou privadas, e arraste para mudar a ordem. Cada pessoa pode recolher as categorias que não quer ver abertas.",
+        en: "Organize your server's channels into categories, public or private, and drag to change the order. Each person can collapse the categories they don't want open.",
+        es: "Organiza los canales del servidor en categorías, públicas o privadas, y arrastra para cambiar el orden. Cada persona puede contraer las categorías que no quiere ver abiertas.",
+      },
+      {
+        "pt-BR": "Cada servidor pode ter um filtro próprio, que impede o envio de mensagens com as palavras e os sites que você escolher.",
+        en: "Each server can have its own filter, which stops messages with the words and sites you choose from being sent.",
+        es: "Cada servidor puede tener su propio filtro, que impide enviar mensajes con las palabras y los sitios que elijas.",
+      },
+      {
+        "pt-BR": "Quem modera o servidor pode dar um castigo de até 1 semana. Nesse tempo, a pessoa consegue ler, mas não envia mensagens, não reage e não entra nas salas de voz.",
+        en: "Server moderators can give someone a timeout of up to 1 week. During that time, the person can read, but can't send messages, react, or join voice rooms.",
+        es: "Quienes moderan el servidor pueden dar un castigo de hasta 1 semana. Durante ese tiempo, la persona puede leer, pero no enviar mensajes, reaccionar ni entrar a las salas de voz.",
+      },
+    ],
+    improved: [
+      {
+        "pt-BR": "A busca agora também encontra mensagens das suas conversas diretas.",
+        en: "Search now also finds messages from your direct messages.",
+        es: "La búsqueda ahora también encuentra mensajes de tus mensajes directos.",
+      },
+      {
+        "pt-BR": "Ficou mais fácil se achar no chat: use o botão \"Ir para o final\" para voltar às mensagens mais recentes e veja onde começam as que você ainda não leu.",
+        en: "It's easier to find your place in the chat: use the \"Jump to latest\" button to get back to the newest messages, and see where the ones you haven't read begin.",
+        es: "Ahora es más fácil ubicarte en el chat: usa el botón \"Ir al final\" para volver a los mensajes más recientes y mira dónde empiezan los que aún no has leído.",
+      },
+    ],
+  },
+  {
     version: "0.2.0-alpha.6",
     date: "2026-12-28",
     added: [
