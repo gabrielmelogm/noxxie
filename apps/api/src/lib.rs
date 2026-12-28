@@ -20,6 +20,7 @@ pub mod link_preview;
 mod members;
 mod messages;
 pub mod migration;
+mod moderation;
 mod mutes;
 pub mod observability;
 mod overview;
@@ -345,6 +346,23 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
         )
         .route("/me/terms", post(terms::accept))
         .route("/me/export", get(account::export))
+        .route("/me/timeouts", get(moderation::timeouts::mine))
+        .route(
+            "/servers/{id}/filter",
+            get(moderation::filter::get)
+                .put(moderation::filter::save)
+                .layer(DefaultBodyLimit::max(moderation::filter::MAX_BYTES)),
+        )
+        .route(
+            "/servers/{id}/filter/test",
+            post(moderation::filter::test)
+                .layer(DefaultBodyLimit::max(moderation::filter::MAX_BYTES)),
+        )
+        .route("/servers/{id}/timeouts", get(moderation::timeouts::list))
+        .route(
+            "/servers/{id}/timeouts/{user}",
+            axum::routing::put(moderation::timeouts::give).delete(moderation::timeouts::lift),
+        )
         .route("/me/pro/trial", post(admin::start_trial))
         .route("/config", get(admin::config))
         .route("/admin/overview", get(overview::overview))
@@ -588,12 +606,88 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
 }
 
 #[derive(Debug)]
-struct ApiError(StatusCode, String);
+struct ApiError(StatusCode, Refusal);
+
+/// What an error tells the person and, for the few the apps act on, a code
+/// with its details. It reads as its text.
+#[derive(Debug)]
+struct Refusal {
+    text: String,
+    code: Option<Box<(&'static str, serde_json::Value)>>,
+}
+
+impl Refusal {
+    /// The JSON of the answer, with the text under `key`: `code` and the
+    /// details (an object) only when there are any.
+    fn json(&self, key: &str) -> serde_json::Value {
+        let mut body = serde_json::Map::new();
+        if let Some((code, details)) = self.code.as_deref() {
+            if let Some(details) = details.as_object() {
+                body.extend(details.clone());
+            }
+            body.insert("code".into(), (*code).into());
+        }
+        body.insert(key.into(), self.text.clone().into());
+        body.into()
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(text: String) -> Self {
+        Self { text, code: None }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+impl PartialEq<&str> for Refusal {
+    fn eq(&self, other: &&str) -> bool {
+        self.text == *other
+    }
+}
+
+impl From<Refusal> for String {
+    fn from(refusal: Refusal) -> Self {
+        refusal.text
+    }
+}
+
+impl std::ops::Deref for Refusal {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
 type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     fn bad(message: &str) -> Self {
         Self(StatusCode::BAD_REQUEST, message.into())
+    }
+    /// An error the apps tell apart by its code; `details` is an object.
+    fn coded(
+        status: StatusCode,
+        message: String,
+        code: &'static str,
+        details: serde_json::Value,
+    ) -> Self {
+        Self(
+            status,
+            Refusal {
+                text: message,
+                code: Some(Box::new((code, details))),
+            },
+        )
     }
     fn unauthorized() -> Self {
         Self(
@@ -631,7 +725,7 @@ impl From<DbErr> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+        (self.0, Json(self.1.json("error"))).into_response()
     }
 }
 

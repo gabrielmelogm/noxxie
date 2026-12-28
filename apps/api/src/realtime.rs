@@ -1687,6 +1687,9 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             for _ in 0..ACCESS_ATTEMPTS {
                 let epoch = state.realtime.epoch();
                 let channel = require_channel(&state.db, channel_id, user.id, "voice").await?;
+                // Also when the app resumes the call it was in.
+                crate::moderation::timeouts::refuse(&state.db, server_of(&channel)?, user.id)
+                    .await?;
                 restrict(state, &channel, epoch).await?;
                 // Silenced by the moderation: it lasts across calls.
                 let server_muted = member::Entity::find_by_id((server_of(&channel)?, user.id))
@@ -1749,6 +1752,7 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
                                 .await?;
                         restrict(state, &channel, epoch).await?;
                         crate::blocks::refuse_in(&state.db, &channel, user.id).await?;
+                        crate::moderation::refuse_in(&state.db, &channel, user.id, "").await?;
                         match channel.server_id {
                             Some(server) => Scope::Server(server),
                             None => Scope::Direct(
@@ -1969,9 +1973,10 @@ async fn connected(state: AppState, mut socket: WebSocket) {
                             Err(_) => Err(ApiError::bad("Evento inválido.")),
                         };
                         if let Err(error) = result {
-                            state.realtime.direct(id, json!({
-                                "type": "error", "operation": operation, "message": error.1
-                            }));
+                            let mut payload = error.1.json("message");
+                            payload["type"] = "error".into();
+                            payload["operation"] = operation.into();
+                            state.realtime.direct(id, payload);
                         }
                     }
                     Some(Ok(Message::Pong(_))) => last_seen = Instant::now(),

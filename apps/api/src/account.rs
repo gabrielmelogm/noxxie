@@ -54,7 +54,7 @@ pub(crate) async fn remove(
         }
     }
     if !shared.is_empty() {
-        return Err(ApiError(StatusCode::CONFLICT, still_owner(&shared)));
+        return Err(ApiError(StatusCode::CONFLICT, still_owner(&shared).into()));
     }
 
     // Who has to hear about it once it's done.
