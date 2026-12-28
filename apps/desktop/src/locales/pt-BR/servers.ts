@@ -158,6 +158,8 @@ export default {
   pageRoles: "Cargos",
   pageInvites: "Convites",
   pageBans: "Banimentos",
+  pageFilter: "Filtro de palavras",
+  pageTimeouts: "Castigos",
   settingsTitle: "Configurações de {server}",
   sections: "Seções",
   iconMustBeImage: "O ícone deve ser uma imagem (PNG, JPG, GIF ou WebP).",

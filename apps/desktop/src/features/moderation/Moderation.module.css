@@ -1,0 +1,49 @@
+/* A server's moderation: the filter and timeouts pages of its settings, and what the chat shows of them. */
+.page { display: flex; flex-direction: column; gap: 16px; }
+.lede { color: var(--ink-muted); font-size: 14px; }
+.card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: var(--radius-lg); background: var(--surface-sunken); }
+.card-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.card-heading h3 { font-size: 15px; }
+.count { color: var(--ink-subtle); font-size: 12px; }
+.off-note { padding: 10px 14px; border-radius: var(--radius-md); background: var(--warning-soft); color: var(--warning-text); font-size: 13px; font-weight: 600; }
+.add { display: flex; gap: 8px; }
+.add input { flex: 1; min-width: 0; }
+.terms, .roles { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.term { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 2px 2px 10px; border-radius: var(--radius-full); background: var(--fill); color: var(--ink); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.role-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; max-width: 100%; padding: 0 12px; border: 0; border-radius: var(--radius-full); background: var(--fill); color: var(--ink-muted); font: inherit; font-size: 13px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+.role-toggle[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-text); box-shadow: inset 0 0 0 1px currentColor; }
+.role-toggle:disabled { cursor: default; opacity: .6; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--ink-subtle); }
+.channel { display: inline-flex; align-items: center; gap: 6px; }
+.test-pass { color: var(--success-text); font-size: 13px; font-weight: 600; }
+.test-fail { color: var(--danger-text); font-size: 13px; font-weight: 600; }
+.save-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--shadow-md), 0 0 0 1px var(--line); font-size: 13px; font-weight: 600; }
+.save-bar span { flex: 1; }
+.people { margin: 0; padding: 0; list-style: none; }
+.people small { white-space: normal !important; overflow-wrap: anywhere; }
+.state { flex: none; padding: 3px 8px; border-radius: var(--radius-full); background: var(--fill); color: var(--ink-muted); font-size: 12px; font-weight: 600; }
+
+/* Giving one */
+.durations { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; padding: 0; border: 0; }
+.durations legend { margin-bottom: 8px; }
+.durations label { display: grid; place-items: center; min-height: 40px; border-radius: var(--radius-md); background: var(--fill); font-size: 14px; font-weight: 600; cursor: pointer; }
+.durations label:has(input:checked) { background: var(--brand-soft); color: var(--brand-text); box-shadow: inset 0 0 0 2px var(--brand); }
+.durations label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.durations input { position: absolute; opacity: 0; pointer-events: none; }
+
+/* On the profile card */
+.person { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--warning-soft); color: var(--warning-text); font-size: 13px; text-align: left; overflow-wrap: anywhere; }
+.why { color: var(--ink-subtle); font-size: 12px; text-align: center; }
+
+/* In the chat */
+.pill { align-self: center; padding: 1px 7px; border-radius: var(--radius-full); background: var(--warning-soft); color: var(--warning-text) !important; font-size: 11px !important; font-weight: 700; white-space: nowrap; }
+.banner { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; color: var(--ink-muted); font-size: 14px; }
+.banner svg { flex: none; margin-top: 2px; color: var(--warning-text); }
+.banner strong { display: block; color: var(--ink); }
+.banner p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.refused { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 8px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--danger-soft); color: var(--danger-text); font-size: 13px; overflow-wrap: anywhere; }
+.refused svg { flex: none; margin-top: 1px; }
+@media (max-width: 720px) {
+  .save-bar { flex-wrap: wrap; }
+  .save-bar span { flex-basis: 100%; }
+}

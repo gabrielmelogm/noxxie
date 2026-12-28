@@ -33,6 +33,9 @@
 .composer { margin: 0 32px 112px; padding: 8px; border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--shadow-md), 0 0 0 1px var(--line); }
 .composer textarea { min-height: 52px; max-height: 200px; resize: none; border-radius: var(--radius-md); }
 .composer textarea::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* The server's filter refused what is still written here. */
+.composer.refused textarea { box-shadow: 0 0 0 2px var(--danger); }
+.composer.room-notice { margin: 0 12px 12px; }
 /* Direct messages float in a window, away from the dock: the composer sits near its bottom. */
 .dm-composer { margin-bottom: 16px; }
 .composer-actions { display: flex; align-items: center; gap: 4px; padding: 6px 4px 0; }

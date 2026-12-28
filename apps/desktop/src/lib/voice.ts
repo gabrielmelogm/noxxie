@@ -1,4 +1,5 @@
 import type { Channel, DrawMode, DrawPolicy, PlanLimits, RealtimeEvent, ScreenInfo, ScreenRequest, SignalPayload, VoiceParticipant } from "@noxxie/shared";
+import { serverModeration } from "@/locales/serverModeration";
 import { voice } from "@/locales/voice";
 import { DEFAULT_POLICY, ScreenAnnotations } from "./annotations";
 import { CallReactions } from "./reactions";
@@ -19,6 +20,7 @@ import { isNativeErrorCode, nativeErrorMessage } from "./nativeError";
 import { ensureMediaPermission, isMacApp, MediaBlockedError, openPrivacySettings, privacyPane, type PrivacyPane } from "./mediaPermission";
 import { nativePtt } from "./ptt";
 import type { Realtime } from "./realtime";
+import { whenText } from "./timeouts";
 import { opusStereo, screenAudio, type ScreenAudio } from "./screenAudio";
 import { screenTrack, type ScreenTrack } from "./screenTrack";
 import { acceleratorFrom, acceleratorKey, decibels, gateSettings, inputSettings, sanitizeInput, saveInputSettings, type InputSettings } from "./voiceInput";
@@ -1929,7 +1931,9 @@ export class Voice {
       else void this.join(channel);
     }
     if (!channel) return;
-    if (event.type === "error" && event.operation === "voice.join") this.fail(event.message);
+    if (event.type === "error" && event.operation === "voice.join") {
+      this.fail(event.code === "timed_out" && event.expiresAt ? serverModeration.t("voiceRefused", { when: whenText(event.expiresAt) }) : event.message);
+    }
     // The room already has as many screens as its server allows: ours did not go on.
     if (event.type === "error" && event.operation === "voice.state" && this.state.screen !== "idle") {
       this.stopScreen();

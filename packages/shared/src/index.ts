@@ -561,6 +561,8 @@ export const PERMISSIONS = {
   muteMembers: 512,
   /** Move someone to another voice room, or take them out of the call. */
   moveMembers: 1024,
+  /** Keep someone from writing, reacting and joining voice rooms for a while ("castigo"). */
+  timeoutMembers: 2048,
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -575,6 +577,57 @@ export interface Role {
   position: number;
   permissions: number;
   everyone: boolean;
+}
+
+/** What a server does not want in its messages, on top of the filter that holds everywhere. */
+export interface ServerFilter {
+  enabled: boolean;
+  words: string[];
+  /** Sites, such as `site.com`. */
+  links: string[];
+  /** Roles and channels (ids) the filter leaves alone. */
+  roles: string[];
+  channels: string[];
+}
+
+export interface FilterMatch {
+  kind: "word" | "link";
+  /** The word or site of the list. */
+  term: string;
+}
+
+/** Seconds a timeout may last. */
+export const TIMEOUT_DURATIONS = [60, 300, 600, 3600, 86_400, 604_800] as const;
+export type TimeoutDuration = (typeof TIMEOUT_DURATIONS)[number];
+
+/** A timeout ("castigo") as the person under it sees it. */
+export interface OwnTimeout {
+  serverId: string;
+  serverName: string;
+  reason: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** A timeout as who can give them sees it. */
+export interface ServerTimeout {
+  id: string;
+  user: User;
+  /** Who gave it; null when the account is gone. */
+  by: User | null;
+  reason: string;
+  durationSeconds: number;
+  createdAt: string;
+  expiresAt: string;
+  /** Only when it was ended before its time. */
+  endedAt: string | null;
+  endedBy: User | null;
+}
+
+export interface ServerTimeouts {
+  active: ServerTimeout[];
+  /** The latest ones that ended, most recent first. */
+  history: ServerTimeout[];
 }
 
 /** Someone banned from a server. */
@@ -919,7 +972,8 @@ export type RealtimeEvent =
   | { type: "session.expired" }
   /** A new desktop version was released on these update channels. */
   | { type: "app.update"; version: string; channels: ("alpha" | "beta" | "stable")[] }
-  | { type: "error"; operation: string; message: string }
+  /** `code` tells apart what the app treats differently, such as `timed_out`. */
+  | { type: "error"; operation: string; message: string; code?: string; serverId?: string; expiresAt?: string; reason?: string }
   /** An administrator changed the remote configuration (plan limits): reload the account. */
   | { type: "config.updated" }
   /** The user's plan changed (Pro granted or taken): reload the account. */
@@ -1011,7 +1065,11 @@ export type RealtimeEvent =
   /** The user was banned from a server. */
   | { type: "server.banned"; serverId: string; serverName: string }
   /** The user left a server, possibly on another device. */
-  | { type: "server.left"; serverId: string; serverName: string };
+  | { type: "server.left"; serverId: string; serverName: string }
+  /** The user got a timeout in a server, or it was ended before its time (`timeout` null). */
+  | { type: "timeout.updated"; serverId: string; serverName: string; timeout: OwnTimeout | null }
+  /** Someone's timeout began or ended: only for who can give them, to reload the list. */
+  | { type: "timeouts.changed"; serverId: string };
 
 /** Why a call stopped ringing: the person joined, declined or did not answer, or the caller left the room. */
 export type VoiceRingEnd = "accepted" | "declined" | "timeout" | "cancelled";

@@ -22,6 +22,9 @@ import { applyReaction, DeleteMessageDialog, MentionSuggestions, MessageToolbar,
 import { Attachments, fileSize, ImageThumb, firstLink, imageLinks, inviteLinks, InviteCard, MediaViewer, MessageText, ModeratedNotice, type Media } from "@/features/chat/MessageContent";
 import { LinkPreviewCard, LinkPreviewDraft, useLinkDraft } from "@/features/chat/LinkPreviewCard";
 import { ProfileButton } from "@/features/profile/ProfileCard";
+import { RefusedNotice, TimeoutBanner, TimeoutPill, useTimedOutHere, type Refusal } from "@/features/moderation";
+import { filterRefusal, refusalText, refusedByTimeout } from "@/lib/timeouts";
+import { serverModeration } from "@/locales/serverModeration";
 import { TopRoleBadge, useCan, useServerRoles } from "@/features/servers/ServerRoles";
 import { Avatar, ProTag } from "@/shared/ui";
 import { chat } from "@/locales/chat";
@@ -224,7 +227,7 @@ const MessageRow = memo(function MessageRow({ item, newDay, grouped, isDivider, 
       {item.replyTo && <ReplyQuote reply={item.replyTo} onJump={replyKnown ? () => actions.jumpTo(item.replyTo!.id) : undefined} />}
       {grouped ? <span className={styles.messageGutter} /> : <ProfileButton user={item.author} className="avatar-trigger" title={t("profileOf", { name: item.author.name })}><Avatar name={item.author.name} src={item.author.avatar} still={item.author.avatarStill} /></ProfileButton>}
       <div className={styles.messageBody}>
-        {!grouped && <div className={styles.messageMeta}><strong style={{ color: nameColor(badge) }}><ProfileButton user={item.author} /></strong>{showsProBadge(own && self ? self : item.author, "messages") && <ProTag />}<TopRoleBadge badge={badge} />{item.discordId && <span className={styles.sourceTag} title={t("importedFromDiscord")}>Discord</span>}<time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{messageTime(item.createdAt)}</time>{item.pinnedAt && <PinnedTag at={item.pinnedAt} />}</div>}
+        {!grouped && <div className={styles.messageMeta}><strong style={{ color: nameColor(badge) }}><ProfileButton user={item.author} /></strong>{showsProBadge(own && self ? self : item.author, "messages") && <ProTag />}<TopRoleBadge badge={badge} />{!item.discordId && <TimeoutPill userId={item.author.id} />}{item.discordId && <span className={styles.sourceTag} title={t("importedFromDiscord")}>Discord</span>}<time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{messageTime(item.createdAt)}</time>{item.pinnedAt && <PinnedTag at={item.pinnedAt} />}</div>}
         {grouped && item.pinnedAt && <div className={styles.messageMeta}><PinnedTag at={item.pinnedAt} /></div>}
         {moderated ? <ModeratedNotice moderated={moderated} />
          : editing ? <form className={styles.messageEdit} onSubmit={event => { event.preventDefault(); actions.saveEdit(item); }}>
@@ -477,7 +480,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const mentionable = (members.length ? members : peer ? [peer] : []).filter(person => person.id !== self?.id);
   // Like Discord, only the owner and moderators reach everyone, and only in servers.
   // Roles and permissions of the open server (none in a direct conversation).
-  const { badges } = useServerRoles();
+  const { badges, serverName } = useServerRoles();
   const mayMentionEveryone = useCan("mentionEveryone");
   const mayDeleteAny = useCan("manageMessages");
   const canMentionEveryone = mayMentionEveryone && !!channel.serverId && !peer;
@@ -502,11 +505,13 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     try { setReactions(item.id, await api.react(channel.id, item.id, emoji, add)); }
     catch (cause) {
       setMessages(current => current.map(m => m.id === item.id ? { ...m, reactions: applyReaction(m.reactions, emoji, self.id, !add) } : m));
+      refusedByTimeout(cause);
       setNotice(message(cause));
     }
   }
 
   function startEditing(item: ChatMessage) {
+    if (timedOut) return;
     setEditing({ id: item.id, text: mentionText(item.content, item.mentions), saving: false, error: "" });
   }
 
@@ -521,7 +526,10 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       setEditing(null);
       textarea.current?.focus();
     } catch (cause) {
-      setEditing(current => current && { ...current, saving: false, error: message(cause) });
+      const found = filterRefusal(cause);
+      refusedByTimeout(cause);
+      setEditing(current => current && { ...current, saving: false, error: found
+        ? `${serverModeration.t("refusedEdit")} ${refusalText(found, serverName)} ${serverModeration.t("refusedEditHint")}` : message(cause) });
     }
   }
 
@@ -578,6 +586,24 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const [dragging, setDragging] = useState(false);
   const uploads = useRef(new Map<string, AbortController>());
   const previews = useRef(new Set<string>());
+  // The server's moderation: under a timeout the composer gives way to a notice, and a
+  // text the filter refused goes back to the composer (unless something else is there).
+  const timedOut = !!useTimedOutHere();
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const composing = useRef(false);
+  composing.current = !!content.trim() || drafts.length > 0;
+  /** Whether a message that could not be sent was dealt with here. */
+  function backToComposer(item: Pending, cause: unknown) {
+    const found = filterRefusal(cause);
+    if (!(found || refusedByTimeout(cause)) || composing.current || item.gif) return false;
+    composing.current = true;
+    setPending(current => current.filter(p => p.clientId !== item.clientId));
+    setContent(mentionText(item.content, [...people.values()]));
+    setDrafts((item.files ?? []).map(file => ({ key: file.id, name: file.name, size: file.size, progress: 1, uploaded: file })));
+    setReplying(current => current ?? item.reply ?? null);
+    setRefusal(found);
+    return true;
+  }
   // In the tray the page may drop this channel to save memory: not while it holds unsent work.
   useHoldAwake(!!content.trim() || drafts.length > 0 || pending.length > 0 || !!editing || !!replying);
   // Leaving the channel cancels uploads still running and frees the previews.
@@ -889,7 +915,9 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       accept([await sent]);
     }
     catch (cause) {
-      setPending(current => current.map(p => p.clientId === item.clientId ? { ...p, sending: false, error: message(cause) } : p));
+      if (backToComposer(item, cause)) return;
+      const found = filterRefusal(cause);
+      setPending(current => current.map(p => p.clientId === item.clientId ? { ...p, sending: false, error: found ? `${serverModeration.t("refusedSend")} ${refusalText(found, serverName)}` : message(cause) } : p));
     } finally { inFlight.current.delete(item.clientId); }
   }
 
@@ -902,6 +930,8 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       ...(linkDraft.removed ? { linkPreview: false as const } : {}), sending: true, error: "" };
     setPending(current => [...current, item]);
     setContent("");
+    setRefusal(null);
+    composing.current = false;
     setReplying(null);
     setMention(null);
     drafts.forEach(d => { if (d.preview) { URL.revokeObjectURL(d.preview); previews.current.delete(d.preview); } });
@@ -929,6 +959,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   function type(field: HTMLTextAreaElement) {
     const value = field.value;
     setContent(value);
+    setRefusal(null);
     trackMention(field);
     const now = Date.now();
     if (!value.trim() || now - lastTyping.current < TYPING_INTERVAL) return;
@@ -1021,16 +1052,16 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
   const openMessageMenu = (event: ReactMouseEvent, item: ChatMessage, own: boolean) => {
     const selection = window.getSelection();
     if (selection?.toString() && event.currentTarget.contains(selection.anchorNode)) return;
-    const canReply = !!self && !importing;
+    const canReply = !!self && !importing && !timedOut;
     messageMenu.open(event, t("messageActions"), [
       canReply && { label: t("reply"), icon: Reply, onSelect: () => startReply(item) },
-      !!self && { label: t("reactEmoji"), icon: SmilePlus, onSelect: () => openReactions(item.id) },
+      !!self && !timedOut && { label: t("reactEmoji"), icon: SmilePlus, onSelect: () => openReactions(item.id) },
       canReply && { label: t("replyGif"), icon: ImagePlay, onSelect: () => { startReply(item); setEmojiOpen(false); setGifOpen(true); } },
       canPin && (item.pinnedAt
         ? { label: t("unpinMessage"), icon: PinOff, onSelect: () => void togglePin(item) }
         : { label: t("pinMessage"), icon: Pin, onSelect: () => void togglePin(item) }),
       SEPARATOR,
-      own && { label: t("editMessage"), icon: Pencil, onSelect: () => startEditing(item) },
+      own && !timedOut && { label: t("editMessage"), icon: Pencil, onSelect: () => startEditing(item) },
       (own || canDeleteAny) && { label: t("deleteMessage"), icon: Trash2, danger: true, onSelect: () => setDeleting({ message: item, busy: false, error: "" }) },
       !!self && !own && { label: tr("reportMessage"), icon: Flag, danger: true, onSelect: () => setReporting(item) },
     ]);
@@ -1091,7 +1122,7 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     });
     return { ids, rows };
   }, [messages]);
-  const canAttach = !importing;
+  const canAttach = !importing && !timedOut;
   /** Scrolling fires many events per frame: measure the rows at most once per frame. */
   const scrollFrame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
@@ -1158,7 +1189,9 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
     {viewing && <MediaViewer media={viewing} onClose={() => setViewing(null)} />}
     {deleting && <DeleteMessageDialog message={deleting.message} busy={deleting.busy} error={deleting.error} selfId={self?.id}
       onConfirm={() => void deleteMessage(deleting.message)} onClose={() => setDeleting(null)} />}
-    {room ? <form className={`${styles.composer} ${styles.roomComposer}`} onSubmit={submit}>
+    {timedOut ? <TimeoutBanner className={`${styles.composer} ${room ? styles.roomNotice : ""}`} />
+    : room ? <form className={`${styles.composer} ${styles.roomComposer} ${refusal ? styles.refused : ""}`} onSubmit={submit}>
+      {refusal && <RefusedNotice refusal={refusal} />}
       {gifPicker}
       {emojiPicker}
       {mentionList}
@@ -1178,7 +1211,8 @@ export const TextChannel = memo(function TextChannel({ channel, realtime, revisi
       </div>
       <button className="sr-only" type="submit" disabled={!canSend}>{t("sendMessage")}</button>
     </form>
-    : importing ? <p className={`${styles.composer} ${styles.readOnlyNotice}`} role="note"><History size={16} aria-hidden="true" />{t("importingNotice")}</p> : <form className={`${styles.composer} ${peer ? styles.dmComposer : ""}`} onSubmit={submit}>
+    : importing ? <p className={`${styles.composer} ${styles.readOnlyNotice}`} role="note"><History size={16} aria-hidden="true" />{t("importingNotice")}</p> : <form className={`${styles.composer} ${peer ? styles.dmComposer : ""} ${refusal ? styles.refused : ""}`} onSubmit={submit}>
+      {refusal && <RefusedNotice refusal={refusal} />}
       {gifPicker}
       {emojiPicker}
       {mentionList}
