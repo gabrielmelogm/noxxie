@@ -24,6 +24,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-alpha.6",
+    date: "2026-12-28",
+    added: [
+      {
+        "pt-BR": "Agora os links enviados nas conversas mostram uma prévia com ícone, título e imagem. Ela aparece antes de enviar, e você pode tirá-la se preferir.",
+        en: "Links sent in conversations now show a preview with an icon, title, and image. It appears before you send, and you can remove it if you prefer.",
+        es: "Ahora los enlaces enviados en las conversaciones muestran una vista previa con ícono, título e imagen. Aparece antes de enviar y puedes quitarla si lo prefieres.",
+      },
+      {
+        "pt-BR": "Você pode assistir a vídeos do YouTube e reels do Instagram sem sair do Noxxie.",
+        en: "You can watch YouTube videos and Instagram reels without leaving Noxxie.",
+        es: "Puedes ver videos de YouTube y reels de Instagram sin salir de Noxxie.",
+      },
+    ],
+  },
+  {
     version: "0.2.0-alpha.5",
     date: "2026-12-27",
     added: [
