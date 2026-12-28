@@ -65,6 +65,14 @@ describe("unread state", () => {
     expect(hook.result.current.reads["dm-3"]).toMatchObject({ lastReadId: "0", unread: 2, firstUnreadId: "20" });
   });
 
+  it("keeps a badge for what another device left unread", async () => {
+    const { hook, emit } = await setup();
+    emit({ type: "read.updated", channelId: "dm-2", lastReadId: "7", unread: 2 });
+    expect(hook.result.current.counts["dm-2"]).toBe(2);
+    emit({ type: "read.updated", channelId: "dm-2", lastReadId: "9", unread: 0 });
+    expect(hook.result.current.counts["dm-2"]).toBe(0);
+  });
+
   it("clears a channel when it is read and saves the marker only when it moves forward", async () => {
     const { hook, mark } = await setup();
     act(() => hook.result.current.markRead("geral", "15"));

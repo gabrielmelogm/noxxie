@@ -69,9 +69,10 @@ export function useUnread(realtime: Realtime, revision: number, { userId, muted 
         const read = all[event.channelId];
         if (!read || !newer(event.lastReadId, read.lastReadId)) return all;
         const seen = latest.current.get(event.channelId);
-        const caughtUp = !seen || !newer(seen, event.lastReadId);
+        // The server says what is left; an older one does not, and what was seen here tells.
+        const caughtUp = event.unread !== undefined ? event.unread === 0 : !seen || !newer(seen, event.lastReadId);
         if (caughtUp) setMentions(all => all[event.channelId] ? { ...all, [event.channelId]: 0 } : all);
-        return { ...all, [event.channelId]: { ...read, lastReadId: event.lastReadId, unread: caughtUp ? 0 : read.unread, firstUnreadId: undefined } };
+        return { ...all, [event.channelId]: { ...read, lastReadId: event.lastReadId, unread: caughtUp ? 0 : event.unread ?? read.unread, firstUnreadId: undefined } };
       });
     }
     if (event.type === "dm.created") {
