@@ -26,6 +26,8 @@ export default {
   permMoveMembersDescription: "Permite que los miembros muevan a personas con roles inferiores a otra sala de voz o las desconecten de la llamada.",
   permTimeoutMembers: "Dar castigo",
   permTimeoutMembersDescription: "Permite que los miembros impidan a personas con roles por debajo del suyo enviar mensajes, reaccionar y entrar en las salas de voz por un tiempo, y terminen ese castigo.",
+  permManageFilter: "Gestionar filtro de palabras",
+  permManageFilterDescription: "Permite a los miembros ver y cambiar las palabras y los enlaces bloqueados en el servidor, y quién queda fuera del filtro.",
 
   owner: "Propietario",
   ownerTooltip: "Propietario del servidor",

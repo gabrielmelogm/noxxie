@@ -24,6 +24,8 @@ export default {
   permMoveMembersDescription: "Permite que os membros movam pessoas com cargos abaixo do deles para outra sala de voz ou as desconectem da chamada.",
   permTimeoutMembers: "Dar castigo",
   permTimeoutMembersDescription: "Permite que os membros impeçam pessoas com cargos abaixo do deles de mandar mensagens, reagir e entrar nas salas de voz por um tempo, e encerrem esse castigo.",
+  permManageFilter: "Gerenciar filtro de palavras",
+  permManageFilterDescription: "Permite que os membros vejam e mudem as palavras e os links bloqueados no servidor, e quem fica de fora do filtro.",
 
   // Badges and the ban dialog
   owner: "Dono",

@@ -107,7 +107,8 @@ async fn each_server_refuses_its_own_words_and_links() {
     let (bia, bia_id) = register(&app, "Bia").await;
     let (caio, caio_id) = register(&app, "Caio").await;
     let (fora, _) = register(&app, "Fora").await;
-    let (server, _) = server_of(&app, &ana, &[&bia, &caio]).await;
+    let (davi, davi_id) = register(&app, "Davi").await;
+    let (server, _) = server_of(&app, &ana, &[&bia, &caio, &davi]).await;
     let (other, _) = server_of(&app, &fora, &[&bia]).await;
     let general = channel(&app, &ana, &server, json!({ "name": "geral" })).await;
     let memes = channel(&app, &ana, &server, json!({ "name": "memes" })).await;
@@ -127,7 +128,9 @@ async fn each_server_refuses_its_own_words_and_links() {
     .await;
     let elsewhere = channel(&app, &fora, &other, json!({ "name": "geral" })).await;
     // Caio edits the filter but doesn't see the private channel.
-    let editors = role(&app, &ana, &server, 1, &[&caio_id]).await;
+    let editors = role(&app, &ana, &server, 4096, &[&caio_id]).await;
+    // Davi has every other permission, Gerenciar servidor included.
+    role(&app, &ana, &server, 4095, &[&davi_id]).await;
     let free = role(&app, &ana, &server, 0, &[]).await;
     let foreign = role(&app, &fora, &other, 0, &[]).await;
     let path = format!("/servers/{server}/filter");
@@ -147,8 +150,8 @@ async fn each_server_refuses_its_own_words_and_links() {
         })
     };
     let trying = json!({ "content": "oi", "words": [], "links": [] });
-    // Members and people from outside neither read nor change it.
-    for token in [&bia, &fora] {
+    // Without its own permission, or from outside, nobody reads or changes it.
+    for token in [&bia, &davi, &fora] {
         for (method, path, body) in [
             ("GET", &path, None),
             ("PUT", &path, Some(input(&[], &[]))),

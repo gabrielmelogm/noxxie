@@ -245,7 +245,7 @@ export const api = {
   ban: (serverId: string, userId: string, reason = "") =>
     request<void>(`/servers/${serverId}/bans/${userId}`, { method: "PUT", body: { reason } }),
   unban: (serverId: string, userId: string) => request<void>(`/servers/${serverId}/bans/${userId}`, { method: "DELETE" }),
-  /** The server's own list of refused words and sites (Gerenciar servidor). */
+  /** The server's own list of refused words and sites (Gerenciar filtro de palavras). */
   serverFilter: (serverId: string, signal?: AbortSignal) => request<ServerFilter>(`/servers/${serverId}/filter`, { signal }),
   saveServerFilter: (serverId: string, filter: ServerFilter) =>
     request<ServerFilter>(`/servers/${serverId}/filter`, { method: "PUT", body: filter }),

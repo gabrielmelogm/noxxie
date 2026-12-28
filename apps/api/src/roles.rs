@@ -32,10 +32,12 @@ pub(crate) enum Permission {
     MoveMembers = 1024,
     /// Put someone in a timeout, and lift it (see `moderation/timeouts.rs`).
     TimeoutMembers = 2048,
+    /// Read and change the server's word filter (see `moderation/filter.rs`).
+    ManageFilter = 4096,
 }
 
 /// Every permission bit.
-pub(crate) const ALL: i64 = 4095;
+pub(crate) const ALL: i64 = 8191;
 /// What @everyone allows in a new server: sharing the invite. Gerenciar canais
 /// also renames and deletes channels with their history, and calling into a
 /// voice room rings other people, so only the owner and the roles they choose
@@ -650,10 +652,12 @@ mod tests {
             1536
         );
         assert_eq!(permissions(2048).unwrap(), 2048);
-        assert!(permissions(4096).is_err());
+        assert_eq!(permissions(4096).unwrap(), 4096);
+        assert!(permissions(8192).is_err());
         // Voice moderation affects other people: never given to @everyone.
         assert_eq!(EVERYONE_DEFAULT & Permission::MuteMembers as i64, 0);
         assert_eq!(EVERYONE_DEFAULT & Permission::MoveMembers as i64, 0);
         assert_eq!(EVERYONE_DEFAULT & Permission::TimeoutMembers as i64, 0);
+        assert_eq!(EVERYONE_DEFAULT & Permission::ManageFilter as i64, 0);
     }
 }

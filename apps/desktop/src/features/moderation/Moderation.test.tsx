@@ -45,9 +45,10 @@ beforeEach(() => {
 afterEach(() => act(() => resetTimeouts()));
 
 describe("permissions", () => {
-  it("opens the filter for Gerenciar servidor and the timeouts for Dar castigo", () => {
-    expect(settingsPages({ owner: false, permissions: 1, top: 1 })).toEqual(["overview", "filter"]);
+  it("opens the filter for Gerenciar filtro de palavras and the timeouts for Dar castigo", () => {
+    expect(settingsPages({ owner: false, permissions: 1, top: 1 })).toEqual(["overview"]);
     expect(settingsPages({ owner: false, permissions: 2048, top: 1 })).toEqual(["timeouts"]);
+    expect(settingsPages({ owner: false, permissions: 4096, top: 1 })).toEqual(["filter"]);
   });
 });
 

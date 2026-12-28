@@ -12,7 +12,7 @@ export function settingsPages(access: Access): ServerSettingsPage[] {
     ...(can(access, "manageRoles") ? ["roles" as const] : []),
     ...(can(access, "createInvite") ? ["invites" as const] : []),
     ...(can(access, "banMembers") ? ["bans" as const] : []),
-    ...(can(access, "manageServer") ? ["filter" as const] : []),
+    ...(can(access, "manageFilter") ? ["filter" as const] : []),
     ...(can(access, "timeoutMembers") ? ["timeouts" as const] : []),
   ];
 }

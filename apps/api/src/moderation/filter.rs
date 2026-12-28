@@ -1,6 +1,6 @@
 //! The words and sites each server doesn't want in its messages, and the
-//! roles and channels left out of it. Gerenciar servidor reads and changes
-//! them; members only learn which term had their own message refused.
+//! roles and channels left out of it. Gerenciar filtro de palavras reads and
+//! changes them (Gerenciar servidor alone doesn't); members only learn which term had their own message refused.
 
 use super::*;
 use crate::{
@@ -190,7 +190,7 @@ pub(crate) async fn get(
     Extension(user): Extension<UserView>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<FilterView>> {
-    roles::require(&state.db, id, user.id, Permission::ManageServer).await?;
+    roles::require(&state.db, id, user.id, Permission::ManageFilter).await?;
     Ok(Json(view(&state.db, id, user.id).await?))
 }
 
@@ -201,7 +201,7 @@ pub(crate) async fn save(
     Path(id): Path<Uuid>,
     Json(input): Json<FilterInput>,
 ) -> ApiResult<Json<FilterView>> {
-    roles::require(&state.db, id, user.id, Permission::ManageServer).await?;
+    roles::require(&state.db, id, user.id, Permission::ManageFilter).await?;
     if input.roles.len() > MAX_ROLES || input.channels.len() > MAX_CHANNELS {
         return Err(ApiError::bad(
             "Escolha no máximo 250 cargos e 500 canais para ficar de fora.",
@@ -305,7 +305,7 @@ pub(crate) async fn test(
     Path(id): Path<Uuid>,
     Json(input): Json<TestInput>,
 ) -> ApiResult<Json<TestView>> {
-    roles::require(&state.db, id, user.id, Permission::ManageServer).await?;
+    roles::require(&state.db, id, user.id, Permission::ManageFilter).await?;
     if input.content.chars().count() > 4000 {
         return Err(ApiError::bad(
             "A mensagem deve ter entre 1 e 4000 caracteres.",
