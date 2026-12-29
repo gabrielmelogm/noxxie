@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-beta.1",
+    date: "2026-12-29",
+    improved: [
+      {
+        "pt-BR": "O noxxie agora está em beta! O app já está mais completo e estável, e continua recebendo novidades.",
+        en: "noxxie is now in beta! The app is more complete and stable, and new features keep coming.",
+        es: "¡noxxie ya está en beta! La app está más completa y estable, y sigue recibiendo novedades.",
+      },
+    ],
+  },
+  {
     version: "0.2.0-alpha.8",
     date: "2026-12-29",
     added: [
