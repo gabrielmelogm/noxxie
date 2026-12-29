@@ -24,6 +24,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.2.0-alpha.8",
+    date: "2026-12-29",
+    added: [
+      {
+        "pt-BR": "Conheça o modo mesa: a sala de voz vira um salão com até 6 mesas. Quem está na mesma mesa se ouve no volume normal, e as outras mesas ficam mais baixas conforme a distância. Arraste seu avatar até uma cadeira para trocar de lugar.",
+        en: "Meet table mode: the voice room becomes a hall with up to 6 tables. People at the same table hear each other at normal volume, and other tables get quieter with distance. Drag your avatar to a chair to change seats.",
+        es: "Conoce el modo mesa: la sala de voz se convierte en un salón con hasta 6 mesas. Quienes están en la misma mesa se oyen al volumen normal, y las otras mesas suenan más bajo según la distancia. Arrastra tu avatar a una silla para cambiar de lugar.",
+      },
+      {
+        "pt-BR": "Quem pode gerenciar os canais do servidor agora também pode ligar e desligar o modo mesa, e isso vale para todo mundo na sala. As conversas não ficam privadas: as outras mesas ainda podem ouvir, só que mais baixo.",
+        en: "Anyone who can manage the server's channels can now also turn table mode on and off, and it applies to everyone in the room. Conversations aren't private: other tables can still hear them, only quieter.",
+        es: "Quienes pueden gestionar los canales del servidor ahora también pueden activar y desactivar el modo mesa, y se aplica a todos en la sala. Las conversaciones no son privadas: las otras mesas aún pueden oírlas, solo que más bajo.",
+      },
+    ],
+  },
+  {
     version: "0.2.0-alpha.7",
     date: "2026-12-28",
     added: [
