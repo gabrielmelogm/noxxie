@@ -133,6 +133,8 @@ describe("turning the mode on", () => {
     await userEvent.click(screen.getByRole("button", { name: "Modo mesa" }));
     expect(set).not.toHaveBeenCalled();
     const dialog = screen.getByRole("dialog", { hidden: true });
+    // Inside the call's header it would inherit "nowrap" and scroll sideways.
+    expect(dialog.parentElement).toBe(document.body);
     expect(dialog).toHaveTextContent("Vale para todo mundo na sala");
     expect(dialog).toHaveTextContent("Não é privado");
     await userEvent.click(within(dialog).getByRole("button", { name: "Ligar para a sala", hidden: true }));
