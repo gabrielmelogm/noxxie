@@ -2,15 +2,15 @@
 use super::*;
 use std::time::Duration;
 
-struct Instance {
-    state: AppState,
-    app: Router,
-    url: String,
+pub(super) struct Instance {
+    pub(super) state: AppState,
+    pub(super) app: Router,
+    pub(super) url: String,
     server: tokio::task::JoinHandle<()>,
 }
 
 /// Starts an instance in the group kept in Redis database `group`.
-async fn instance(db: &sea_orm::DatabaseConnection, group: u8) -> Instance {
+pub(super) async fn instance(db: &sea_orm::DatabaseConnection, group: u8) -> Instance {
     let redis = std::env::var("TEST_REDIS_URL").expect("Set TEST_REDIS_URL");
     let state = AppState::new(
         db.clone(),
@@ -40,7 +40,7 @@ async fn instance(db: &sea_orm::DatabaseConnection, group: u8) -> Instance {
     }
 }
 
-async fn database() -> sea_orm::DatabaseConnection {
+pub(super) async fn database() -> sea_orm::DatabaseConnection {
     let db = Database::connect(std::env::var("TEST_DATABASE_URL").expect("Set TEST_DATABASE_URL"))
         .await
         .unwrap();
@@ -49,7 +49,7 @@ async fn database() -> sea_orm::DatabaseConnection {
 }
 
 /// A server with a voice room: (server, invite, room).
-async fn voice_room(app: &Router, owner: &str) -> (String, String, String) {
+pub(super) async fn voice_room(app: &Router, owner: &str) -> (String, String, String) {
     let created = call(
         app,
         "POST",
@@ -76,7 +76,7 @@ async fn voice_room(app: &Router, owner: &str) -> (String, String, String) {
     )
 }
 
-async fn accept(app: &Router, code: &str, token: &str) {
+pub(super) async fn accept(app: &Router, code: &str, token: &str) {
     let path = format!("/invites/{code}/join");
     let (status, body) = call(app, "POST", &path, Some(token), None).await;
     assert!(status.is_success(), "{body}");
@@ -87,7 +87,7 @@ fn join(room: &str, resume: bool) -> Value {
 }
 
 /// Waits until the room is told to have this many people.
-async fn people(socket: &mut Socket, count: usize) -> Value {
+pub(super) async fn people(socket: &mut Socket, count: usize) -> Value {
     loop {
         let event = event(socket, "voice.participants").await;
         if event["participants"].as_array().unwrap().len() == count {

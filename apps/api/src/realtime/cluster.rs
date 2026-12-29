@@ -30,7 +30,7 @@ use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 /// Raise it whenever [`Op`], [`State`] or what an operation does changes:
 /// instances of different versions must not share a stream. During a deploy
 /// each version is then its own group, and the apps resume on the new one.
-const PROTOCOL: u32 = 1;
+const PROTOCOL: u32 = 2;
 /// How long an instance may be silent before the others drop its connections.
 const LEASE_MS: i64 = 15_000;
 const BEAT: Duration = Duration::from_secs(3);
@@ -98,6 +98,7 @@ enum Op {
         deafened: bool,
         server_muted: bool,
         limits: RoomLimits,
+        arrival: Arrival,
         epoch: u64,
     },
     Leave(Uuid),
@@ -125,6 +126,9 @@ enum Op {
     Policy(Uuid, DrawMode, Vec<Uuid>),
     Ask(Uuid, Uuid),
     React(Uuid, Reaction),
+    TableMode(Uuid, Option<TableRoom>),
+    /// To a chair, or to a new table.
+    Sit(Uuid, Option<Seat>),
     Discord(DiscordSignal),
     DiscordLive(bool),
     DiscordSeen(String),
@@ -408,13 +412,14 @@ impl Realtime {
                 deafened,
                 server_muted,
                 limits,
+                arrival,
                 epoch,
             } => {
                 if stale(epoch) {
                     return Ok(Reply::Stale);
                 }
                 return hub
-                    .join(id, channel, muted, deafened, server_muted, limits)
+                    .enter(id, channel, muted, deafened, server_muted, limits, arrival)
                     .map(Reply::Flag);
             }
             Op::Leave(id) => hub.leave(id),
@@ -462,6 +467,8 @@ impl Realtime {
             Op::Policy(id, mode, allowed) => hub.set_policy(id, mode, allowed)?,
             Op::Ask(id, screen) => hub.ask_to_draw(id, screen)?,
             Op::React(id, reaction) => return hub.react(id, reaction).map(Reply::Flag),
+            Op::TableMode(channel, room) => hub.table_mode(channel, room),
+            Op::Sit(id, to) => hub.sit(id, to)?,
             Op::Discord(signal) => {
                 let _ = self.signals.send(signal);
             }
@@ -614,6 +621,7 @@ impl Realtime {
         deafened: bool,
         server_muted: bool,
         limits: RoomLimits,
+        arrival: Arrival,
         epoch: u64,
     ) -> ApiResult<Result<bool, Stale>> {
         let op = Op::Join {
@@ -623,6 +631,7 @@ impl Realtime {
             deafened,
             server_muted,
             limits,
+            arrival,
             epoch,
         };
         Ok(self.checked(op).await?.map(Reply::flag))
@@ -749,6 +758,14 @@ impl Realtime {
         Ok(self.call(Op::React(id, reaction)).await?.flag())
     }
 
+    pub(crate) fn table_mode(&self, channel: Uuid, room: Option<TableRoom>) {
+        self.cast(Op::TableMode(channel, room));
+    }
+
+    pub(super) async fn sit(&self, id: Uuid, to: Option<Seat>) -> ApiResult<()> {
+        self.call(Op::Sit(id, to)).await.map(|_| ())
+    }
+
     pub(crate) fn signal_discord(&self, signal: DiscordSignal) {
         self.cast(Op::Discord(signal));
     }
@@ -779,6 +796,8 @@ struct State {
     budgets: Vec<(Uuid, (Moment, u32))>,
     asks: Vec<((Uuid, Uuid), Moment)>,
     reacted: Vec<(Uuid, Moment)>,
+    table_rooms: Vec<(Uuid, TableRoom)>,
+    seated: Vec<(Uuid, (Moment, u32))>,
     departed: Vec<(Uuid, Moment)>,
     resumed: Vec<Uuid>,
     restricted: Vec<(Uuid, (Uuid, HashSet<Uuid>))>,
@@ -809,6 +828,8 @@ impl Hub {
             budgets: list(&self.budgets),
             asks: list(&self.asks),
             reacted: list(&self.reacted),
+            table_rooms: list(&self.table_rooms),
+            seated: list(&self.seated),
             departed: list(&self.departed),
             resumed: self.resumed.lock().unwrap().iter().copied().collect(),
             restricted: list(&self.restricted),
@@ -829,6 +850,8 @@ impl Hub {
         fill(&self.budgets, state.budgets);
         fill(&self.asks, state.asks);
         fill(&self.reacted, state.reacted);
+        fill(&self.table_rooms, state.table_rooms);
+        fill(&self.seated, state.seated);
         fill(&self.departed, state.departed);
         *self.resumed.lock().unwrap() = state.resumed.into_iter().collect();
         fill(&self.restricted, state.restricted);

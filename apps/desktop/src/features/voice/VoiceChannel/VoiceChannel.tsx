@@ -18,9 +18,10 @@ import { useSpeaking } from "@/hooks/useVoice";
 import { isCompact, useCompact } from "@/hooks/useCompact";
 import { NativeFramePreview } from "@/features/voice/NativeFramePreview";
 import { TileReaction } from "@/features/voice/CallReactions";
+import { TableModeSwitch, TableRoom } from "@/features/voice/TableMode";
 import { AnnotationLayer, DrawPermissions, DrawToolbar, PointersBadge, ToolButton, useAnnotations, type AnnotationTool } from "@/features/voice/ScreenAnnotations";
 import { ProfileButton, useUserMenu } from "@/features/profile/ProfileCard";
-import { canModerateVoice, useServerRoles } from "@/features/servers/ServerRoles";
+import { canModerateVoice, useCan, useServerRoles } from "@/features/servers/ServerRoles";
 import { SEPARATOR, type MenuEntry } from "@/shared/ContextMenu";
 import { TextChannel } from "@/features/chat/TextChannel";
 import { Avatar, LiveTag } from "@/shared/ui";
@@ -262,12 +263,14 @@ function ShareFrames({ feed, label, paused, thumb = false }: { feed: ScreenFeed;
  * focus on click; its eye stops receiving that screen, which the person
  * sharing stops sending us.
  */
-function ScreenStage({ voice, state, participants, paused, strip, end, start }: {
+function ScreenStage({ voice, state, participants, paused, strip, end, start, aside }: {
   voice: Voice; state: VoiceState; participants: VoiceParticipant[];
   /** Picture-in-picture draws a screen meanwhile: stop reading frames here. */
   paused: boolean;
   /** The other screens' thumbnails and the people's tiles, in the chosen order. */
-  strip: ReactNode;
+  strip: ReactNode[];
+  /** The tables, beside the screen, while the room is in table mode. */
+  aside?: ReactNode;
   /** At the end of the header (open chat). */
   end?: ReactNode;
   /** At the start of the header (on a phone, back to the channel list). */
@@ -316,6 +319,7 @@ function ScreenStage({ voice, state, participants, paused, strip, end, start }: 
       </span>
     </header>
 
+    <div className={styles.stageRow}>
     <section ref={stage} className={styles.stage} aria-label={picking && !main ? t("pickingScreen") : title}>
       {!main && picking && <p className={styles.stageNote} role="status">{t("pickInSystem")}</p>}
       {main?.mine && main.paused && <div className={styles.stopped} role="status">
@@ -342,11 +346,13 @@ function ScreenStage({ voice, state, participants, paused, strip, end, start }: 
         <button type="button" className="button danger small" onClick={voice.stopScreen}>{t("stop")}</button>
       </div>}
     </section>
+    {aside && <div className={styles.stageTables}>{aside}</div>}
+    </div>
 
-    <ul className={styles.strip} aria-label={t("otherScreens")}>
+    {(!aside || strip.length > 0 || (picking && main)) && <ul className={styles.strip} aria-label={t("otherScreens")}>
       {picking && main && <li className={`${styles.thumb} ${styles.thumbNote}`} role="status">{t("pickingAScreen")}</li>}
       {strip}
-    </ul>
+    </ul>}
     {annotate.panel}
   </>;
 }
@@ -717,7 +723,7 @@ function MoveDialog({ channel, person, rooms, onClose }: { channel: Channel; per
 /** `realtime`, `revision`, `self` and `members` feed the room chat, as in a text channel. */
 const CHAT_MIN = 300;
 const CHAT_MAX = 640;
-export function VoiceChannel({ channel, voice, state, participants, online, realtime, revision, self, members, rooms = [], pip = false, onBack, onPanel, back }: {
+export function VoiceChannel({ channel, voice, state, participants, online, realtime, revision, self, members, rooms = [], pip = false, onBack, onPanel, back, onTableTipHidden }: {
   channel: Channel; voice: Voice; state: VoiceState; participants: VoiceParticipant[]; online: boolean;
   realtime: Realtime; revision: number; self?: User; members?: User[];
   /** The server's voice rooms, to move someone to. */
@@ -730,8 +736,11 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
   onPanel?: (width: number | null) => void;
   /** On a phone, the way back to the channel list, at the start of the header. */
   back?: ReactNode;
+  /** "Não mostrar novamente" on the explanation of the table mode. */
+  onTableTipHidden?: () => void;
 }) {
   const t = useT(messages);
+  const managesChannels = useCan("manageChannels");
   const compact = useCompact();
   const active = state.channel?.id === channel.id && state.status !== "error";
   // Remembered, so leaving for a text channel and coming back keeps the chat as it was.
@@ -781,12 +790,14 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
   const toggleSpotlight = (peerId: string) => setSpotlight(current => current === peerId ? null : peerId);
   // While sharing, the strip holds the screens out of focus too, ordered with the people;
   // with someone in the spotlight, every screen (and not that person).
+  const tables = active ? state.table ?? null : null;
   const shares = sharing ? callShares(state, participants) : [];
   const main = mainShare(shares, state.focusedScreen);
   type Item = { key: string; share: Share } | { key: string; participant: VoiceParticipant };
   const items = arrange<Item>([
     ...shares.filter(share => spotlit || share !== main).map(share => ({ key: `screen:${share.participant?.user.id ?? share.peerId}`, share })),
-    ...participants.filter(participant => participant !== spotlit).map(participant => ({ key: participant.user.id, participant })),
+    // At the tables, nobody is in the strip below a screen.
+    ...participants.filter(participant => participant !== spotlit && (!tables || !!spotlit)).map(participant => ({ key: participant.user.id, participant })),
   ], order, item => item.key);
   const keys = items.map(item => item.key);
   // While a card is held the order follows it; it is kept once dropped.
@@ -826,6 +837,14 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
       onSpotlight={active ? () => toggleSpotlight(p.peerId) : undefined} />;
   });
 
+  const isSelfPeer = (p: VoiceParticipant) => !!state.peerId && p.peerId === state.peerId;
+  const tableRoom = tables && <TableRoom voice={voice} state={state} participants={participants} mini={sharing} sharing={sharing}
+    cameraOn={p => cameraOn(p, state, active)} feedOf={p => isSelfPeer(p) ? state.localCamera : state.remoteCameras[p.peerId]}
+    video={(feed, label, mirrored) => <CameraVideo feed={feed} label={label} mirrored={mirrored} />}
+    actionsFor={p => actionsFor(p, isSelfPeer(p) || (!!selfUser && p.user.id === selfUser.id))} onSpotlight={toggleSpotlight}
+    tipHidden={selfUser?.tableTipHidden} onTipHidden={onTableTipHidden} />;
+  const end = <>{active && <TableModeSwitch key={channel.id} channel={channel} room={tables} manages={managesChannels} />}{openChat}</>;
+
   return <div className={styles.callLayout}>
     <section className={`${styles.callStage} ${sharing || spotlit ? styles.sharing : ""}`} aria-label={t("callIn", { name: channel.name })}>
       {spotlit
@@ -833,7 +852,7 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
           feed={spotlit.peerId === state.peerId ? state.localCamera : state.remoteCameras[spotlit.peerId]}
           speakers={voice} reactions={voice.reactions} sharing={sharing} strip={stripElements} onExit={() => setSpotlight(null)} end={openChat} start={back} />
         : sharing
-        ? <ScreenStage voice={voice} state={state} participants={participants} paused={pip} strip={stripElements} end={openChat} start={back} />
+        ? <ScreenStage voice={voice} state={state} participants={participants} paused={pip} strip={stripElements} end={end} start={back} aside={tableRoom} />
         : <>
           <header className={styles.callHeader}>
             {back ?? <Volume2 size={20} />}
@@ -841,12 +860,12 @@ export function VoiceChannel({ channel, voice, state, participants, online, real
             <span>{t("people", { count: participants.length })}</span>
             <span className={styles.callHeaderEnd}>
               {active && since && <span>{t("since", { time: formatTime(since) })}</span>}
-              {openChat}
+              {end}
             </span>
           </header>
-          {participants.length > 0 && !left && <ul className={`${styles.callGrid} count-${Math.min(participants.length, 9)}`} aria-label={t("participants")}>
+          {tableRoom || (participants.length > 0 && !left && <ul className={`${styles.callGrid} count-${Math.min(participants.length, 9)}`} aria-label={t("participants")}>
             {stripElements}
-          </ul>}
+          </ul>)}
         </>}
 
       {!active && left && <div className={`${styles.callLobby} ${styles.callLeft}`}>

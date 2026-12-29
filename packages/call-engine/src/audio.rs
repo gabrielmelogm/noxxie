@@ -279,7 +279,34 @@ pub(crate) struct Mixer {
     peers: Mutex<HashMap<String, Jitter>>,
     /// Local volume per peer (1 when unset); kept while a peer's audio
     /// stops and starts again.
-    gains: Mutex<HashMap<String, f32>>,
+    gains: Mutex<HashMap<String, Gain>>,
+}
+
+/// A peer's volume on its way to `target`, so a change makes no jump.
+#[derive(Clone, Copy)]
+struct Gain {
+    now: f32,
+    target: f32,
+}
+
+/// How much a volume changes each sample: from 0 to 1 in 250 ms.
+const GAIN_STEP: f32 = 4.0 / RATE as f32;
+
+impl Gain {
+    const UNSET: Gain = Gain {
+        now: 1.0,
+        target: 1.0,
+    };
+
+    fn advance(&mut self) -> f32 {
+        let left = self.target - self.now;
+        self.now = if left.abs() <= GAIN_STEP {
+            self.target
+        } else {
+            self.now + GAIN_STEP.copysign(left)
+        };
+        self.now
+    }
 }
 
 impl Mixer {
@@ -299,7 +326,7 @@ impl Mixer {
         }
     }
 
-    fn gains(&self) -> std::sync::MutexGuard<'_, HashMap<String, f32>> {
+    fn gains(&self) -> std::sync::MutexGuard<'_, HashMap<String, Gain>> {
         self.gains
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -307,35 +334,51 @@ impl Mixer {
 
     /// The local volume of one peer, from 0 (muted) to `max` (1 keeps the
     /// original level; above it amplifies, and the mix still clips at full scale).
+    /// The change is gradual, except to silence, whose audio isn't even decoded.
     pub fn set_gain(&self, peer: &str, gain: f32, max: f32) {
         let gain = if gain.is_finite() {
             gain.clamp(0.0, max)
         } else {
             1.0
         };
-        self.gains().insert(peer.to_owned(), gain);
+        let mut gains = self.gains();
+        let volume = gains.entry(peer.to_owned()).or_insert(Gain {
+            now: gain,
+            target: gain,
+        });
+        volume.target = gain;
+        if gain == 0.0 {
+            volume.now = 0.0;
+        }
     }
 
     /// Whether a peer is silenced here (gain 0), so its audio need not even
     /// be decoded.
     pub fn silent(&self, peer: &str) -> bool {
-        self.gains().get(peer).is_some_and(|gain| *gain == 0.0)
+        self.gains()
+            .get(peer)
+            .is_some_and(|gain| gain.target == 0.0)
     }
 
     /// Adds every playing peer's next samples to `out`.
     pub fn mix(&self, out: &mut [f32]) {
-        let gains = self.gains().clone();
+        let mut gains = self.gains();
         for (peer, jitter) in self.peers().iter_mut() {
             if !jitter.playing && jitter.samples.len() >= PRIME {
                 jitter.playing = true;
             }
             if !jitter.playing {
+                // Nothing to hear changing: it starts at its volume.
+                if let Some(gain) = gains.get_mut(peer) {
+                    gain.now = gain.target;
+                }
                 continue;
             }
-            let gain = gains.get(peer).copied().unwrap_or(1.0);
+            let mut unset = Gain::UNSET;
+            let gain = gains.get_mut(peer).unwrap_or(&mut unset);
             for sample in out.iter_mut() {
                 match jitter.samples.pop_front() {
-                    Some(value) => *sample += value * gain,
+                    Some(value) => *sample += value * gain.advance(),
                     None => {
                         // Ran dry: wait for a cushion again instead of
                         // playing every late packet as a click.
@@ -529,7 +572,7 @@ mod tests {
         let mut out = [0.0; CHUNK];
         mixer.mix(&mut out);
         assert!(out.iter().all(|&sample| (sample - 0.2).abs() < 1e-6));
-        assert_eq!(mixer.gains()["loud"], 1.0, "never above the cap");
+        assert_eq!(mixer.gains()["loud"].target, 1.0, "never above the cap");
         // Silenced (and so not worth decoding) only at volume 0; unknown peers play.
         assert!(mixer.silent("muted"));
         assert!(!mixer.silent("a"));
@@ -543,13 +586,42 @@ mod tests {
         let mut out = [0.0; CHUNK];
         voices.mix(&mut out);
         assert!(out.iter().all(|&sample| (sample - 0.4).abs() < 1e-6));
-        assert_eq!(voices.gains()["too loud"], 2.0);
+        assert_eq!(voices.gains()["too loud"].target, 2.0);
 
         // The volume outlives the peer's audio, not the peer.
         mixer.remove("a");
-        assert_eq!(mixer.gains()["a"], 0.5);
+        assert_eq!(mixer.gains()["a"].target, 0.5);
         mixer.forget("a");
         assert!(!mixer.gains().contains_key("a"));
+    }
+
+    #[test]
+    fn mixer_changes_a_volume_without_jumps() {
+        let mixer = Mixer::default();
+        mixer.set_gain("a", 1.0, 2.0);
+        mixer.push("a", &[1.0; PRIME]);
+        let mut out = [0.0; CHUNK];
+        mixer.mix(&mut out);
+        assert!(out.iter().all(|&sample| sample == 1.0));
+        // Their table moved away: down to 15%, a little each sample.
+        mixer.set_gain("a", 0.15, 2.0);
+        let mut last = 1.0;
+        for _ in 0..25 {
+            mixer.push("a", &[1.0; CHUNK]);
+            let mut out = [0.0; CHUNK];
+            mixer.mix(&mut out);
+            for sample in out {
+                assert!(sample <= last && last - sample <= GAIN_STEP * 1.01);
+                last = sample;
+            }
+        }
+        assert_eq!(last, 0.15);
+        // Silencing acts at once.
+        mixer.set_gain("a", 0.0, 2.0);
+        mixer.push("a", &[1.0; CHUNK]);
+        let mut out = [0.0; CHUNK];
+        mixer.mix(&mut out);
+        assert!(out.iter().all(|&sample| sample == 0.0));
     }
 
     #[test]

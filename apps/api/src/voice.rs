@@ -8,6 +8,7 @@
 //! whoever is marked `serverMuted` instead.
 
 use super::*;
+use crate::realtime::TableRoom;
 use crate::roles::{self, Permission};
 
 fn not_in_room() -> ApiError {
@@ -140,4 +141,39 @@ pub(crate) async fn disconnect(
         return Err(not_in_room());
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Puts a voice room in table mode (`PUT`) or back to the grid (`DELETE`), for
+/// everyone in it. It is a setting of the channel and stays until changed.
+pub(crate) async fn table_mode(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserView>,
+    method: axum::http::Method,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ChannelView>> {
+    let (server, channel) = managed_channel(&state, id, user.id).await?;
+    if channel.kind != "voice" {
+        return Err(ApiError::bad("Só salas de voz têm o modo mesa."));
+    }
+    let on = method == axum::http::Method::PUT;
+    // Already so: whoever turned it on first stays as the one who did.
+    if channel.table_mode == on {
+        return Ok(Json(channel.into()));
+    }
+    let mut active: channel::ActiveModel = channel.into();
+    active.table_mode = Set(on);
+    active.table_mode_by = Set(on.then_some(user.id));
+    let channel = active.update(&state.db).await?;
+    state
+        .realtime
+        .table_mode(channel.id, on.then_some(TableRoom { by: Some(user) }));
+    let view = ChannelView::from(channel.clone());
+    crate::privacy::publish(
+        &state,
+        server,
+        &channel,
+        serde_json::json!({ "type": "channel.updated", "channel": view }),
+    )
+    .await?;
+    Ok(Json(view))
 }

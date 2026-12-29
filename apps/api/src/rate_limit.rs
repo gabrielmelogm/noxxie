@@ -131,6 +131,8 @@ pub fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("PUT" | "DELETE", "/channels/{id}/voice/{user}/mute") => per(30, 60),
         ("POST", "/channels/{id}/voice/{user}/move")
         | ("DELETE", "/channels/{id}/voice/{user}") => per(20, 60),
+        // Changes the volumes of the whole room and reaches the server.
+        ("PUT" | "DELETE", "/channels/{id}/table-mode") => per(10, 60),
         ("DELETE", "/channels/{id}/messages/{message}") => per(30, 60),
         ("PUT" | "DELETE", "/channels/{id}/messages/{message}/pin") => per(20, 10),
         ("POST", "/channels/{id}/read") => per(120, 60),
@@ -422,6 +424,8 @@ mod tests {
                 "/api/channels/{id}/messages/{message}/forward",
             ),
             (Method::DELETE, "/api/blocks/{id}"),
+            (Method::PUT, "/api/channels/{id}/table-mode"),
+            (Method::DELETE, "/api/channels/{id}/table-mode"),
             (Method::GET, "/api/discord/guilds"),
             (Method::POST, "/api/auth/apple"),
             (Method::POST, "/api/discord/guilds/{guild}/import"),

@@ -151,7 +151,7 @@ describe("voice moderation", () => {
     event({ type: "voice.left", channelId: channel.id, reason: "moved", by: moderator, to: stage });
     expect(voice.getSnapshot().channel?.id).toBe("voice-2");
     expect(voice.getSnapshot().notice).toBe("Bia moveu você para palco.");
-    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({ type: "voice.join", channelId: "voice-2", muted: false, deafened: false }));
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({ type: "voice.join", channelId: "voice-2", muted: false, deafened: false, tables: true }));
     event({ type: "voice.joined", channelId: "voice-2", peerId: "self", participants: [participant] });
     expect(voice.getSnapshot().status).toBe("connected");
 
@@ -198,7 +198,7 @@ describe("voice lifecycle", () => {
       await voice.join(channel);
       expect(mac.calls).toContain("media_permission");
       expect(getUserMedia).toHaveBeenCalledOnce();
-      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "voice.join" }));
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "voice.join", tables: true }));
       expect(voice.getSnapshot().errorPrivacy).toBeNull();
       voice.dispose();
     } finally { mac.restore(); }
@@ -246,7 +246,7 @@ describe("voice lifecycle", () => {
     event({ type: "ready", peerId: "new-self" });
     expect(first.track.stop).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({
-      type: "voice.join", channelId: channel.id, muted: true, deafened: true,
+      type: "voice.join", channelId: channel.id, muted: true, deafened: true, tables: true,
     }));
     expect(second.track.enabled).toBe(false);
     voice.dispose();
@@ -294,7 +294,7 @@ describe("voice lifecycle", () => {
     await voice.join(channel);
     // The mic is off before anyone could hear it, and the others see the icons from the start.
     expect(media.track.enabled).toBe(false);
-    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: true, deafened: true });
+    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: true, deafened: true, tables: true });
     event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant] });
 
     // Turning deafen off goes back to the mic as it was: still muted.
@@ -334,7 +334,7 @@ describe("voice lifecycle", () => {
     status("reconnecting");
     status("connected");
     event({ type: "ready", peerId: "new-self" });
-    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "voice.join" })));
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "voice.join", tables: true })));
     event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant] });
     expect(sounds.playVoiceConnectSound).toHaveBeenCalledOnce();
     voice.hangUp();
@@ -461,7 +461,7 @@ describe("call resume after the API restarts", () => {
     status("connected");
     send.mockClear();
     event({ type: "ready", peerId: "self" });
-    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: true, deafened: false, resume: true });
+    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: true, deafened: false, resume: true, tables: true });
     // Ana is back on the new API; Caio's app is still reconnecting.
     event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [participant, others[0]] });
     expect(send).toHaveBeenLastCalledWith({ type: "voice.state", muted: true, deafened: false, screen: false, camera: false, screenAudio: false });
@@ -499,7 +499,7 @@ describe("call resume after the API restarts", () => {
     status("connected");
     event({ type: "ready", peerId: "self" });
     expect(media.track.stop).toHaveBeenCalledOnce();
-    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({ type: "voice.join", channelId: channel.id, muted: false, deafened: false }));
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({ type: "voice.join", channelId: channel.id, muted: false, deafened: false, tables: true }));
     voice.dispose();
   });
 });
@@ -1030,6 +1030,103 @@ describe("screen sharing in a call", () => {
     expect(setup().voice.getSnapshot().voiceVolumes["user-2"]).toEqual({ volume: 1.25, muted: false });
   });
 
+  describe("table mode", () => {
+    const person = (peerId: string, id: string, table: number, chair: number, extra = {}) =>
+      ({ ...participant, peerId, user: { ...participant.user, id, name: id }, tables: true, seat: { table, chair }, ...extra });
+    const room = { by: { id: "user-9", email: "", name: "Ana" } };
+
+    async function atTables() {
+      const elements: HTMLAudioElement[] = [];
+      const RealAudio = window.Audio;
+      vi.stubGlobal("Audio", class extends RealAudio { constructor() { super(); elements.push(this); } });
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      const call = await inCall();
+      const list = (table: object | null, ...people: object[]) =>
+        call.event({ type: "voice.participants", serverId: "server-1", channelId: channel.id, participants: people, table } as RealtimeEvent);
+      call.send.mockClear();
+      return { ...call, list, elements };
+    }
+
+    it("plays the other tables lower, smoothly, over the volume chosen for each person", async () => {
+      const { voice, event, list, elements } = await atTables();
+      const self = person("self", "user-1", 1, 0);
+      list(null, participant, { ...participant, peerId: "bia", user: { ...participant.user, id: "bia" } });
+      const bia = elements.at(-1)!;
+      ScreenPeer.all.at(-1)!.ontrack!({ track: { kind: "audio" }, streams: [{ id: "{mic}" } as MediaStream] });
+      voice.setVoiceVolume("bia", 0.5);
+      expect(bia.volume).toBe(0.5);
+
+      list(room, self, person("bia", "bia", 2, 0));
+      const heard: number[] = [];
+      for (let i = 0; i < 20; i++) { vi.advanceTimersByTime(20); heard.push(bia.volume); }
+      expect(heard[0]).toBeGreaterThan(0.4);
+      heard.slice(1).forEach((volume, i) => expect(heard[i] - volume).toBeLessThan(0.05));
+      expect(bia.volume).toBeCloseTo(0.5 * 0.33, 2);
+
+      event({ type: "voice.seat", channelId: channel.id, peerId: "bia", seat: { table: 1, chair: 1 } });
+      vi.advanceTimersByTime(400);
+      expect(bia.volume).toBe(0.5);
+      // Our own silence acts at once, at any distance.
+      voice.toggleVoiceMute("bia");
+      expect(bia.muted).toBe(true);
+      voice.toggleVoiceMute("bia");
+
+      list(room, self, person("bia", "bia", 2, 0));
+      vi.advanceTimersByTime(400);
+      list(null, participant, { ...participant, peerId: "bia", user: { ...participant.user, id: "bia" } });
+      vi.advanceTimersByTime(400);
+      expect(bia.volume).toBe(0.5);
+      expect(voice.getSnapshot().voiceVolumes.bia).toEqual({ volume: 0.5, muted: false });
+      voice.dispose();
+    });
+
+    it("shows our move at once, groups quick ones and always sends the last", async () => {
+      const { voice, event, list, send } = await atTables();
+      const seat = () => voice.getSnapshot().participants.find(p => p.peerId === "self")?.seat;
+      voice.sit({ table: 1, chair: 1 });
+      expect(send).not.toHaveBeenCalled();
+      list(room, person("self", "user-1", 1, 0), person("bia", "bia", 2, 0));
+      for (const chair of [1, 2, 3, 4]) voice.sit({ table: 1, chair });
+      expect(seat()).toEqual({ table: 1, chair: 4 });
+      expect(send.mock.calls).toEqual([[{ type: "voice.seat", table: 1, chair: 1 }]]);
+      vi.advanceTimersByTime(600);
+      expect(send).toHaveBeenLastCalledWith({ type: "voice.seat", table: 1, chair: 4 });
+      expect(send).toHaveBeenCalledTimes(2);
+      // The answer to the first one doesn't pull us back.
+      event({ type: "voice.seat", channelId: channel.id, peerId: "self", seat: { table: 1, chair: 1 } });
+      expect(seat()).toEqual({ table: 1, chair: 4 });
+      // Someone took the chair first: the server's answer wins.
+      event({ type: "voice.seat", channelId: channel.id, peerId: "self", seat: { table: 1, chair: 5 } });
+      expect(seat()).toEqual({ table: 1, chair: 5 });
+
+      vi.advanceTimersByTime(600);
+      voice.newTable();
+      expect(send).toHaveBeenLastCalledWith({ type: "voice.table.new" });
+      expect(seat()).toEqual({ table: 3, chair: 0 });
+      event({ type: "error", operation: "voice.table.new", message: "Aguarde alguns segundos." } as RealtimeEvent);
+      expect(seat()).toEqual({ table: 1, chair: 5 });
+      expect(voice.getSnapshot().notice).toBe("Aguarde alguns segundos.");
+      voice.dispose();
+    });
+
+    it("sits again in the same chair when the connection comes back", async () => {
+      const { voice, event, list, send, status } = await atTables();
+      list(room, person("self", "user-1", 2, 3), person("bia", "bia", 1, 0));
+      status("disconnected");
+      status("connected");
+      event({ type: "ready", peerId: "self" } as RealtimeEvent);
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "voice.join", resume: true, tables: true, seat: { table: 2, chair: 3 } }));
+      // Another connection: the call starts over, at the same chair.
+      event({ type: "voice.joined", channelId: channel.id, peerId: "self", participants: [person("self", "user-1", 2, 3)], table: room } as RealtimeEvent);
+      status("disconnected");
+      status("connected");
+      send.mockClear();
+      event({ type: "ready", peerId: "other" } as RealtimeEvent);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "voice.join", tables: true, seat: { table: 2, chair: 3 } })));
+      voice.dispose();
+    });
+  });
+
   it("plays each voice times the call's output volume, and remembers it", async () => {
     const elements: HTMLAudioElement[] = [];
     const RealAudio = window.Audio;
@@ -1372,7 +1469,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     const { voice, send } = setup();
     await voice.join(channel);
     expect(engine.join).toHaveBeenCalledWith(expect.objectContaining({ muted: true, deafened: true }), expect.any(Function));
-    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: true, deafened: true });
+    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: true, deafened: true, tables: true });
     voice.dispose();
   });
 
@@ -1390,7 +1487,7 @@ describe("native calls (Linux: WebKitGTK has no WebRTC)", () => {
     const { voice, send, event, engine } = await inNativeCall();
     expect(engine.join).toHaveBeenCalledWith(expect.objectContaining({ iceServers: [], inputId: "", muted: false, deafened: false }), expect.any(Function));
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
-    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: false, deafened: false });
+    expect(send).toHaveBeenCalledWith({ type: "voice.join", channelId: channel.id, muted: false, deafened: false, tables: true });
     expect(engine.peers).toHaveBeenLastCalledWith("self", ["remote"]);
     expect(voice.getSnapshot().status).toBe("connecting");
 
