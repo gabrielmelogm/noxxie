@@ -351,6 +351,9 @@ export const api = {
   /** Silences someone in the server's voice rooms (needs "Silenciar membros"), or lifts it. */
   voiceMute: (channelId: string, userId: string, muted: boolean) =>
     request<void>(`/channels/${channelId}/voice/${userId}/mute`, { method: muted ? "PUT" : "DELETE" }),
+  /** Puts a voice room in table mode, or back to the grid, for everyone (needs "Gerenciar canais"). */
+  setTableMode: (channelId: string, on: boolean) =>
+    request<Channel>(`/channels/${channelId}/table-mode`, { method: on ? "PUT" : "DELETE" }),
   /** Moves someone from this voice room to another one of the server (needs "Mover membros"). */
   voiceMove: (channelId: string, userId: string, to: string) =>
     request<void>(`/channels/${channelId}/voice/${userId}/move`, { method: "POST", body: { channelId: to } }),

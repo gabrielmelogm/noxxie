@@ -27,6 +27,9 @@ pub(crate) struct ProfileInput {
     /// Where the badge shows: `profile`, `messages`, `members`.
     #[serde(rename = "proBadgeIn")]
     pro_badge_in: Option<Vec<String>>,
+    /// Whether the explanation of the table mode stays closed.
+    #[serde(rename = "tableTipHidden")]
+    table_tip_hidden: Option<bool>,
 }
 
 /// Languages the app is translated into.
@@ -145,10 +148,14 @@ pub(crate) async fn update(
         row.pro_badge_in = Set(places.iter().map(|p| p.code().to_owned()).collect());
         changed = true;
     }
-    // Private to the account: changing only the language tells no one.
+    // Private to the account: changing only these tells no one.
     let mut private = false;
     if let Some(language) = input.language {
         row.language = Set(language.map(|l| l.code().to_owned()));
+        private = true;
+    }
+    if let Some(hidden) = input.table_tip_hidden {
+        row.table_tip_hidden = Set(hidden);
         private = true;
     }
     if !changed && !private {

@@ -47,6 +47,8 @@ pub mod user {
         pub terms_accepted_at: Option<DateTimeUtc>,
         /// Suspended by an admin (see `reports.rs`): no session is valid.
         pub suspended_at: Option<DateTimeUtc>,
+        /// Closed the explanation of the table mode for good.
+        pub table_tip_hidden: bool,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
@@ -220,6 +222,12 @@ pub mod channel {
         /// Its place in the category; null comes last, oldest first.
         #[serde(skip)]
         pub position: Option<i32>,
+        /// Voice rooms: people sit at tables (see `realtime/tables.rs`). In the
+        /// realtime state it goes apart, with who turned it on.
+        #[serde(skip)]
+        pub table_mode: bool,
+        #[serde(skip)]
+        pub table_mode_by: Option<Uuid>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}

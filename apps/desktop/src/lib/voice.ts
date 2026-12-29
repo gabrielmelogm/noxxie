@@ -1,5 +1,6 @@
-import type { Channel, DrawMode, DrawPolicy, PlanLimits, RealtimeEvent, ScreenInfo, ScreenRequest, SignalPayload, VoiceParticipant } from "@noxxie/shared";
+import type { Channel, DrawMode, DrawPolicy, PlanLimits, RealtimeEvent, ScreenInfo, ScreenRequest, SignalPayload, TableRoom, TableSeat, VoiceParticipant } from "@noxxie/shared";
 import { serverModeration } from "@/locales/serverModeration";
+import { newTableNumber, roomVolumes } from "./tables";
 import { voice } from "@/locales/voice";
 import { DEFAULT_POLICY, ScreenAnnotations } from "./annotations";
 import { CallReactions } from "./reactions";
@@ -155,6 +156,8 @@ export interface VoiceState {
   /** When we joined the current call (ms since the epoch), for its elapsed time. */
   since: number | null;
   participants: VoiceParticipant[];
+  /** The room is in table mode, and who turned it on. */
+  table?: TableRoom | null;
   muted: boolean;
   deafened: boolean;
   error: string;
@@ -282,6 +285,9 @@ interface Peer {
   audio: HTMLAudioElement;
   /** The peer's voice as received. */
   voice?: MediaStream;
+  /** How loud their table sounds now, on its way to where it should be (see `applyVoiceVolume`). */
+  distance?: number;
+  distanceTimer?: ReturnType<typeof setInterval>;
   /** Amplifies the voice above 100%, which a media element can't do. */
   boost?: { source: MediaStreamAudioSourceNode; gain: GainNode; keepalive: HTMLAudioElement };
   /** The audio of the peer's shared screen, played apart from its voice. */
@@ -355,6 +361,12 @@ function savedVolumes(key: "screenVolumes" | "voiceVolumes", max: number): Recor
 
 const savedScreenVolumes = () => savedVolumes("screenVolumes", 1);
 const savedVoiceVolumes = () => savedVolumes("voiceVolumes", MAX_VOICE_VOLUME);
+
+/** A change of tables reaches its volume in at most this long, without jumps. */
+const DISTANCE_FADE_MS = 250;
+const DISTANCE_STEP_MS = 20;
+/** Choices of chair made faster than this go as one: the server refuses more than 10 in 5 s. */
+const SEAT_EVERY_MS = 500;
 
 /** What actually plays: 0 while muted. */
 export function effectiveVolume(setting: ScreenVolume = DEFAULT_SCREEN_VOLUME) {
@@ -547,6 +559,13 @@ export class Voice {
   private graceTimer?: ReturnType<typeof setTimeout>;
   /** The participants as the API last listed them, without the peers kept by the grace. */
   private listed: VoiceParticipant[] = [];
+  /** Where we chose to sit, until the server answers the last choice sent. */
+  private choice?: { seat: TableSeat; fresh: boolean };
+  private choiceTimer?: ReturnType<typeof setTimeout>;
+  private choiceSentAt = 0;
+  private choicesUnanswered = 0;
+  /** Where to sit again after a connection that could not be resumed. */
+  private returnSeat?: TableSeat;
   private iceServers: RTCIceServer[] = [];
   private deadline?: ReturnType<typeof setTimeout>;
   private meter?: ReturnType<typeof setInterval>;
@@ -791,18 +810,19 @@ export class Voice {
       this.syncPtt();
       this.iceServers = config.iceServers;
       void this.refreshDevices();
-      this.send({ type: "voice.join", channelId: channel.id, muted: this.state.muted || this.state.deafened, deafened: this.state.deafened });
+      this.send({ type: "voice.join", channelId: channel.id, muted: this.state.muted || this.state.deafened, deafened: this.state.deafened, tables: true, ...(this.returnSeat ? { seat: this.returnSeat } : {}) });
     } catch (error) {
       if (generation === this.generation) this.fail(voiceError(error), privacyPane(error, "microphone"));
     }
   };
 
   leave = () => {
+    this.returnSeat = undefined;
     if (this.state.channel && this.realtime.getSnapshot().status === "connected") {
       try { this.send({ type: "voice.leave" }); } catch { /* Socket closed concurrently. */ }
     }
     this.cleanup();
-    this.update({ status: "idle", channel: null, since: null, participants: [], error: "", playbackBlocked: false, deviceBusy: false, peerId: "", serverMuted: false });
+    this.update({ status: "idle", channel: null, since: null, participants: [], table: null, error: "", playbackBlocked: false, deviceBusy: false, peerId: "", serverMuted: false });
     this.setSpeaking([]);
   };
 
@@ -1387,26 +1407,49 @@ export class Voice {
 
   /**
    * What a peer's voice plays at for us: 0 while we silenced them or the
-   * moderation did (a modified app could keep sending it), else our volume.
+   * moderation did (a modified app could keep sending it), else our volume
+   * times how loud their table sounds (the volume we saved never changes).
    */
-  private voiceLevel(peerId: string) {
+  private voiceLevel(peerId: string, distance: number) {
     const participant = this.state.participants.find(p => p.peerId === peerId);
     if (!participant) return 1;
     if (participant.serverMuted) return 0;
-    return effectiveVolume(this.state.voiceVolumes[participant.user.id]);
+    return effectiveVolume(this.state.voiceVolumes[participant.user.id]) * distance;
+  }
+
+  /** How loud a peer's table sounds from ours: 1 outside the table mode. */
+  private distanceTo(peerId: string) {
+    return this.state.table ? roomVolumes(this.state.participants, this.peerId)[peerId] ?? 1 : 1;
   }
 
   /** Applies our volume for a peer's voice to what plays it now. */
   private applyVoiceVolume(peerId: string) {
-    const level = this.voiceLevel(peerId);
+    const target = this.distanceTo(peerId);
     if (this.nativeId !== undefined) {
+      // The engine changes a volume smoothly by itself.
+      const level = this.voiceLevel(peerId, target);
       if (this.nativeStates.has(peerId)) void nativeCall.setVoiceVolume(peerId, level).catch(() => {});
       return;
     }
-    // The engine applies the call's volume itself; here it multiplies.
-    const volume = level * this.state.input.outputVolume;
     const peer = this.peers.get(peerId);
     if (!peer) return;
+    // Only the distance changes little by little: our own controls act at once.
+    peer.distance ??= target;
+    if (peer.distance !== target && !peer.distanceTimer) {
+      peer.distanceTimer = setInterval(() => {
+        const to = this.distanceTo(peerId);
+        const step = DISTANCE_STEP_MS / DISTANCE_FADE_MS;
+        const left = to - (peer.distance ?? to);
+        peer.distance = Math.abs(left) <= step ? to : (peer.distance ?? to) + Math.sign(left) * step;
+        if (peer.distance === to) {
+          clearInterval(peer.distanceTimer);
+          peer.distanceTimer = undefined;
+        }
+        this.applyVoiceVolume(peerId);
+      }, DISTANCE_STEP_MS);
+    }
+    // The engine applies the call's volume itself; here it multiplies.
+    const volume = this.voiceLevel(peerId, peer.distance) * this.state.input.outputVolume;
     peer.audio.muted = this.state.deafened || volume === 0;
     if (volume <= 1 || !peer.voice || !this.context) {
       if (peer.boost) this.endBoost(peer);
@@ -1928,7 +1971,11 @@ export class Voice {
       // The API restarted and kept our id: the call goes on. Otherwise (the
       // same API saw us leave, or we were gone too long) it starts over.
       if (this.droppedAt && event.peerId === this.peerId && Date.now() - this.droppedAt <= RESUME_WINDOW_MS) this.resume(channel);
-      else void this.join(channel);
+      else {
+        const seat = this.ownSeat();
+        void this.join(channel);
+        this.returnSeat = seat;
+      }
     }
     if (!channel) return;
     if (event.type === "error" && event.operation === "voice.join") {
@@ -1963,7 +2010,8 @@ export class Voice {
       // Same cue the others in the call hear; automatic reconnects stay silent.
       if (this.announceJoin && !this.state.deafened) playVoiceConnectSound();
       this.announceJoin = false;
-      this.update({ peerId: event.peerId });
+      this.returnSeat = undefined;
+      this.update({ peerId: event.peerId, table: event.table ?? null });
       if (!resumed) {
         // The webview lists webcams without asking; Linux's portal would ask, so it waits for the camera button.
         if (!this.state.native) void this.listCameras().catch(() => {});
@@ -1979,7 +2027,23 @@ export class Voice {
         this.latencyTimer = setInterval(() => void this.measureLatency(), LATENCY_EVERY_MS);
       }
     }
-    if (event.type === "voice.participants" && event.channelId === channel.id && this.joined) this.participants(event.participants);
+    if (event.type === "voice.participants" && event.channelId === channel.id && this.joined) {
+      if (!event.table) this.forgetChoice();
+      this.update({ table: event.table ?? null });
+      this.participants(event.participants);
+    }
+    if (event.type === "voice.seat" && event.channelId === channel.id && this.joined && this.state.table) {
+      if (event.peerId === this.peerId) this.answered();
+      this.listed = this.listed.map(p => p.peerId === event.peerId ? { ...p, seat: event.seat } : p);
+      this.reseat(event.peerId, event.seat);
+    }
+    if (event.type === "error" && (event.operation === "voice.seat" || event.operation === "voice.table.new") && this.joined) {
+      this.answered();
+      // Back to where the server has us, unless a later choice is still on its way.
+      const seat = this.listed.find(p => p.peerId === this.peerId)?.seat;
+      if (!this.choice && seat) this.reseat(this.peerId, seat);
+      this.notify(event.message);
+    }
     if (event.type === "voice.signal" && event.channelId === channel.id && this.joined && typeof event.data.screenPaused === "boolean") {
       this.pausedBy(event.peerId, event.data.screenPaused);
     }
@@ -2006,8 +2070,10 @@ export class Voice {
 
   /** Back in the call after the API restarted, with the peer connections we kept. */
   private resume(channel: Channel) {
+    const seat = this.ownSeat();
+    this.forgetChoice();
     try {
-      this.send({ type: "voice.join", channelId: channel.id, muted: this.state.muted || this.state.deafened, deafened: this.state.deafened, resume: true });
+      this.send({ type: "voice.join", channelId: channel.id, muted: this.state.muted || this.state.deafened, deafened: this.state.deafened, resume: true, tables: true, ...(seat ? { seat } : {}) });
     } catch { return; /* Dropped again: the next connection tries once more. */ }
     this.graceUntil = Date.now() + RESUME_GRACE_MS;
   }
@@ -2028,6 +2094,66 @@ export class Voice {
     return [...listed, ...pending].sort((a, b) => (a.peerId < b.peerId ? -1 : a.peerId > b.peerId ? 1 : 0));
   }
 
+  /** Our chair: the one just chosen, else the server's. */
+  private ownSeat() {
+    return this.choice?.seat ?? this.state.participants.find(p => p.peerId === this.peerId)?.seat ?? this.returnSeat;
+  }
+
+  /** Sits at a chair of the room's tables; others see it once the server confirms. */
+  sit = (seat: TableSeat) => {
+    if (this.canSit()) this.choose({ seat, fresh: false });
+  };
+
+  /** Sits at a new table, if there is room for one. */
+  newTable = () => {
+    if (!this.canSit()) return;
+    const table = newTableNumber(this.state.participants.filter(p => p.peerId !== this.peerId).map(p => p.seat));
+    if (table) this.choose({ seat: { table, chair: 0 }, fresh: true });
+  };
+
+  private canSit() {
+    return this.joined && !this.droppedAt && !!this.state.table;
+  }
+
+  /** Shows the choice at once and groups the ones made in a row; the last one is always sent. */
+  private choose(choice: { seat: TableSeat; fresh: boolean }) {
+    this.choice = choice;
+    this.reseat(this.peerId, choice.seat);
+    if (this.choiceTimer) return;
+    const wait = Math.max(0, this.choiceSentAt + SEAT_EVERY_MS - Date.now());
+    const send = () => {
+      this.choiceTimer = undefined;
+      if (!this.choice) return;
+      const { seat, fresh } = this.choice;
+      try { this.send(fresh ? { type: "voice.table.new" } : { type: "voice.seat", ...seat }); }
+      catch { return; /* The connection dropped: joining again sends our seat. */ }
+      this.choiceSentAt = Date.now();
+      this.choicesUnanswered++;
+    };
+    if (wait) this.choiceTimer = setTimeout(send, wait);
+    else send();
+  }
+
+  /** The server answered one choice: the last answer decides where we are. */
+  private answered() {
+    this.choicesUnanswered = Math.max(0, this.choicesUnanswered - 1);
+    if (!this.choicesUnanswered && !this.choiceTimer) this.choice = undefined;
+  }
+
+  private forgetChoice() {
+    clearTimeout(this.choiceTimer);
+    this.choiceTimer = undefined;
+    this.choice = undefined;
+    this.choicesUnanswered = 0;
+  }
+
+  /** Someone changed seats: every volume may change, as tables come and go. */
+  private reseat(peerId: string, seat: TableSeat) {
+    const at = peerId === this.peerId ? this.choice?.seat ?? seat : seat;
+    this.update({ participants: this.state.participants.map(p => p.peerId === peerId ? { ...p, seat: at } : p) });
+    for (const p of this.state.participants) if (p.peerId !== this.peerId) this.applyVoiceVolume(p.peerId);
+  }
+
   private peerAlive(id: string) {
     const state = this.nativeId !== undefined ? this.nativeStates.get(id) : this.peers.get(id)?.pc.connectionState;
     return !!state && state !== "failed" && state !== "closed";
@@ -2035,7 +2161,8 @@ export class Voice {
 
   private participants(listed: VoiceParticipant[]) {
     this.listed = listed;
-    const participants = this.withPending(listed);
+    const choice = this.choice?.seat;
+    const participants = this.withPending(listed).map(p => choice && p.peerId === this.peerId ? { ...p, seat: choice } : p);
     const serverMuted = !!participants.find(p => p.peerId === this.peerId)?.serverMuted;
     const silenced = serverMuted && !this.state.serverMuted;
     const freed = !serverMuted && this.state.serverMuted;
@@ -2245,6 +2372,7 @@ export class Voice {
     if (!peer) return;
     this.peers.delete(id);
     clearTimeout(peer.timer);
+    clearInterval(peer.distanceTimer);
     peer.pc.ontrack = null;
     peer.pc.onicecandidate = null;
     peer.pc.onnegotiationneeded = null;
@@ -2279,6 +2407,7 @@ export class Voice {
     clearTimeout(this.graceTimer);
     this.graceTimer = undefined;
     this.listed = [];
+    this.forgetChoice();
     this.processingPending = false;
     this.watchCameras();
     if (this.state.cameraError) this.update({ cameraError: "" });

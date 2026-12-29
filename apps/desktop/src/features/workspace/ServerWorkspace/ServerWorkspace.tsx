@@ -690,6 +690,7 @@ export function ServerWorkspace({ user, joinedServer, onLogout, onAccountDeleted
         </main>
         : channel?.type === "voice" ? <VoiceChannel channel={channel} voice={voice} state={voiceState} online={realtime.status === "connected"} pip={pip.active}
           realtime={realtime.client} revision={serverSync} self={user} members={people} rooms={voiceChannels} onPanel={setRoomPanel} back={backToChannels}
+          onTableTipHidden={() => void api.updateProfile({ tableTipHidden: true }).then(onUserChange).catch(() => {})}
           onBack={() => { const text = channels.find(c => c.type === "text"); if (text) openChannel(text); }}
           participants={voiceState.channel?.id === channel.id && inCall ? voiceState.participants : participants[channel.id] || []} />
         : <div className="empty-state">

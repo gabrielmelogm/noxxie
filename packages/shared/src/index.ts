@@ -120,6 +120,8 @@ export interface User {
   proUntil?: string | null;
   /** Only on your own account: show the "Pro" badge on the profile while Pro. */
   showProBadge?: boolean;
+  /** Only on your own account: closed the explanation of the table mode for good. Absent from older servers. */
+  tableTipHidden?: boolean;
   /** Only on your own account: may open the administration page. */
   admin?: boolean;
   /** Only on your own account: the limits of the plan in effect. Absent from older servers: no limits. */
@@ -412,7 +414,7 @@ export interface GifPage {
 /** A GIF chosen in the picker, as the API keeps it. */
 export type GifChoice = Pick<Gif, "slug" | "title" | "url" | "still" | "width" | "height">;
 
-export type ProfileUpdate = Partial<Pick<User, "name" | "pronouns" | "bio" | "banner" | "language" | "showProBadge" | "proBadgeIn">> & {
+export type ProfileUpdate = Partial<Pick<User, "name" | "pronouns" | "bio" | "banner" | "language" | "showProBadge" | "proBadgeIn" | "tableTipHidden">> & {
   /** A GIF as the photo, or null to remove it. */
   avatarGif?: GifChoice | null;
   /** A GIF as the banner, or null to go back to the color. */
@@ -708,6 +710,19 @@ export interface Channel {
    * `channel.created`. Absent in the list means none; absent in other events means unchanged.
    */
   categoryId?: string;
+  /** Voice rooms: people sit at tables and the other tables sound lower. Absent from older servers. */
+  tableMode?: boolean;
+}
+
+/** A chair in a room in table mode: table from 1 to 6, chair from 0 to 5. */
+export interface TableSeat {
+  table: number;
+  chair: number;
+}
+
+/** A room in table mode. `by`: who turned it on, or null if their account is gone. */
+export interface TableRoom {
+  by: User | null;
 }
 
 /** A group of a server's channels. The API lists them, and the channels, in the order to show. */
@@ -996,6 +1011,10 @@ export interface VoiceParticipant {
   screenAudio?: boolean;
   /** Who may draw on the shared screen (only while `screen`). Absent from older servers. */
   draw?: DrawPolicy;
+  /** Their app knows the table mode; an older one plays everyone at the normal volume. Absent from older servers. */
+  tables?: boolean;
+  /** Where they sit, while the room is in table mode. */
+  seat?: TableSeat;
 }
 
 /**
@@ -1089,9 +1108,12 @@ export type RealtimeEvent =
   | { type: "message.reactions"; channelId: string; messageId: string; reactions: Reaction[] }
   | { type: "user.updated"; user: User }
   | { type: "server.snapshot"; serverId: string | null; channels: Record<string, VoiceParticipant[]> }
-  | { type: "voice.participants"; serverId: string; channelId: string; participants: VoiceParticipant[] }
+  /** `table`: the room is in table mode. Absent from older servers. */
+  | { type: "voice.participants"; serverId: string; channelId: string; participants: VoiceParticipant[]; table?: TableRoom | null }
   /** `boards`: the drawings on each screen shared in the room, by the sharer's peer. Absent from older servers. */
-  | { type: "voice.joined"; channelId: string; peerId: string; participants: VoiceParticipant[]; boards?: Record<string, ScreenStroke[]> }
+  | { type: "voice.joined"; channelId: string; peerId: string; participants: VoiceParticipant[]; boards?: Record<string, ScreenStroke[]>; table?: TableRoom | null }
+  /** Someone in the room (the user too) sat at a chair. Also the answer to `voice.seat` and `voice.table.new`. */
+  | { type: "voice.seat"; channelId: string; peerId: string; seat: TableSeat }
   /** Someone in the room moved their pointer on the screen `screenId` shares, or hid it (`at` null). */
   | { type: "screen.point"; channelId: string; screenId: string; peerId: string; userId: string; at: ScreenPoint | null }
   /** Someone started a stroke on a shared screen or drew more of it: `points` go at its end. */
@@ -1167,7 +1189,17 @@ export type RealtimeCommand =
   | { type: "ping" }
   | { type: "server.watch"; serverId: string | null }
   /** `resume`: back in the call it was in before the API restarted, without announcing an arrival. */
-  | { type: "voice.join"; channelId: string; muted: boolean; deafened: boolean; resume?: boolean }
+  | {
+    type: "voice.join"; channelId: string; muted: boolean; deafened: boolean; resume?: boolean;
+    /** This app knows the table mode. */
+    tables?: boolean;
+    /** The chair it had before the connection dropped. */
+    seat?: TableSeat;
+  }
+  /** Sits at a chair of the room's tables; a taken one becomes the next free one of the same table. */
+  | { type: "voice.seat"; table: number; chair: number }
+  /** Sits at a new table, which the server numbers. */
+  | { type: "voice.table.new" }
   | { type: "voice.leave" }
   | { type: "voice.state"; muted: boolean; deafened: boolean; screen: boolean; camera: boolean; screenAudio?: boolean }
   | { type: "voice.signal"; peerId: string; data: SignalPayload }

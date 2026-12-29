@@ -54,6 +54,8 @@ mod avatar;
 mod categorias;
 #[path = "api/encaminhar.rs"]
 mod encaminhar;
+#[path = "api/mesa.rs"]
+mod mesa;
 #[path = "api/moderacao.rs"]
 mod moderacao;
 #[path = "api/navegacao.rs"]
@@ -3009,6 +3011,7 @@ async fn profile_editing_and_global_search() {
         "termsPending",
         "termsVersion",
         "avatarBytes",
+        "tableTipHidden",
     ] {
         public.as_object_mut().unwrap().remove(private);
     }

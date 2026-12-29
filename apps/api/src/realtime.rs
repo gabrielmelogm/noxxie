@@ -29,6 +29,9 @@ mod annotations;
 use annotations::{Board, Color, DrawMode, DrawPolicy, Point, Tool};
 mod reactions;
 use reactions::Reaction;
+mod tables;
+pub(crate) use tables::TableRoom;
+use tables::{Arrival, Seat};
 
 /// A point in time, in milliseconds. It comes from the operation being applied
 /// (see [`cluster`]), so every instance takes the same decisions.
@@ -105,6 +108,10 @@ struct Voice {
     /// People who may share their screen at once in the room, from the plan
     /// of the server's owner when this connection joined.
     screens: usize,
+    /// The app knows the table mode.
+    tables: bool,
+    /// Where they sit, while the room is in table mode.
+    seat: Option<Seat>,
 }
 
 /// What a participant turned on or off in the call (`voice.state`).
@@ -190,6 +197,10 @@ pub(crate) struct Hub {
     asks: Mutex<HashMap<(Uuid, Uuid), Moment>>,
     /// When each account last reacted in a call.
     reacted: Mutex<HashMap<Uuid, Moment>>,
+    /// Rooms with people that are in table mode. Locked after `clients`.
+    table_rooms: Mutex<HashMap<Uuid, TableRoom>>,
+    /// Seat changes each account made lately, since when.
+    seated: Mutex<HashMap<Uuid, (Moment, u32)>>,
     /// Connections that ended in this process, and when. Their ids cannot be
     /// resumed here: the others were already told they left (see [`Hub::connect`]).
     departed: Mutex<HashMap<Uuid, Moment>>,
@@ -307,6 +318,8 @@ impl Hub {
             budgets: Mutex::new(HashMap::new()),
             asks: Mutex::new(HashMap::new()),
             reacted: Mutex::new(HashMap::new()),
+            table_rooms: Mutex::new(HashMap::new()),
+            seated: Mutex::new(HashMap::new()),
             events: broadcast::channel(512).0,
         }
     }
@@ -437,8 +450,12 @@ impl Hub {
             let voice = c.voice.as_ref().filter(|v| v.channel == channel)?;
             let mut member = json!({
                 "peerId": id, "user": c.user, "muted": voice.muted || voice.server_muted, "serverMuted": voice.server_muted,
-                "deafened": voice.deafened, "screen": voice.screen, "camera": voice.camera, "screenAudio": voice.screen_audio
+                "deafened": voice.deafened, "screen": voice.screen, "camera": voice.camera, "screenAudio": voice.screen_audio,
+                "tables": voice.tables
             });
+            if let Some(seat) = voice.seat {
+                member["seat"] = json!(seat);
+            }
             if voice.screen {
                 member["draw"] = voice.draw.view();
             }
@@ -450,11 +467,13 @@ impl Hub {
 
     fn changed(&self, clients: &HashMap<Uuid, Client>, voice: &Voice) {
         self.prune_boards(clients);
+        self.prune_tables(clients, voice.channel);
         self.emit(
             self.channel_audience(clients, voice.server, voice.channel),
             json!({
                 "type": "voice.participants", "serverId": voice.server, "channelId": voice.channel,
-                "participants": Self::participants(clients, voice.channel)
+                "participants": Self::participants(clients, voice.channel),
+                "table": self.table_view(voice.channel)
             }),
             false,
         );
@@ -1142,6 +1161,7 @@ impl Hub {
         );
     }
 
+    #[cfg(test)]
     fn join(
         &self,
         id: Uuid,
@@ -1150,6 +1170,21 @@ impl Hub {
         deafened: bool,
         server_muted: bool,
         limits: RoomLimits,
+    ) -> ApiResult<bool> {
+        let arrival = Arrival::default();
+        self.enter(id, channel, muted, deafened, server_muted, limits, arrival)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enter(
+        &self,
+        id: Uuid,
+        channel: channel::Model,
+        muted: bool,
+        deafened: bool,
+        server_muted: bool,
+        limits: RoomLimits,
+        arrival: Arrival,
     ) -> ApiResult<bool> {
         let mut clients = self.clients.lock().unwrap();
         let user = clients.get(&id).ok_or_else(ApiError::unauthorized)?.user.id;
@@ -1172,7 +1207,10 @@ impl Hub {
                 voice.deafened = deafened;
                 voice.server_muted = server_muted;
                 voice.screens = limits.screens;
+                voice.tables = arrival.tables;
                 let voice = voice.clone();
+                let first = Some((id, arrival.seat));
+                self.set_tables(&mut clients, channel.id, arrival.room, first);
                 self.direct(id, self.joined(&clients, channel.id, id));
                 self.changed(&clients, &voice);
                 return Ok(false);
@@ -1186,6 +1224,11 @@ impl Hub {
             .collect();
         // Moving to another device in the same room is not a new arrival.
         let arrived = !old.iter().any(|(_, voice)| voice.channel == channel.id);
+        // Nor does it change their place.
+        let kept = old
+            .iter()
+            .find(|(_, voice)| voice.channel == channel.id)
+            .and_then(|(_, voice)| voice.seat);
         for (peer, voice) in old {
             self.direct(
                 peer,
@@ -1204,8 +1247,12 @@ impl Hub {
             screen_audio: false,
             draw: DrawPolicy::default(),
             screens: limits.screens,
+            tables: arrival.tables,
+            seat: None,
         };
         clients.get_mut(&id).unwrap().voice = Some(voice.clone());
+        let first = Some((id, arrival.seat.or(kept)));
+        self.set_tables(&mut clients, channel.id, arrival.room, first);
         self.direct(id, self.joined(&clients, channel.id, id));
         self.changed(&clients, &voice);
         Ok(arrived)
@@ -1215,7 +1262,7 @@ impl Hub {
         json!({
             "type": "voice.joined", "channelId": channel, "peerId": id,
             "participants": Self::participants(clients, channel),
-            "boards": self.boards_in(clients, channel)
+            "boards": self.boards_in(clients, channel), "table": self.table_view(channel)
         })
     }
 
@@ -1446,7 +1493,22 @@ enum Command {
         /// connection resumed its id (see [`Hub::take_resumed`]).
         #[serde(default)]
         resume: bool,
+        /// The app knows the table mode. Absent in older ones.
+        #[serde(default)]
+        tables: bool,
+        /// The chair it had, when coming back to a room in table mode.
+        #[serde(default)]
+        seat: Option<Seat>,
     },
+    /// Sits at a chair of the room's tables. Always the user's own place.
+    #[serde(rename = "voice.seat")]
+    Sit {
+        #[serde(flatten)]
+        seat: Seat,
+    },
+    /// Sits at a new table.
+    #[serde(rename = "voice.table.new")]
+    NewTable,
     #[serde(rename = "voice.leave")]
     Leave,
     #[serde(rename = "voice.state")]
@@ -1679,6 +1741,8 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             muted,
             deafened,
             resume,
+            tables,
+            seat,
         } => {
             let _access = state.realtime.access.read().await;
             // Only a connection that really resumed its id may rejoin quietly,
@@ -1698,9 +1762,29 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
                     .is_some_and(|m| m.voice_muted);
                 // People and screens follow the plan of the server's owner.
                 let limits = crate::plans::room_limits(&state.db, server_of(&channel)?).await?;
+                let room = match (channel.table_mode, channel.table_mode_by) {
+                    (false, _) => None,
+                    (true, None) => Some(TableRoom::default()),
+                    (true, Some(by)) => Some(TableRoom {
+                        by: user::Entity::find_by_id(by)
+                            .one(&state.db)
+                            .await?
+                            .map(UserView::from),
+                    }),
+                };
+                let arrival = Arrival { tables, seat, room };
                 let joined = state
                     .realtime
-                    .join(id, &channel, muted, deafened, server_muted, limits, epoch)
+                    .join(
+                        id,
+                        &channel,
+                        muted,
+                        deafened,
+                        server_muted,
+                        limits,
+                        arrival,
+                        epoch,
+                    )
                     .await?;
                 let Ok(arrived) = joined else { continue };
                 if arrived && !quiet {
@@ -1714,6 +1798,8 @@ async fn command(state: &AppState, id: Uuid, user: &UserView, command: Command) 
             return Err(busy());
         }
         Command::Leave => state.realtime.leave(id),
+        Command::Sit { seat } => state.realtime.sit(id, Some(seat)).await?,
+        Command::NewTable => state.realtime.sit(id, None).await?,
         Command::VoiceState {
             muted,
             deafened,
@@ -2147,6 +2233,8 @@ mod tests {
                 muted: false,
                 deafened: false,
                 resume: false,
+                tables: false,
+                seat: None,
             },
             Command::Signal {
                 peer_id: peer,
@@ -2306,6 +2394,8 @@ mod tests {
             private: false,
             category_id: None,
             position: None,
+            table_mode: false,
+            table_mode_by: None,
         }
     }
 

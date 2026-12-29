@@ -17,6 +17,7 @@ mod link_previews;
 mod channel_categories;
 mod forwarded_messages;
 mod server_moderation;
+mod table_mode;
 
 pub struct Migrator;
 
@@ -63,6 +64,7 @@ impl MigratorTrait for Migrator {
             Box::new(channel_categories::ChannelCategories),
             Box::new(server_moderation::ServerModeration),
             Box::new(forwarded_messages::ForwardedMessages),
+            Box::new(table_mode::TableMode),
         ]
     }
 }

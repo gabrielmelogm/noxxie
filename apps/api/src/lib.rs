@@ -480,6 +480,10 @@ pub fn router(state: AppState, origins: Vec<HeaderValue>) -> Router {
             axum::routing::put(voice::mute).delete(voice::mute),
         )
         .route("/channels/{id}/voice/{user}/move", post(voice::move_member))
+        .route(
+            "/channels/{id}/table-mode",
+            axum::routing::put(voice::table_mode).delete(voice::table_mode),
+        )
         .route("/channels/{id}/read", post(reads::mark))
         .route(
             "/channels/{id}/access",
@@ -834,6 +838,9 @@ pub struct UserView {
     /// The version of the terms the person accepted (private).
     #[serde(skip)]
     pub terms_version: Option<String>,
+    /// Closed the explanation of the table mode (private).
+    #[serde(skip)]
+    pub table_tip_hidden: bool,
 }
 
 impl UserView {
@@ -882,6 +889,7 @@ impl From<user::Model> for UserView {
             pro_since: user.pro_since,
             pro_source: plans::ProSource::from_stored(user.pro_source.as_deref()),
             terms_version: user.terms_version,
+            table_tip_hidden: user.table_tip_hidden,
             badge_places,
         }
     }
@@ -918,6 +926,9 @@ pub(crate) struct OwnUserView {
     terms_pending: bool,
     /// The version in force.
     terms_version: &'static str,
+    /// Closed the explanation of the table mode, on any device.
+    #[serde(rename = "tableTipHidden")]
+    own_table_tip_hidden: bool,
 }
 
 impl OwnUserView {
@@ -941,6 +952,7 @@ impl OwnUserView {
             limits: plans.limits(user.plan),
             terms_pending: user.terms_pending(),
             terms_version: terms::VERSION,
+            own_table_tip_hidden: user.table_tip_hidden,
             user,
         }
     }
@@ -1446,6 +1458,8 @@ struct ChannelView {
     /// The user silenced it: only in the user's own channel list.
     #[serde(skip_serializing_if = "Option::is_none")]
     mute: Option<mutes::MuteState>,
+    /// Voice rooms: people sit at tables, and the other tables sound lower.
+    table_mode: bool,
 }
 impl From<channel::Model> for ChannelView {
     fn from(c: channel::Model) -> Self {
@@ -1459,6 +1473,7 @@ impl From<channel::Model> for ChannelView {
             private: c.private,
             category_id: None,
             mute: None,
+            table_mode: c.table_mode,
         }
     }
 }
@@ -1771,6 +1786,7 @@ mod tests {
             terms_version: None,
             terms_accepted_at: None,
             suspended_at: None,
+            table_tip_hidden: false,
         };
         let badge = |model| {
             serde_json::to_value(UserView::from(model))
