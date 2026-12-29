@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Armchair, Info, LayoutGrid, MicOff, Plus, ShieldOff, Volume2, VolumeOff, VolumeX, X } from "lucide-react";
 import type { Channel, TableRoom as Room, TableSeat, VoiceParticipant } from "@noxxie/shared";
 import { api, message } from "@/lib/api";
@@ -320,9 +321,12 @@ export function TableModeSwitch({ channel, room, manages }: { channel: Channel; 
         <button type="button" aria-pressed={!!room} disabled={busy} onClick={() => { if (!room) setAsking(true); }}><Armchair size={15} aria-hidden="true" />{t("tableMode")}</button>
       </div>
       : room && <div className={styles.pill}><Armchair size={15} aria-hidden="true" />{room.by ? t("tableOnBy", { name: room.by.name }) : t("tableOn")}</div>}
-    {notice && <p className={`floating-notice success ${styles.toast}`} role="status">{notice}</p>}
-    {error && !asking && <p className="floating-notice" role="alert">{error}</p>}
-    {asking && <EnableDialog busy={busy} error={error} onCancel={() => { setAsking(false); setError(""); }} onConfirm={() => void turn(true)} />}
+    {/* Outside the call's header, whose text never wraps. */}
+    {createPortal(<>
+      {notice && <p className={`floating-notice success ${styles.toast}`} role="status">{notice}</p>}
+      {error && !asking && <p className="floating-notice" role="alert">{error}</p>}
+      {asking && <EnableDialog busy={busy} error={error} onCancel={() => { setAsking(false); setError(""); }} onConfirm={() => void turn(true)} />}
+    </>, document.body)}
   </>;
 }
 
